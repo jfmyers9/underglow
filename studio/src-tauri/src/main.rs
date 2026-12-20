@@ -1,3 +1,4 @@
+mod draft;
 mod preview;
 
 use serde::Serialize;
@@ -93,11 +94,16 @@ async fn cpu_sample() -> Result<control::CpuObservation, ()> {
 
 fn main() {
     tauri::Builder::default()
-        .manage(preview::Preview::new().expect("compile bundled CPU meter"))
+        .manage(std::sync::Mutex::new(
+            preview::Editor::new().expect("initialize editor"),
+        ))
         .invoke_handler(tauri::generate_handler![
             engine_status,
             cpu_sample,
-            preview::preview_meter
+            preview::open_editor,
+            preview::edit_draft,
+            preview::load_active,
+            preview::preview_frame
         ])
         .run(tauri::generate_context!())
         .expect("run Underglow Studio");

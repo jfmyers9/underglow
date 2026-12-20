@@ -218,6 +218,10 @@ impl CompiledSetup {
                         coordinates.push(coord);
                     }
                 }
+                if matches!(definition.renderer, Renderer::GradientMeter { .. }) {
+                    // Selection order must not change the physical fill direction.
+                    coordinates.sort_by_key(|coord| (coord.row, coord.column));
+                }
                 requirements.named_targets |= !coordinates.is_empty();
             }
             if let Some(rule) = activation_rule(&definition.id, &definition.activation) {
@@ -669,7 +673,7 @@ impl CompiledLayer {
     fn meter(&self, sample: CpuSample) -> Option<MeterReading<'_>> {
         self.signal
             .as_ref()
-            .map(|signal| MeterReading::new(signal, sample))
+            .map(|signal| MeterReading::new(signal, sample, &self.coordinates))
     }
 
     fn input_appearance(&self, id: &str) -> bool {

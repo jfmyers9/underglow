@@ -1,6 +1,6 @@
 {
   "identifier": "studio",
-  "description": "Read engine status and CPU usage and render a private meter from the bundled Studio window.",
+  "description": "Read setup and CPU data, edit and preview a private Studio draft.",
   "windows": ["main"],
-  "permissions": ["allow-engine-status", "allow-cpu-sample", "allow-preview-meter"]
+  "permissions": ["allow-engine-status", "allow-cpu-sample", "allow-open-editor", "allow-edit-draft", "allow-load-active", "allow-preview-frame"]
 }

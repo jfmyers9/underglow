@@ -1,94 +1,353 @@
-//! Render live or simulated values privately using the bundled CPU setup.
+//! One private editor per Studio window. Rendering never contacts the engine.
+use crate::draft::{self, Draft, Edit, View};
 use serde::Serialize;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tauri::ipc::Channel;
 use underglow::device::DeviceInfo;
+use underglow::external::Registry;
+use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
-use underglow::layout::KeyboardLayout;
-use underglow::meter::{COORDS, CpuSample, KEYS};
+use underglow::layout::{KeyboardLayout, MatrixCoord};
+use underglow::meter::CpuSample;
 use underglow::render::RenderContext;
 use underglow::setup::SetupDocument;
 
-pub struct Preview {
-    runtime: Mutex<CompiledSetup>,
+pub struct Editor {
+    draft: Draft,
+    runtime: CompiledSetup,
     info: DeviceInfo,
     layout: KeyboardLayout,
+    keys: Vec<(String, MatrixCoord)>,
+    start: Instant,
+    previous: Duration,
+    tick: u32,
+    sequence: u64,
+}
+
+type State<'a> = tauri::State<'a, Mutex<Editor>>;
+
+#[derive(Serialize)]
+pub struct Start {
+    draft: View,
+    keys: Vec<(String, u8, u8)>,
 }
 
 #[derive(Serialize)]
-pub struct MeterFrame {
-    value_bp: u16,
-    brightness: u8,
-    lit_count: usize,
-    rgb: [[u8; 3]; KEYS.len()],
+pub struct PreviewFrame {
+    generation: String,
+    sequence: String,
+    rgb: Vec<[u8; 3]>,
+    meters: std::collections::BTreeMap<String, Reading>,
 }
 
-impl Preview {
+#[derive(Serialize)]
+struct Reading {
+    lit: usize,
+    normalized: Option<u16>,
+    active: bool,
+}
+
+fn compile(doc: &SetupDocument, info: &DeviceInfo) -> Result<CompiledSetup, String> {
+    let mut runtime = CompiledSetup::compile(doc)?;
+    runtime.validate_device(info)?;
+    runtime.baseline(&Registry::default().snapshot(), Duration::ZERO);
+    Ok(runtime)
+}
+
+impl Editor {
     pub fn new() -> Result<Self, String> {
-        let document: SetupDocument =
-            serde_json::from_str(include_str!("../../../examples/cpu-meter.json"))
-                .map_err(|e| e.to_string())?;
-        let runtime = CompiledSetup::compile(&document)?;
+        let draft = Draft::new();
         let info = DeviceInfo::synthetic_80he();
-        runtime.validate_device(&info)?;
         let layout = KeyboardLayout::for_device(&info);
+        let mut keys = names()
+            .into_iter()
+            .map(|name| {
+                let coord = canonical_coord(&name).expect("supported ANSI key");
+                (name, coord)
+            })
+            .collect::<Vec<_>>();
+        keys.sort_by_key(|(_, c)| (c.row, c.column));
         Ok(Self {
-            runtime: Mutex::new(runtime),
+            runtime: compile(&draft.doc, &info)?,
+            draft,
             info,
             layout,
+            keys,
+            start: Instant::now(),
+            previous: Duration::ZERO,
+            tick: 0,
+            sequence: 0,
         })
     }
 
-    fn render(&self, value_bp: u16, brightness: u8) -> Result<MeterFrame, &'static str> {
-        let sample = CpuSample::ready(value_bp)?;
-        let mut runtime = self.runtime.lock().map_err(|_| "preview unavailable")?;
-        runtime.set_cpu_sample(sample);
+    fn install(&mut self, runtime: CompiledSetup) {
+        self.runtime = runtime;
+        self.start = Instant::now();
+        self.previous = Duration::ZERO;
+        self.tick = 0;
+    }
+
+    fn edit(
+        &mut self,
+        generation: &str,
+        edit: Edit,
+        group: Option<String>,
+    ) -> Result<View, String> {
+        self.draft.check(generation)?;
+        let next = self.draft.candidate(&edit)?;
+        if next != self.draft.doc || matches!(edit, Edit::Undo | Edit::Discard) {
+            let runtime = compile(&next, &self.info)?;
+            self.draft.commit(next, &edit, group);
+            self.install(runtime);
+        }
+        Ok(self.draft.view())
+    }
+
+    fn frame(
+        &mut self,
+        generation: String,
+        value_bp: Option<u16>,
+        brightness: u8,
+    ) -> Result<PreviewFrame, String> {
+        self.draft.check(&generation)?;
+        let sample = value_bp
+            .map(CpuSample::ready)
+            .transpose()?
+            .unwrap_or(CpuSample::UNAVAILABLE);
+        self.runtime.set_cpu_sample(sample);
+        let elapsed = self.start.elapsed();
+        let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
+        self.previous = elapsed;
         let ctx = RenderContext {
             info: &self.info,
             layout: &self.layout,
             brightness,
             palette: Default::default(),
-            tick: 0,
-            animation_seconds: 0.0,
+            tick: self.tick,
+            animation_seconds: elapsed.as_secs_f64(),
         };
-        let frame = runtime.render(&ctx, Duration::ZERO);
-        let reading = runtime.meter_reading("meter").ok_or("missing meter")?;
-        Ok(MeterFrame {
-            value_bp,
-            brightness,
-            lit_count: reading.lit_count,
-            rgb: COORDS.map(|coord| {
-                let pixel = frame.get_coord(coord);
-                [pixel.red, pixel.green, pixel.blue]
-            }),
+        self.runtime.preview_tick_at(self.tick, dt);
+        self.runtime.prepare_render(&ctx, elapsed);
+        let frame = self.runtime.render(&ctx, elapsed);
+        self.tick = self.tick.wrapping_add(1);
+        self.sequence += 1;
+        let meters = self
+            .draft
+            .doc
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let reading = self.runtime.meter_reading(&layer.id)?;
+                let active = layer.enabled && self.runtime.selected_appearance(&layer.id).is_some();
+                Some((
+                    layer.id.clone(),
+                    Reading {
+                        lit: if active { reading.lit_count } else { 0 },
+                        normalized: reading.normalized_bp,
+                        active,
+                    },
+                ))
+            })
+            .collect();
+        let rgb = self
+            .keys
+            .iter()
+            .map(|(_, coord)| {
+                let color = frame.get_coord(*coord);
+                [color.red, color.green, color.blue]
+            })
+            .collect();
+        Ok(PreviewFrame {
+            generation,
+            sequence: self.sequence.to_string(),
+            rgb,
+            meters,
         })
     }
 }
 
 #[tauri::command]
-pub fn preview_meter(
-    preview: tauri::State<'_, Preview>,
-    value_bp: u16,
+pub fn open_editor(editor: State<'_>) -> Result<Start, String> {
+    let editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+    Ok(Start {
+        draft: editor.draft.view(),
+        keys: editor
+            .keys
+            .iter()
+            .map(|(name, c)| (name.clone(), c.row, c.column))
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub async fn load_active(editor: State<'_>, generation: String) -> Result<View, String> {
+    let (origin, doc) = tauri::async_runtime::spawn_blocking(draft::load)
+        .await
+        .map_err(|_| "Engine unavailable.")??;
+    let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+    editor.draft.check(&generation)?;
+    let runtime = compile(&doc, &editor.info)?;
+    editor.draft.replace(origin, doc);
+    editor.install(runtime);
+    Ok(editor.draft.view())
+}
+
+#[tauri::command]
+pub fn edit_draft(
+    editor: State<'_>,
+    generation: String,
+    edit: Edit,
+    group: Option<String>,
+) -> Result<View, String> {
+    editor
+        .lock()
+        .map_err(|_| "Editor unavailable.")?
+        .edit(&generation, edit, group)
+}
+
+#[tauri::command]
+pub fn preview_frame(
+    editor: State<'_>,
+    generation: String,
+    value_bp: Option<u16>,
     brightness: u8,
-) -> Result<MeterFrame, &'static str> {
-    preview.render(value_bp, brightness)
+    channel: Channel<PreviewFrame>,
+) -> Result<(), String> {
+    let frame = editor
+        .lock()
+        .map_err(|_| "Editor unavailable.")?
+        .frame(generation, value_bp, brightness)?;
+    channel
+        .send(frame)
+        .map_err(|_| "Preview channel closed.".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draft::Change;
+
+    fn apply(editor: &mut Editor, edit: Edit) {
+        editor
+            .edit(&editor.draft.view().generation, edit, None)
+            .unwrap();
+    }
+
+    fn meter(change: Change) -> Edit {
+        Edit::Meter {
+            id: "meter-1".into(),
+            change,
+        }
+    }
 
     #[test]
-    fn private_preview_packs_only_the_canonical_function_row() {
-        let preview = Preview::new().unwrap();
-        let half = preview.render(5000, 255).unwrap();
-        assert_eq!(half.lit_count, 6);
-        assert_eq!(half.rgb[0], [45, 212, 191]);
-        assert_eq!(half.rgb[5], [231, 191, 73]);
-        assert_eq!(half.rgb[6..], [[0; 3]; 6]);
-        assert_eq!(preview.render(10000, 255).unwrap().rgb[11], [246, 79, 97]);
-        assert_eq!(preview.render(10000, 128).unwrap().rgb[11], [123, 39, 48]);
-        assert_eq!(preview.render(0, 255).unwrap().rgb, [[0; 3]; 12]);
-        assert!(preview.render(10001, 255).is_err());
+    fn blank_to_custom_meter_renders_the_host_layout_and_undoes_whole_edits() {
+        let mut editor = Editor::new().unwrap();
+        let blank = editor.draft.doc.clone();
+        apply(&mut editor, Edit::Add { signal: None });
+        let original = editor.draft.doc.clone();
+        assert_eq!(original.signals.len(), 1);
+        assert_eq!(original.layers.len(), 1);
+        let frame = editor.frame("1".into(), Some(5000), 255).unwrap();
+        let index = |name: &str| editor.keys.iter().position(|(s, _)| s == name).unwrap();
+        assert_eq!(frame.meters["meter-1"].lit, 6);
+        assert_eq!(frame.rgb[index("F1")], [45, 212, 191]);
+        assert_eq!(frame.rgb[index("F6")], [231, 191, 73]);
+        assert_eq!(frame.rgb[index("F7")], [0; 3]);
+        let space = index("Space");
+        let arrow = index("ArrowRight");
+        let a = index("A");
+        apply(
+            &mut editor,
+            meter(Change::Target {
+                keys: vec!["ArrowRight".into(), "Space".into(), "A".into()],
+            }),
+        );
+        apply(
+            &mut editor,
+            meter(Change::Colors {
+                colors: [[11, 22, 33], [66, 77, 88], [255, 0, 0]],
+            }),
+        );
+        apply(&mut editor, meter(Change::Brightness { brightness: 128 }));
+        let full = editor.frame("4".into(), Some(10000), 255).unwrap();
+        assert_eq!(full.rgb[arrow], [128, 0, 0]);
+        assert_ne!(full.rgb[space], [0; 3]);
+        assert_ne!(full.rgb[a], [0; 3]);
+        assert_eq!(full.rgb.iter().filter(|rgb| **rgb != [0; 3]).count(), 3);
+        assert_eq!(
+            editor.frame("4".into(), None, 255).unwrap().rgb,
+            vec![[0; 3]; editor.keys.len()]
+        );
+        assert!(editor.frame("4".into(), Some(10001), 255).is_err());
+        assert!(editor.frame("1".into(), Some(5000), 255).is_err());
+        for _ in 0..3 {
+            apply(&mut editor, Edit::Undo);
+        }
+        assert_eq!(editor.draft.doc, original);
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc, blank);
+    }
+
+    #[test]
+    fn shared_signals_remain_linked_and_rejected_edits_preserve_the_frame_and_history() {
+        let mut editor = Editor::new().unwrap();
+        apply(&mut editor, Edit::Add { signal: None });
+        let id = editor.draft.doc.signals[0].id.clone();
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: Some(id.clone()),
+            },
+        );
+        let update = |max_bp| Edit::Signal {
+            id: id.clone(),
+            name: "High CPU".into(),
+            min_bp: 2500,
+            max_bp,
+        };
+        apply(&mut editor, update(7500));
+        assert_eq!(editor.draft.doc.signals.len(), 1);
+        let before = editor.draft.doc.clone();
+        assert!(editor.edit("1", Edit::New, None).is_err());
+        for edit in [
+            update(2500),
+            Edit::DeleteSignal { id: id.clone() },
+            meter(Change::Target { keys: vec![] }),
+            meter(Change::Bind {
+                signal: "unknown".into(),
+            }),
+            Edit::Rename { name: " ".into() },
+        ] {
+            assert!(editor.edit("3", edit, None).is_err());
+            assert_eq!(editor.draft.doc, before);
+        }
+        let frame = editor.frame("3".into(), Some(3750), 255).unwrap();
+        assert_eq!(frame.meters.len(), 2);
+        for value in frame.meters.values() {
+            assert_eq!(value.lit, 3);
+            assert_eq!(value.normalized, Some(2500));
+        }
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.signals[0].min_bp, 0);
+        for brightness in [200, 150, 100] {
+            editor
+                .edit(
+                    &editor.draft.view().generation,
+                    meter(Change::Brightness { brightness }),
+                    Some("drag".into()),
+                )
+                .unwrap();
+        }
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.layers[0].brightness, 255);
+        apply(&mut editor, Edit::Discard);
+        assert!(editor.draft.doc.layers.is_empty());
+        assert!(
+            editor
+                .edit(&editor.draft.view().generation, Edit::Undo, None)
+                .is_err()
+        );
     }
 }

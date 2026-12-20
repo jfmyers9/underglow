@@ -20,7 +20,7 @@ not transparency; opacity zero is transparent. Uncovered keys are black
 while the engine owns lighting. Pause releases lighting back to the keyboard.
 An empty layer stack is valid and does not create an implicit background.
 
-## Numeric signals and the F1–F12 gradient meter
+## Numeric signals and the gradient meter
 
 The [CPU meter example](../examples/cpu-meter.json) is a standalone v2 setup.
 Only the nested setup version changes. The outer application config, library,
@@ -35,11 +35,14 @@ and supplies exactly three RGB byte triples in `colors`. Multiple layers
 can share a signal. Renaming it preserves references. Removing a referenced
 definition fails validation, even for a disabled layer.
 
-Select F1 through F12 exactly once each by name. The meter excludes zones,
-groups, variants and crossfades. The physical order always runs from F1 to
-F12, regardless of the selector order. The renderer clamps the input to the
-configured bounds and rounds the number of filled keys down. Each position
-has a fixed color along the three-stop ramp. Unfilled keys let lower layers
+Select one or more distinct named 80HE ANSI keys. The default is F1–F12.
+Zones, groups, variants and crossfades are unsupported for meters. Keys fill
+in physical matrix order, left to right within each row, starting at the top.
+Click order and selector order have no effect. For example, a 50% meter over
+WASD lights W and A. The renderer clamps the input to the configured bounds
+and rounds the number of filled keys down. Each position has a fixed color
+along the three-stop ramp. A single key lights in the high color at the upper
+bound. Earlier v2 builds only accepted F1–F12. Unfilled keys let lower layers
 show through. Layer brightness, opacity, blend and the final brightness cap
 use the same pipeline as other layers.
 

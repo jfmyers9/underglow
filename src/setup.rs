@@ -411,12 +411,12 @@ impl SetupDocument {
                         return Err("gradient-meter does not support transition".into());
                     }
                     if !matches!(&layer.target, Target::Selection { zones, keys, groups }
-                        if groups.is_empty() && zones.is_empty() && keys.len() == crate::meter::KEYS.len()
-                        && crate::meter::KEYS.iter().all(|name| keys.iter().any(|key| key.eq_ignore_ascii_case(name))))
+                        if groups.is_empty() && zones.is_empty() && !keys.is_empty()
+                        && keys.len() <= MAX_KEYS
+                        && keys.iter().filter_map(|key| canonical_coord(key))
+                            .map(|c| (c.row, c.column)).collect::<BTreeSet<_>>().len() == keys.len())
                     {
-                        return Err(
-                            "gradient-meter target requires only F1–F12, each exactly once".into(),
-                        );
+                        return Err("gradient-meter requires distinct named 80HE keys".into());
                     }
                 }
                 if layer.variants.len() > MAX_BEHAVIOR_VARIANTS {

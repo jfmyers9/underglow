@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { MeterPreview } from "./MeterPreview";
+import { Editor } from "./Editor";
 import "./studio.css";
+import "./editor.css";
 
 type Details = {
   live_cpu: boolean;
@@ -147,16 +148,20 @@ function App() {
     <header>
       <Brand/>
       <nav aria-label="Studio views">
-        <button aria-pressed={preview} onClick={() => setPreview(true)}>Meter preview</button>
+        <button aria-pressed={preview} onClick={() => setPreview(true)}>Editor</button>
         <button aria-pressed={!preview} onClick={() => setPreview(false)}>Engine</button>
       </nav>
       <div role="status" className={"connection " + connection.kind}>
         {connected ? "Engine connected" : messages[connection.kind][0]}
       </div>
     </header>
-    <main>
+    <main className={preview ? "editing" : undefined}>
       <div hidden={!preview}>
-        <MeterPreview visible={preview}
+        <Editor visible={preview}
+          active={connected && connection.studio?.active_setup ? {
+            generation: connection.studio.generation, library_revision: connection.studio.library_revision,
+            id: connection.studio.active_setup.id, revision: connection.studio.active_setup.revision,
+          } : null}
           generation={connected && connection.studio?.live_cpu ? connection.studio.generation : null}
           engine={connection.kind}/>
       </div>

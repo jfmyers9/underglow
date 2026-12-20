@@ -346,3 +346,42 @@ fn adding_a_meter_preserves_existing_layers_and_signal_references_across_renames
     );
     assert_eq!(renamed.layers, upgraded.layers);
 }
+
+#[test]
+fn custom_targets_fill_in_physical_order_across_rows_and_matrix_gaps() {
+    let mut doc = fixture();
+    for keys in [vec!["ArrowRight", "A", "W", "F12"], vec!["Space"]] {
+        let Target::Selection { keys: names, .. } = &mut doc.layers[0].target else {
+            unreachable!()
+        };
+        *names = keys.iter().copied().map(String::from).collect();
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        with_context(255, |ctx| {
+            for bp in [0, 2500, 5000, 9999, 10000] {
+                let n = usize::from(bp) * keys.len() / 10000;
+                runtime.set_cpu_sample(CpuSample::ready(bp).unwrap());
+                let frame = runtime.render(ctx, Duration::ZERO);
+                assert_eq!(runtime.meter_reading("meter").unwrap().lit_count, n);
+                let mut expected = Frame::black();
+                if keys.len() == 1 {
+                    if n == 1 {
+                        expected.set(5, 6, Color::new(246, 79, 97));
+                    }
+                } else {
+                    for (i, (row, col)) in [(0, 13), (2, 2), (3, 1), (5, 16)]
+                        .into_iter()
+                        .take(n)
+                        .enumerate()
+                    {
+                        let [r, g, b] = underglow::ripple::color_gradient(
+                            &[RAMP[0], [250, 189, 62], RAMP[11]],
+                            (85 * i) as u8,
+                        );
+                        expected.set(row, col, Color::new(r, g, b));
+                    }
+                }
+                assert_eq!(frame, expected);
+            }
+        });
+    }
+}

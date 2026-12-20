@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use underglow::automation::{AutomationConfig, Scene, SceneZone};
 use underglow::compositor::KeyMask;
 use underglow::device::DeviceInfo;
-use underglow::key_targets::{canonical_coord, validate_device};
+use underglow::key_targets::{canonical_coord, names, validate_device};
 use underglow::layout::{KeyboardLayout, MatrixCoord};
 use underglow::setup::{MAX_GROUPS, MAX_KEYS, Target, TargetZone};
 
@@ -20,57 +20,6 @@ const ZONES: [(TargetZone, &str); 5] = [
     (TargetZone::System, "System"),
 ];
 const ARROWS: [&str; 4] = ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"];
-
-/// Physical names only: coordinates and display geometry come from the runtime.
-fn names() -> Vec<String> {
-    let mut names: Vec<String> = ('A'..='Z')
-        .chain('0'..='9')
-        .map(|c| c.to_string())
-        .collect();
-    names.extend((1..=12).map(|n| format!("F{n}")));
-    names.extend(
-        [
-            "Escape",
-            "PrintScreen",
-            "Pause",
-            "Grave",
-            "Minus",
-            "Equal",
-            "Backspace",
-            "Tab",
-            "BracketLeft",
-            "BracketRight",
-            "Backslash",
-            "CapsLock",
-            "Semicolon",
-            "Quote",
-            "Enter",
-            "ShiftLeft",
-            "ShiftRight",
-            "Comma",
-            "Period",
-            "Slash",
-            "Space",
-            "Insert",
-            "Home",
-            "PageUp",
-            "Delete",
-            "End",
-            "PageDown",
-            "ArrowUp",
-            "ArrowLeft",
-            "ArrowDown",
-            "ArrowRight",
-            "ControlLeft",
-            "MetaLeft",
-            "AltLeft",
-            "AltRight",
-            "ControlRight",
-        ]
-        .map(str::to_owned),
-    );
-    names
-}
 
 /// Use the engine's existing selector resolver, not a second GUI interpretation.
 fn target_mask(target: &Target, groups: &Groups) -> Result<KeyMask, String> {

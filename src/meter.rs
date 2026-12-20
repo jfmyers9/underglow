@@ -1,4 +1,4 @@
-//! Pure CPU meter inputs and fixed 80HE ANSI ramp. No clock, provider or SDK.
+//! Pure CPU meter inputs and physical 80HE ANSI ramp. No clock, provider or SDK.
 use crate::key_targets::canonical_coord;
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame};
@@ -77,10 +77,16 @@ pub struct MeterReading<'a> {
     pub value_bp: Option<u16>,
     pub normalized_bp: Option<u16>,
     pub lit_count: usize,
+    #[serde(skip)]
+    coordinates: &'a [MatrixCoord],
 }
 
 impl<'a> MeterReading<'a> {
-    pub(crate) fn new(signal: &'a SignalDefinition, sample: CpuSample) -> Self {
+    pub(crate) fn new(
+        signal: &'a SignalDefinition,
+        sample: CpuSample,
+        coordinates: &'a [MatrixCoord],
+    ) -> Self {
         let span = u32::from(signal.max_bp - signal.min_bp);
         let value = sample
             .value_bp
@@ -92,15 +98,21 @@ impl<'a> MeterReading<'a> {
             health: sample.health,
             value_bp: sample.value_bp,
             normalized_bp: value.map(|v| ((10_000 * v + span / 2) / span) as u16),
-            lit_count: value.map_or(0, |v| (KEYS.len() as u32 * v / span) as usize),
+            coordinates,
+            lit_count: value.map_or(0, |v| (coordinates.len() as u32 * v / span) as usize),
         }
     }
 
     pub(crate) fn frame(self, colors: &[[u8; 3]; 3], brightness: u8) -> Frame {
         let mut frame = Frame::transparent();
-        let last = KEYS.len() - 1;
-        for (i, &coord) in COORDS.iter().take(self.lit_count).enumerate() {
-            let position = ((i * 255 + last / 2) / last) as u8;
+        // A single key fills only at full scale and uses the high stop.
+        let last = self.coordinates.len().saturating_sub(1);
+        for (i, &coord) in self.coordinates.iter().take(self.lit_count).enumerate() {
+            let position = if last == 0 {
+                255
+            } else {
+                ((i * 255 + last / 2) / last) as u8
+            };
             let [r, g, b] = crate::ripple::color_gradient(colors, position);
             frame.set_coord(coord, Color::new(r, g, b).scale(brightness));
             frame.set_alpha_coord(coord, 255);

@@ -325,9 +325,9 @@ pub fn show_renderer_compact(ui: &mut Ui, renderer: &mut Renderer) -> bool {
 
 fn renderer_controls(ui: &mut Ui, renderer: &mut Renderer, compact: bool) -> bool {
     if let Renderer::GradientMeter { signal_id, .. } = renderer {
-        ui.label("Gradient meter · F1–F12");
+        ui.label("Gradient meter");
         ui.small(format!(
-            "Signal {signal_id} · Read-only. Simulate CPU usage in Studio."
+            "Signal {signal_id} · Read-only. Edit the meter in Studio."
         ));
         return false;
     }

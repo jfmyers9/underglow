@@ -21,10 +21,12 @@ model, macOS/Linux packaging, background engine, configuration, and GUI plan.
 ## Underglow Studio
 
 [Studio](studio/README.md) is an experimental desktop client for macOS and
-Linux. Run `npm --prefix studio ci` once, then `make studio-demo` to watch
-real system CPU usage fill the F1–F12 gradient meter. The demo uses a temporary
-paused engine with keyboard access disabled. Use `make studio` to connect to
-an existing engine or choose **Simulate** to try the meter offline.
+Linux. Run `npm --prefix studio ci` once, then `make studio-demo` to edit a
+CPU gradient meter in a private draft. Select keys on the 80HE ANSI keyboard,
+change the signal range and colors, and preview live CPU usage or simulate a
+value. The demo starts on F1–F12 with keyboard access disabled. Use `make studio`
+to open a copy of an existing engine setup or work offline. Studio does not
+save changes or activate lighting yet.
 
 ## Companion app
 

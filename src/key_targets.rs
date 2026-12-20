@@ -93,6 +93,57 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
     Some(MatrixCoord { row, column })
 }
 
+/// Physical names only: coordinates and display geometry come from the runtime.
+pub fn names() -> Vec<String> {
+    let mut names: Vec<String> = ('A'..='Z')
+        .chain('0'..='9')
+        .map(|c| c.to_string())
+        .collect();
+    names.extend((1..=12).map(|n| format!("F{n}")));
+    names.extend(
+        [
+            "Escape",
+            "PrintScreen",
+            "Pause",
+            "Grave",
+            "Minus",
+            "Equal",
+            "Backspace",
+            "Tab",
+            "BracketLeft",
+            "BracketRight",
+            "Backslash",
+            "CapsLock",
+            "Semicolon",
+            "Quote",
+            "Enter",
+            "ShiftLeft",
+            "ShiftRight",
+            "Comma",
+            "Period",
+            "Slash",
+            "Space",
+            "Insert",
+            "Home",
+            "PageUp",
+            "Delete",
+            "End",
+            "PageDown",
+            "ArrowUp",
+            "ArrowLeft",
+            "ArrowDown",
+            "ArrowRight",
+            "ControlLeft",
+            "MetaLeft",
+            "AltLeft",
+            "AltRight",
+            "ControlRight",
+        ]
+        .map(str::to_owned),
+    );
+    names
+}
+
 fn typing_coord(code: u16) -> Option<MatrixCoord> {
     crate::ripple::hid_coord(code).map(|coord| MatrixCoord {
         row: coord.row,

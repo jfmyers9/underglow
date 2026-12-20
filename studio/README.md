@@ -1,10 +1,10 @@
 # Underglow Studio
 
-Studio is a Tauri desktop client for the existing Underglow engine. **Meter
-preview** displays system CPU usage across F1–F12 on an 80HE ANSI. **Engine**
-shows the current setup, lighting state, brightness and engine details.
-Editing, saving and hardware activation are future work.
-The existing GUI, service and CLI build independently of Studio.
+Studio is a Tauri desktop editor for the existing Underglow engine. Open a
+private copy of the active setup or start a new one. Meter edits and preview
+settings stay in memory until the window closes. Studio cannot save or
+activate lighting yet. **Engine** shows the setup and output state of the
+running engine independently of your draft.
 
 ## Run from the repository root
 
@@ -17,18 +17,42 @@ npm --prefix studio ci
 make studio-demo
 ```
 
-**Live** starts automatically. Allow about a second for the first measurement.
-The engine measures utilization across the whole machine once per second.
-The meter fills only whole keys, so F1 lights at 8.34% and F1–F6 light at 50%.
-An expired or unavailable reading clears the meter and shows a message.
+## Make a CPU meter
 
-Choose **Simulate** to try the slider or presets, even offline. Compare 99.99%
-and 100% to check F12. Switch back to **Live** to follow the engine again.
-**Preview brightness** affects the private preview only.
+The demo opens a copy of the [CPU meter](../examples/cpu-meter.json). Choose
+**New setup** for a blank draft. You can also run `make studio` without an
+engine and choose **Simulate**.
 
-The local `preview_meter` command renders the [v2 fixture](../examples/cpu-meter.json)
-with the shared Rust compositor and returns twelve RGB values in physical order.
-The simulated sample stays in the desktop process.
+1. Choose **Sources** or **Add layer**, then **System → CPU usage → Use in Studio**.
+   This creates a named signal and a gradient meter above the other layers.
+2. Choose **Simulate** and try 50%. Six keys light on the default F1–F12 row.
+   Set **Maximum** to 50 and press Enter. At the same input, all twelve fill.
+   Ranges accept two decimal places. Invalid values leave the last valid preview intact.
+3. Select **WASD** or **Pick new keys** and drag to replace the target.
+   Click or drag to toggle more keys. Tab to the keyboard and use the arrow
+   keys to move and Space to toggle. Keys fill left to right, row by row.
+4. Pick a palette, reverse the ramp, or edit the low, middle and high colors
+   with the swatches or hex fields. **Layer brightness** affects that layer.
+   **Preview brightness** limits the whole preview.
+5. Choose **Live** to use whole-machine CPU usage. The first measurement
+   takes about a second. An expired reading clears only the CPU contribution.
+
+**Sources → Add meter** next to an existing signal reuses its name and range.
+Each layer keeps its own colors, target and brightness. Change the linked
+signal in the inspector. Remove or reassign all linked meters before deleting
+a signal in **Sources**. The stack shows the top layer first. The arrows move
+the selected meter above or below its neighbors.
+
+**Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
+**Discard** returns to the last loaded setup or initial blank draft. **Load
+active** takes a new copy from the engine. Reconnecting leaves edits intact.
+Existing non-meter layers are preserved and read-only. Their preview uses
+synthetic key travel without external events.
+
+The Rust host validates and compiles each accepted draft. The window receives
+only editor fields, the named-key layout and rendered frames over a private
+channel. Simulated values never go to the engine. Animated backgrounds render
+at up to 30 fps while the editor is visible.
 
 ## Try a temporary engine
 
