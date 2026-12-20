@@ -4,6 +4,10 @@ For the self-contained Finder app and `.dmg`, use the
 [macOS app workflow](macos-release.md). It needs no user-installed Python or
 prefix. The older archive/prefix workflow below remains for Linux and CLI users.
 
+For the opt-in Studio package, use [Studio testing](studio-testing.md).
+The Linux variant adds `bin/underglow-studio` and a separate desktop entry.
+Its WebKitGTK 4.1 runtime and graphical stack are supplied by the distribution.
+
 ## Contract and prerequisites
 
 macOS and Linux per-user installs use a dedicated prefix, by default

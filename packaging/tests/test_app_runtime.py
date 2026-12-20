@@ -160,6 +160,8 @@ class AppRuntimeIntegration(unittest.TestCase):
         process, status = self.start()
         self.assertEqual(status['state'], 'paused')
         self.control('select', '--preset', 'ripples')
+        ripples = self.control('setup', 'show')['setup']['document']
+        self.assertEqual(ripples['layers'][0]['renderer']['kind'], 'ripples')
         self.control('settings', '--brightness', '27', '--fps', '25')
         self.assertFalse(self.log.exists(), 'paused engine initialized an SDK')
         self.control('stop')
@@ -176,7 +178,8 @@ class AppRuntimeIntegration(unittest.TestCase):
         self.assertEqual((self.home / 'state/state.json').read_bytes(), saved)
         process, status = self.start()
         self.assertEqual(status['state'], 'paused')
-        self.assertEqual(status['mode'], 'ripples')
+        self.assertEqual(status['mode'], 'setup')
+        self.assertEqual(self.control('setup', 'show')['setup']['document'], ripples)
         self.assertEqual(status['brightness'], 27)
         self.assertEqual(status['fps'], 25)
         self.assertFalse(self.log.exists())

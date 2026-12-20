@@ -120,7 +120,9 @@ class RuntimeIntegration(unittest.TestCase):
         process, status = self.start()
         self.assertEqual(status['state'], 'paused')
         self.assertFalse(self.log.exists(), 'fresh paused engine must never initialize SDKs')
-        self.assertEqual(self.command('select', '--preset', 'rainbow')['status']['mode'], 'rainbow')
+        self.assertEqual(self.command('select', '--preset', 'rainbow')['status']['mode'], 'setup')
+        rainbow = self.command('setup', 'show')['setup']['document']
+        self.assertEqual(rainbow['layers'][0]['renderer']['effect'], 'rainbow')
         self.command('settings', '--brightness', '27', '--fps', '25')
         self.assertFalse(self.log.exists())
         with self.assertRaisesRegex(RuntimeError, 'stop the engine'):
@@ -134,7 +136,8 @@ class RuntimeIntegration(unittest.TestCase):
         self.assertEqual((self.state / 'state.json').read_bytes(), saved)
         restarted, status = self.start()
         self.assertEqual(status['state'], 'paused')
-        self.assertEqual(status['mode'], 'rainbow')
+        self.assertEqual(status['mode'], 'setup')
+        self.assertEqual(self.command('setup', 'show')['setup']['document'], rainbow)
         self.assertEqual(status['brightness'], 27)
         self.assertEqual(status['fps'], 25)
         self.command('stop')

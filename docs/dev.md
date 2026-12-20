@@ -66,6 +66,22 @@ by that build script. External dependencies/toolchain/environment changes requir
 restarting `make dev`. Builds target the host's normal `target/debug` output; do
 not set Cargo cross-compilation target overrides for this workflow.
 
+## Studio development
+
+Run `npm --prefix studio ci` once, then `make dev-studio` to launch the
+supervised Studio window. This shares the same per-checkout lock, simulated
+state, paused engine and Pi discovery as `make dev`. Only one supervisor
+can own the checkout. Studio-specific source, configuration, capabilities
+and lockfile changes restart the client and leave the engine running.
+Generated frontend, Cargo and Tauri outputs are ignored. Reinstall npm
+dependencies after lockfile changes. Save your draft before a rebuild.
+See `studio.log` in the printed logs directory for window errors.
+
+`make dev-studio DEV_HARDWARE=1` explicitly opts into physical access.
+The engine keeps normal per-user ownership locks while Studio connects
+to the development socket. Hardware sessions always start paused.
+For the separate installed-app workflow, see [Studio testing](studio-testing.md).
+
 ## Testing the physical keyboard
 
 ```sh

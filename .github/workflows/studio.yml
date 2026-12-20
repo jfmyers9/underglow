@@ -1,9 +1,9 @@
 name: Underglow Studio
 on:
   push:
-    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
   pull_request:
-    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,3 +37,48 @@ jobs:
       - run: cargo test --locked --bin underglow cpu::tests
       - run: cargo test --locked --test setup_edits_cli --test matrix_pi studio_
       - run: cargo test --locked --test gradient_meter
+
+  package-smoke:
+    # Temporary local-test packages only. No credentials, uploads or hardware.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux desktop and package test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev \
+            libxi-dev libxcursor-dev libgl1-mesa-dev patchelf xvfb xauth dbus-x11 desktop-file-utils
+      - name: Build a native package with synthetic SDKs and test the installed WebView
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cc -dynamiclib tests/fixtures/matrix_pi_sdk.c -o "$RUNNER_TEMP/fixture.dylib"
+            sdk="$RUNNER_TEMP/fixture.dylib"
+            output="$RUNNER_TEMP/mac-studio"
+            display=(python3)
+          else
+            cc -shared -fPIC tests/fixtures/matrix_pi_sdk.c -o "$RUNNER_TEMP/fixture.so"
+            sdk="$RUNNER_TEMP/fixture.so"
+            output="$RUNNER_TEMP/linux-studio.tar.gz"
+            display=(dbus-run-session -- xvfb-run -a python3)
+          fi
+          python3 packaging/studio.py --fixture --rgb-sdk "$sdk" --analog-sdk "$sdk" --output "$output"
+          "${display[@]}" packaging/smoke_studio.py "$output"

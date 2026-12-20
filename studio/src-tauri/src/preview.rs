@@ -274,6 +274,8 @@ pub fn edit_draft(
 
 #[tauri::command]
 pub fn preview_frame(
+    app: tauri::AppHandle,
+    smoke: tauri::State<'_, crate::SmokeTest>,
     editor: State<'_>,
     generation: String,
     value_bp: Option<u16>,
@@ -284,9 +286,15 @@ pub fn preview_frame(
         .lock()
         .map_err(|_| "Editor unavailable.")?
         .frame(generation, value_bp, brightness)?;
-    channel
-        .send(frame)
-        .map_err(|_| "Preview channel closed.".into())
+    // The package smoke check must exercise the bundled WebView and IPC.
+    // No special WebView permissions or synthetic success on window creation.
+    let live_meter = value_bp.is_some() && !frame.meters.is_empty();
+    channel.send(frame).map_err(|_| "Preview channel closed.")?;
+    if live_meter && smoke.0 {
+        println!("Studio smoke: live meter frame sent");
+        app.exit(0);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -211,12 +211,54 @@ class BundleTests(unittest.TestCase):
         if tool == 'hdiutil':
             root = Path(args[args.index('-srcfolder') + 1])
             self.assertEqual(os.readlink(root / 'Applications'), '/Applications')
-            self.assertTrue((root / macos.APP / 'Contents/Info.plist').is_file())
+            name = macos.STUDIO_APP if self.args.studio else macos.APP
+            self.assertTrue((root / name / 'Contents/Info.plist').is_file())
             self.image_readme = (root / 'READ ME.txt').read_text()
             Path(args[-1]).write_bytes(b'fixture disk image')
         if tool == 'xcrun' and args[1] == 'notarytool':
             return '{"status":"Accepted"}'
         return ''
+
+    def studio_inputs(self):
+        args = self.args
+        args.local_test, args.verified_inputs = True, False
+        args.identifier = 'app.underglow.studio'
+        args.studio = self.home / 'underglow-studio'
+        args.studio.write_bytes(macos.MACH_MAGICS[0] + b'WebView fixture')
+        self.mapping[args.studio.name] = 'APPLICATION-LICENSE.txt'
+        (self.notices / 'native-licenses.json').write_text(json.dumps(self.mapping))
+        for name in ('frontend-licenses.json', 'rust-licenses.json', 'STUDIO.md'):
+            (self.notices / name).write_text('fixture')
+        report = {'schema_version': 1, 'status': 'local-test-only',
+                  'inputs': macos.release.studio_inputs(args), 'frontend': ['react'], 'rust': ['tauri'],
+                  'files': {p.name: macos.digest(p) for p in self.notices.iterdir()}}
+        (self.notices / 'studio-dependencies.json').write_text(json.dumps(report))
+
+    def test_studio_entry_point_and_companion_side_by_side(self):
+        self.studio_inputs()
+        macos.build(self.args)
+        app = self.args.output / macos.STUDIO_APP
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        self.assertEqual(info['CFBundleExecutable'], 'underglow-studio')
+        self.assertEqual(info['CFBundleIdentifier'], 'app.underglow.studio')
+        for binary in ('underglow', 'underglow-gui', 'underglow-service', 'underglow-studio'):
+            self.assertTrue((app / 'Contents/MacOS' / binary).is_file())
+        self.assertIn('Underglow Studio.app', self.image_readme)
+        self.assertFalse((self.args.output / macos.APP).exists())
+
+    def test_studio_is_local_only_and_checks_inputs_and_notices(self):
+        self.studio_inputs()
+        self.args.local_test, self.args.verified_inputs = False, True
+        with self.assertRaisesRegex(RuntimeError, 'Studio requires'):
+            macos.build(self.args)
+        self.args.local_test, self.args.verified_inputs = True, False
+        (self.notices / 'frontend-licenses.json').unlink()
+        with self.assertRaisesRegex(RuntimeError, 'notice files'):
+            macos.build(self.args)
+        self.args.studio.write_bytes(macos.MACH_MAGICS[0] + b'other')
+        with self.assertRaisesRegex(RuntimeError, 'inputs changed'):
+            macos.build(self.args)
+        self.assertFalse(self.args.output.exists())
 
     def test_custom_icon_is_copied_without_replacement(self):
         custom = self.home / 'custom.icns'

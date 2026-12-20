@@ -20,6 +20,10 @@ model, macOS/Linux packaging, background engine, configuration, and GUI plan.
 
 ## Underglow Studio
 
+For native testing, [build the Studio package](studio/README.md#native-test-packages)
+or follow the [install, keyboard test and rollback guide](docs/studio-testing.md).
+The macOS DMG and Linux archive include a matching engine and companion.
+
 [Studio](studio/README.md) is the experimental visual editor for macOS and
 Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start
 engine** if offline. Choose **New setup** and **Sources** to build a live CPU

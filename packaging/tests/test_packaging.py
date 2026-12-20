@@ -48,7 +48,7 @@ class Isolated(unittest.TestCase):
 
 
 class InstallTests(Isolated):
-    def package(self, system, gui=True):
+    def package(self, system, gui=True, studio=False):
         package = self.home / 'release'
         package.mkdir(exist_ok=True)
         self.executable(package / 'bin/underglow', 'exit 1')
@@ -63,11 +63,45 @@ class InstallTests(Isolated):
         share = package / 'share/wooting-signals'
         share.mkdir(parents=True, exist_ok=True)
         (share / 'NOTICES.md').write_text('test fixture notices only')
+        if studio:
+            self.executable(package / 'bin/underglow-studio', 'exit 0')
+            (share / 'studio.png').write_bytes(b'icon')
+            (share / 'studio-dependencies.json').write_text('{}')
         manifest = {'system': system, 'architecture': platform.machine(),
                     'files': {str(p.relative_to(package)): hashlib.sha256(p.read_bytes()).hexdigest()
                               for p in package.rglob('*') if p.is_file() and p.name != 'manifest.json'}}
         (package / 'manifest.json').write_text(json.dumps(manifest))
         return package
+
+    def test_studio_upgrade_preserves_companion_and_removes_only_owned_entries(self):
+        prefix = self.home / 'Installed Apps'
+        apps = self.home / 'data/applications'
+        desktop = apps / 'app.underglow.studio.desktop'
+        gui = apps / 'wooting-signals.desktop'
+        package = self.package('Linux', studio=True)
+        installer.install(package, prefix, 'Linux', self.home)
+        self.assertIn('Name=Underglow Studio', desktop.read_text())
+        self.assertIn(f'Exec="{prefix}/bin/underglow-studio"', desktop.read_text())
+        self.assertIn(f'Icon={prefix}/share/wooting-signals/studio.png', desktop.read_text())
+        self.assertIn('underglow-gui', gui.read_text())
+        shutil.rmtree(package)
+        installer.install(self.package('Linux'), prefix, 'Linux', self.home)
+        self.assertFalse(desktop.exists())
+        self.assertTrue(gui.exists())
+        desktop.write_text('unrelated')
+        with self.assertRaisesRegex(RuntimeError, 'unrelated desktop'):
+            installer.install(self.package('Linux', studio=True), prefix, 'Linux', self.home)
+        self.assertFalse((prefix / 'bin/underglow-studio').exists())
+        installer.uninstall(prefix, 'Linux', self.home)
+        self.assertEqual(desktop.read_text(), 'unrelated')
+        self.assertFalse(gui.exists())
+
+    def test_studio_tamper_does_not_install(self):
+        package = self.package('Linux', studio=True)
+        (package / 'bin/underglow-studio').write_bytes(b'changed')
+        with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+            installer.install(package, self.home / 'prefix', 'Linux', self.home)
+        self.assertFalse((self.home / 'data/applications').exists())
 
     def legacy_prefix(self, system):
         prefix = self.home / 'installed'

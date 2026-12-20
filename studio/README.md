@@ -131,3 +131,51 @@ cargo test --locked --bin underglow cpu::tests
 cargo test --locked --test gradient_meter
 cargo test --locked --test setup_edits_cli --test matrix_pi studio_
 ```
+
+## Native test packages
+
+For an already-built app, follow the [installation and hardware checklist](../docs/studio-testing.md).
+To build a matched package, work from the repository root on the target OS
+with Python 3.11+, Node 22.12+ and a current stable Rust toolchain.
+Initialize the pinned submodule with `git submodule update --init`. Supply
+trusted native builds of the pinned RGB SDK and Analog SDK v0.9.1 for the
+target architecture. See the [SDK build](../README.md#1-build-the-rgb-sdk)
+and [Analog SDK](../README.md#first-toy-pressure-driven-ripples) instructions.
+
+On macOS install Xcode command line tools and the Homebrew hidapi and libusb
+dependencies. Use the original SDK inputs, before relocation. The output is
+a new directory containing Underglow Studio.app, a disk image, SHA256SUMS
+and provenance.json. The default minimum OS is the build host's version.
+Use `python3 packaging/studio.py` with the same inputs and `--minimum-os` to
+choose an earlier target supported by every binary and library.
+
+```sh
+make package-studio RGB_SDK=external/wooting-rgb-sdk/mac/libwooting-rgb-sdk.dylib \
+  ANALOG_SDK=/path/to/release/libwooting_analog_sdk_dist.dylib OUTPUT=target/studio-mac
+python3 packaging/smoke_studio.py target/studio-mac
+```
+
+On Ubuntu 24.04 install the packages in the Studio workflow's
+`package-smoke` job plus `build-essential pkg-config libhidapi-dev libudev-dev`.
+For Linux architectures without an Analog SDK release binary, build the
+tagged v0.9.1 workspace using `cargo build --release --locked -p wooting-analog-sdk --features ffi,dist`
+and supply its `target/release/libwooting_analog_sdk.so`. The installer
+receives the standard SDK basename. The output is a new archive and
+a sibling SHA-256 receipt. Run the test from a graphical session or use Xvfb.
+
+```sh
+make package-studio RGB_SDK=external/wooting-rgb-sdk/linux/libwooting-rgb-sdk.so \
+  ANALOG_SDK=/path/to/release/libwooting_analog_sdk_dist.so OUTPUT=target/studio-linux.tar.gz
+dbus-run-session -- xvfb-run -a python3 packaging/smoke_studio.py target/studio-linux.tar.gz
+```
+
+Both paths install locked npm dependencies in the checkout, embed the frontend,
+build the locked Rust packages, and collect notices. They leave the installed
+app and services alone. Run the smoke check only on trusted local artifacts.
+It opens a temporary copy, blocks both SDK paths, saves a meter while paused,
+restarts in simulation, waits for the real WebView to request a live meter
+frame, and restores the v1 backup. The separate CI job runs this with
+synthetic SDK fixtures and never publishes artifacts.
+
+The packages are private local tests. See [dependency review](../docs/license-audit.md)
+before any distribution. The existing companion release commands are unchanged.

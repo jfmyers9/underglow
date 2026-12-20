@@ -18,7 +18,7 @@ import time
 BINARIES = ('underglow', 'underglow-gui', 'underglow-service')
 
 
-def snapshot(root):
+def snapshot(root, studio=False):
     paths = [root / name for name in ('Cargo.toml', 'Cargo.lock', 'build.rs',
                                      'rust-toolchain', 'rust-toolchain.toml')]
     # Include examples used by configuration tests; engine preset defaults live in src/catalog.rs.
@@ -26,6 +26,12 @@ def snapshot(root):
         paths.extend(p for p in (root / directory).rglob('*') if p.is_file())
     paths.append(root / 'external/wooting-rgb-sdk/src/wooting-rgb-sdk.h')
     paths.append(root / 'assets/icon/underglow-256.png')
+    if studio:
+        paths.extend(root / 'studio' / f for f in (
+            'package.json', 'package-lock.json', 'tsconfig.json', 'index.html',
+            'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src-tauri/build.rs', 'src-tauri/tauri.conf.json'))
+        for directory in ('src', 'src-tauri/src', 'src-tauri/capabilities'):
+            paths.extend(p for p in (root / 'studio' / directory).rglob('*') if p.is_file())
     result = {}
     for path in paths:
         try:
@@ -112,7 +118,7 @@ def discover_sdks(env, app_roots=None):
         if key not in env:
             # Prefer either Underglow install over legacy bundles, per library.
             candidates = (root / app / 'Contents/Frameworks' / name
-                          for app in ('Underglow.app', 'Wooting Signals.app')
+                          for app in ('Underglow Studio.app', 'Underglow.app', 'Wooting Signals.app')
                           for root in app_roots)
             for candidate in candidates:
                 if candidate.is_file():
@@ -147,7 +153,8 @@ def stop(process, timeout=3):
 
 
 class Supervisor:
-    def __init__(self, root, runtime, hardware=False):
+    def __init__(self, root, runtime, hardware=False, studio=False):
+        self.studio = studio
         self.root = root
         self.runtime = private_dir(runtime)
         self.state = private_dir(runtime / ('hardware' if hardware else 'simulation'))
@@ -209,27 +216,40 @@ class Supervisor:
         except (ValueError, AttributeError, FileNotFoundError):
             pass
 
-    def spawn(self, args, log=None):
+    def spawn(self, args, log=None, env=None):
         if log is None:
-            return subprocess.Popen(args, cwd=self.root, env=self.env, start_new_session=True)
+            return subprocess.Popen(args, cwd=self.root, env=env or self.env, start_new_session=True)
         with private_file(self.logs / log, append=True) as output:
-            return subprocess.Popen(args, cwd=self.root, env=self.env, start_new_session=True,
+            return subprocess.Popen(args, cwd=self.root, env=env or self.env, start_new_session=True,
                                     stdout=output, stderr=subprocess.STDOUT)
 
     def build(self):
-        self.builder = self.spawn(['cargo', 'build', '--features', 'gui', '--bins',
-                                   '--target-dir', str(self.root / 'target')])
-        try:
-            return self.builder.wait() == 0
-        finally:
-            if self.builder.poll() is not None:
-                self.builder = None
+        commands = [['cargo', 'build', '--locked', '--features', 'gui', '--bins',
+                     '--target-dir', str(self.root / 'target')]]
+        if self.studio:
+            commands.extend([
+                ['npm', '--prefix', 'studio', 'run', 'build'],
+                ['cargo', 'build', '--locked', '--manifest-path', 'studio/src-tauri/Cargo.toml',
+                 '--target-dir', str(self.root / 'studio/src-tauri/target')],
+            ])
+        for command in commands:
+            self.builder = self.spawn(command)
+            try:
+                if self.builder.wait() != 0:
+                    return False
+            finally:
+                if self.builder.poll() is not None:
+                    self.builder = None
+        return True
 
     def stage(self):
         generation = Path(tempfile.mkdtemp(prefix='build-', dir=self.generations))
         try:
             for name in BINARIES:
                 shutil.copy2(self.root / 'target/debug' / name, generation / name)
+            if self.studio:
+                shutil.copy2(self.root / 'studio/src-tauri/target/debug/underglow-studio',
+                             generation / 'underglow-studio')
         except BaseException:
             shutil.rmtree(generation)
             raise
@@ -274,6 +294,8 @@ class Supervisor:
     def rebuild(self, current):
         changed = changes(self.applied, current)
         only_gui = self.engine is not None and gui_only(changed)
+        if self.studio and self.engine is not None and changed:
+            only_gui = all(p.startswith('studio/') or gui_only({p}) for p in changed)
         print('Building (GUI only)' if only_gui else 'Building (engine + GUI)', flush=True)
         if not self.build():
             print('Build failed; last working processes left running. Save to retry.', flush=True)
@@ -302,8 +324,14 @@ class Supervisor:
                                    'Saved selection was not replaced.')
             self.publish_discovery()
         self.gui_generation = generation
-        self.gui = self.spawn([str(generation / 'underglow-gui'), '--state-dir', str(self.state)],
-                              'gui.log')
+        if self.studio:
+            # Only the client needs this override. In hardware mode the
+            # engine must still use the normal per-user ownership leases.
+            client_env = dict(self.env, WOOTING_STATE_DIR=str(self.state))
+            self.gui = self.spawn([str(generation / 'underglow-studio')], 'studio.log', env=client_env)
+        else:
+            self.gui = self.spawn([str(generation / 'underglow-gui'), '--state-dir', str(self.state)],
+                                  'gui.log')
         self.applied = current
         self.prune()
         status = 'engine unchanged' if only_gui else 'paused'
@@ -352,19 +380,20 @@ class Watcher:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--studio', action='store_true', help='watch and launch Studio instead of the companion')
     parser.add_argument('--hardware', action='store_true', help='use real hardware leases, never isolated SDK access')
     args = parser.parse_args()
     os.umask(0o077)
     root = Path(__file__).resolve().parent.parent
     runtime = private_dir(runtime_path(root))
     with acquire_lock(runtime) as lock:
-        supervisor = Supervisor(root, runtime, args.hardware)
+        supervisor = Supervisor(root, runtime, args.hardware, args.studio)
         print(f'Dev {"hardware" if args.hardware else "simulation"}: {supervisor.state}\nLogs: {supervisor.logs}', flush=True)
         def interrupt(_signum, _frame):
             raise KeyboardInterrupt
         signal.signal(signal.SIGTERM, interrupt)
         try:
-            current = snapshot(root)
+            current = snapshot(root, args.studio)
             watcher = Watcher(current)
             supervisor.rebuild(current)
             while True:
@@ -374,7 +403,7 @@ def main():
                 if supervisor.gui is not None and supervisor.gui.poll() is not None:
                     print('GUI exited; stopping development session.', flush=True)
                     break
-                current = snapshot(root)
+                current = snapshot(root, args.studio)
                 if watcher.poll(current, time.monotonic()):
                     supervisor.rebuild(current)
         finally:

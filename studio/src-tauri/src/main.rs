@@ -97,8 +97,21 @@ async fn cpu_sample() -> Result<control::CpuObservation, ()> {
     Ok(sample)
 }
 
+struct SmokeTest(bool);
+
 fn main() {
+    let smoke = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--smoke-test");
+    if smoke
+        && (std::env::var("WOOTING_DEV_SIMULATION").as_deref() != Ok("1")
+            || std::env::var_os("WOOTING_STATE_DIR").is_none_or(|p| p.is_empty()))
+    {
+        eprintln!("Smoke testing requires an isolated simulation engine.");
+        std::process::exit(2);
+    }
     tauri::Builder::default()
+        .manage(SmokeTest(smoke))
         .manage(std::sync::Mutex::new(
             preview::Editor::new().expect("initialize editor"),
         ))

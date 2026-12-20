@@ -1,5 +1,29 @@
 # macOS dependency notice audit
 
+## Studio local packages
+
+Studio has a separate local-test notice inventory on macOS and Linux.
+It does not inherit the historical application review. The package builder
+checks the two Cargo graphs against their own lockfiles, retains registry
+license texts and includes original crate archives where the text is missing
+or the crate declares MPL-2.0. The frontend runtime dependencies are
+`@tauri-apps/api` (Apache-2.0 OR MIT), React, React DOM and Scheduler (MIT).
+The npm lockfile, installed versions and notice texts are recorded separately
+from the Rust graphs. Development-only npm tools are excluded.
+
+See `studio-dependencies.json` under the app's Resources/notices or the Linux
+prefix's share/wooting-signals. It binds the three lockfiles, application
+executables, SDK inputs and collected notices by SHA-256. The manifest lists
+missing crate texts. The target graphs include build dependencies and may
+overstate what is linked. The native SDK versions supplied by the operator
+still require verification.
+
+Before distribution, review the missing texts and source correspondence,
+including the CSS parser and selector crates, font notices, Rust runtimes,
+native dependencies and the SDKs' embedded dependencies. Update the
+hash-pinned distribution audit separately. Studio builds cannot use the
+macOS verified-inputs path. CI creates disposable fixtures only.
+
 ## Underglow rename
 
 Historical evidence below describes the pre-rename collection, not approval of

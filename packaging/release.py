@@ -135,10 +135,54 @@ def validate_notices(directory, native_files):
             raise RuntimeError('invalid license/notice file: ' + notice)
 
 
+def studio_inputs(args):
+    paths = {name: getattr(args, name) for name in ('binary', 'gui', 'studio', 'rgb_sdk', 'analog_sdk')}
+    if platform.system() == 'Darwin':
+        paths['service'] = args.service
+    else:
+        paths['service'] = ROOT / 'packaging/underglow-service'
+    for name in ('Cargo.lock', 'studio/package-lock.json', 'studio/src-tauri/Cargo.lock'):
+        paths[name] = ROOT / name
+    return {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in paths.items()}
+
+
+def validate_studio(args):
+    report = json.loads((args.notices / 'studio-dependencies.json').read_text())
+    if (report.get('schema_version') != 1 or report.get('status') != 'local-test-only'
+            or report.get('inputs') != studio_inputs(args)):
+        raise RuntimeError('Studio inputs changed since notice collection')
+    for section in ('frontend', 'rust'):
+        if not report.get(section):
+            raise RuntimeError('missing Studio dependency notices: ' + section)
+    files = {}
+    for path in args.notices.iterdir():
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('invalid Studio notice: ' + path.name)
+        if path.name != 'studio-dependencies.json':
+            files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    required = {'frontend-licenses.json', 'rust-licenses.json', 'STUDIO.md', 'APPLICATION-LICENSE.txt'}
+    if not required.issubset(files) or report.get('files') != files:
+        raise RuntimeError('Studio notice files missing or changed')
+
+
+def stage_linux_studio(source, dest):
+    # WebKitGTK needs matching system subprocesses, plugins and data files.
+    # Copying ldd's transitive GTK closure into the engine directory breaks it.
+    shutil.copy2(source, dest)
+    run('patchelf', '--remove-rpath', dest)
+    if 'not found' in run('ldd', dest):
+        raise RuntimeError('missing Linux Studio runtime dependency')
+    needed = run('patchelf', '--print-needed', dest).splitlines()
+    if any('/' in name for name in needed):
+        raise RuntimeError('Studio dependencies must use system library names')
+    return sorted(needed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/underglow')
     parser.add_argument('--gui', type=Path, help='optional native GUI binary')
+    parser.add_argument('--studio', type=Path, help='opt-in Linux Studio local test build')
     parser.add_argument('--rgb-sdk', type=Path, required=True)
     parser.add_argument('--analog-sdk', type=Path, required=True)
     parser.add_argument('--notices', type=Path, required=True,
@@ -148,7 +192,8 @@ def main():
     system = platform.system()
     if system not in ('Darwin', 'Linux'):
         parser.error('build on macOS or Linux; cross-packaging is not supported')
-    if args.output.exists():
+    receipt = args.output.with_name(args.output.name + '.sha256')
+    if args.output.exists() or args.output.is_symlink() or receipt.exists() or receipt.is_symlink():
         parser.error('output already exists; refusing overwrite')
     for path in (args.binary, args.rgb_sdk, args.analog_sdk, args.notices / 'NOTICES.md',
                  args.notices / 'MPL-2.0.txt', args.notices / 'native-licenses.json'):
@@ -156,6 +201,10 @@ def main():
             parser.error('missing required input: ' + str(path))
     if args.gui and not args.gui.is_file():
         parser.error('GUI binary missing')
+    if args.studio:
+        if system != 'Linux' or not args.gui:
+            parser.error('Studio archives require Linux and the companion --gui')
+        validate_studio(args)
     suffix = 'dylib' if system == 'Darwin' else 'so'
     with tempfile.TemporaryDirectory(prefix='wooting-release-') as temporary:
         stage = Path(temporary) / 'underglow'
@@ -166,6 +215,9 @@ def main():
         if args.gui:
             inputs.append((args.gui, stage / 'bin/underglow-gui'))
         origins = bundle_dependencies(stage, system)(inputs)
+        if args.studio:
+            runtime = stage_linux_studio(args.studio, stage / 'bin/underglow-studio')
+            origins['bin/underglow-studio'] = str(args.studio)
         validate_notices(args.notices, origins)
         share = stage / 'share/wooting-signals'
         shutil.copytree(args.notices, share)
@@ -173,6 +225,9 @@ def main():
         shutil.copy2(ROOT / 'packaging/underglow-service', stage / 'bin/underglow-service')
         shutil.copy2(ROOT / 'packaging/install.py', stage / 'install.py')
         shutil.copy2(ROOT / 'docs/install.md', stage / 'INSTALL.md')
+        if args.studio:
+            shutil.copy2(ROOT / 'assets/icon/underglow-256.png', share / 'studio.png')
+            shutil.copy2(ROOT / 'docs/studio-testing.md', stage / 'STUDIO.md')
         manifest = {'format': 1, 'system': system, 'architecture': platform.machine(),
                     'source_revision': run('git', '-C', ROOT, 'rev-parse', 'HEAD'),
                     'rgb_source_revision': run('git', '-C', ROOT / 'external/wooting-rgb-sdk', 'rev-parse', 'HEAD'),
@@ -180,12 +235,15 @@ def main():
                     'files': {str(p.relative_to(stage)): hashlib.sha256(p.read_bytes()).hexdigest()
                               for p in sorted(stage.rglob('*')) if p.is_file()},
                     'native_dependencies': sorted(origins)}
+        if args.studio:
+            manifest.update(distribution='local-test-only', studio_system_libraries=runtime,
+                            source_dirty=bool(run('git', '-C', ROOT, 'status', '--porcelain')))
         (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(args.output, 'w:gz') as archive:
             archive.add(stage, arcname='underglow')
     digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
-    args.output.with_name(args.output.name + '.sha256').write_text(digest + '  ' + args.output.name + '\n')
+    receipt.write_text(digest + '  ' + args.output.name + '\n')
     print(args.output)
 
 

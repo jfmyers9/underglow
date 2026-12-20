@@ -21,6 +21,7 @@ import tempfile
 import release
 
 APP = 'Underglow.app'
+STUDIO_APP = 'Underglow Studio.app'
 DEFAULT_ICON = release.ROOT / 'assets/icon/Underglow.icns'
 MACH_MAGICS = (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf',
                b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
@@ -119,6 +120,7 @@ def parser():
     for flag in ('binary', 'gui', 'service', 'rgb-sdk', 'analog-sdk', 'notices', 'output'):
         p.add_argument('--' + flag, type=Path, required=True)
     p.add_argument('--version', required=True, help='numeric major.minor.patch')
+    p.add_argument('--studio', type=Path, help='use Studio as the entry point of a separate local-test app')
     p.add_argument('--identifier', required=True, help='reverse-DNS application identifier')
     p.add_argument('--minimum-os', required=True, help='must cover every native input deployment target')
     p.add_argument('--architecture', choices=('arm64', 'x86_64', 'universal2'), required=True)
@@ -141,6 +143,11 @@ def validate(args):
         raise RuntimeError('--verified-inputs requires operator review of inputs and notices, or use --local-test')
     if args.local_test and (args.sign_identity or args.notary_profile):
         raise RuntimeError('--local-test forbids Developer ID signing and notarization')
+    if args.studio:
+        if not args.local_test or args.identifier != 'app.underglow.studio':
+            raise RuntimeError('Studio requires --local-test and --identifier app.underglow.studio')
+        validate_native(args.studio, args.architecture, args.minimum_os)
+        release.validate_studio(args)
     if args.output.exists() or args.output.is_symlink():
         raise RuntimeError('output already exists; refusing overwrite')
     if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
@@ -192,7 +199,9 @@ def build(args):
         work = Path(temporary)
         product = work / 'product'
         product.mkdir()
-        app = product / APP
+        app_name = STUDIO_APP if args.studio else APP
+        title = app_name.removesuffix('.app')
+        app = product / app_name
         macos = app / 'Contents/MacOS'
         frameworks = app / 'Contents/Frameworks'
         resources = app / 'Contents/Resources'
@@ -201,6 +210,8 @@ def build(args):
                   (args.service, macos / 'underglow-service'),
                   (args.rgb_sdk, frameworks / 'libwooting-rgb-sdk.dylib'),
                   (args.analog_sdk, frameworks / 'libwooting_analog_sdk_dist.dylib')]
+        if args.studio:
+            inputs.insert(0, (args.studio, macos / 'underglow-studio'))
         origins = release.bundle_dependencies(app, 'Darwin', library_dir='Contents/Frameworks', sign=False)(inputs)
         for relative in origins:
             validate_native(app / relative, args.architecture, args.minimum_os)
@@ -216,8 +227,8 @@ def build(args):
                                   ('wooting-gui', 'underglow-gui'),
                                   ('wooting-service', 'underglow-service')]:
             (macos / legacy).symlink_to(canonical)
-        info = {'CFBundleExecutable': 'underglow-gui', 'CFBundleName': 'Underglow',
-                'CFBundleDisplayName': 'Underglow', 'CFBundleIdentifier': args.identifier,
+        info = {'CFBundleExecutable': inputs[0][1].name, 'CFBundleName': title,
+                'CFBundleDisplayName': title, 'CFBundleIdentifier': args.identifier,
                 'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
                 'CFBundleShortVersionString': args.version, 'CFBundleVersion': args.version,
                 'LSMinimumSystemVersion': args.minimum_os, 'NSHighResolutionCapable': True,
@@ -250,22 +261,26 @@ def build(args):
             run('xcrun', 'stapler', 'validate', app)
         image_root = work / 'image'
         image_root.mkdir()
-        shutil.copytree(app, image_root / APP, symlinks=True)
+        shutil.copytree(app, image_root / app_name, symlinks=True)
         (image_root / 'Applications').symlink_to('/Applications')
         (image_root / 'READ ME.txt').write_text(
-            'Drag Underglow.app to Applications, then launch it.\n'
+            f'Drag {app_name} to Applications, then launch it.\n'
             'Login startup is optional. Updates: quit the app and stop its engine before replacing.\n'
+            + ('Studio shares your engine and library. Read STUDIO.md before saving or downgrading.\n'
+               if args.studio else
             'Upgrading Wooting Signals: run the old app Contents/MacOS/wooting-service prepare-update, wait for success, then quit its WS controller.\n'
             'Move the stopped old app aside before installing Underglow.app; keep application data.\n'
-            'If login was enabled, explicitly run /Applications/Underglow.app/Contents/MacOS/underglow-service enable to refresh its path.\n'
+            'If login was enabled, explicitly run /Applications/Underglow.app/Contents/MacOS/underglow-service enable to refresh its path.\n')
             + ('LOCAL TEST BUILD: ad-hoc signed, not notarized; not for public distribution.\n'
                if args.local_test else
                'EARLY RELEASE: ad-hoc signed, NOT notarized; publisher identity is not verified.\n'
                'Gatekeeper may block launch. For a download you trust, System Settings > Privacy & Security > Open Anyway may be available.\n'
                'Open Anyway is not guaranteed, especially on managed Macs. Do not disable Gatekeeper.\n'
                if not args.sign_identity else 'Signing status: ' + mode + '\n'))
-        dmg = product / ('Underglow-' + args.version + '-' + args.architecture + '.dmg')
-        run('hdiutil', 'create', '-volname', 'Underglow', '-srcfolder', image_root,
+        if args.studio:
+            shutil.copy2(release.ROOT / 'docs/studio-testing.md', image_root / 'STUDIO.md')
+        dmg = product / (title.replace(' ', '-') + '-' + args.version + '-' + args.architecture + '.dmg')
+        run('hdiutil', 'create', '-volname', title, '-srcfolder', image_root,
             '-format', 'UDZO', '-ov', dmg)
         if args.sign_identity:
             run('codesign', '--force', '--sign', args.sign_identity, '--timestamp', dmg)

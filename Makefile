@@ -74,3 +74,10 @@ studio-demo:
 	npm --prefix studio run build
 	cargo build --locked --manifest-path studio/src-tauri/Cargo.toml --target-dir studio/src-tauri/target
 	python3 scripts/studio_demo.py
+
+.PHONY: dev-studio package-studio
+dev-studio:
+	python3 scripts/dev.py --studio $(if $(filter 1,$(DEV_HARDWARE)),--hardware,)
+
+package-studio:
+	python3 packaging/studio.py --rgb-sdk "$(RGB_SDK)" --analog-sdk "$(ANALOG_SDK)" --output "$(OUTPUT)"

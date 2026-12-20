@@ -89,6 +89,21 @@ class WatchTests(unittest.TestCase):
         self.assertFalse(watcher.poll({'x': 4}, 6))
         self.assertTrue(watcher.poll({'x': 4}, 7))
 
+    def test_studio_watches_source_without_generated_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before = dev.snapshot(root, True)
+            for f in ('src/main.tsx', 'src-tauri/src/main.rs', 'src-tauri/tauri.conf.json',
+                      'src-tauri/capabilities/studio.json', 'src-tauri/target/release/app',
+                      'node_modules/example/index.js', 'dist/index.html', 'package-lock.json'):
+                path = root / 'studio' / f
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('fixture')
+            self.assertEqual(dev.snapshot(root), before)
+            self.assertEqual(dev.changes(before, dev.snapshot(root, True)), {
+                'studio/src/main.tsx', 'studio/src-tauri/src/main.rs', 'studio/src-tauri/tauri.conf.json',
+                'studio/src-tauri/capabilities/studio.json', 'studio/package-lock.json'})
+
     def test_mode_environment(self):
         with mock.patch.dict(os.environ, {'WOOTING_STATE_DIR': 'danger', 'WOOTING_DEV_SIMULATION': '1'}):
             env = dev.environment(Path('/tmp/test'), True)
@@ -210,6 +225,27 @@ class LifecycleTests(unittest.TestCase):
         self.initial = {'src/main.rs': b'one', 'src/bin/underglow-gui.rs': b'one'}
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self.supervisor.close)
+
+    def test_studio_reload_keeps_engine_and_hardware_lease_namespace(self):
+        binary = self.root / 'studio/src-tauri/target/debug/underglow-studio'
+        binary.parent.mkdir(parents=True)
+        binary.write_text(FAKE)
+        binary.chmod(0o700)
+        with mock.patch.object(dev, 'discover_sdks'):
+            s = FakeSupervisor(self.root, self.root / 'test-studio', hardware=True, studio=True)
+        self.addCleanup(s.close)
+        with mock.patch.object(s, 'spawn', wraps=s.spawn) as spawn:
+            self.assertTrue(s.rebuild(self.initial))
+            self.assertNotIn('WOOTING_STATE_DIR', s.env)
+            self.assertEqual(spawn.call_args.kwargs['env']['WOOTING_STATE_DIR'], str(s.state))
+        self.assertEqual(s.gui.args, [str(s.gui_generation / 'underglow-studio')])
+        original, client = s.engine, s.gui
+        self.assertTrue(s.rebuild({**self.initial, 'studio/src/main.tsx': b'changed'}))
+        self.assertIs(s.engine, original)
+        self.assertIsNot(s.gui, client)
+        self.assertIsNotNone(client.poll())
+        self.assertTrue(s.rebuild({'src/main.rs': b'changed'}))
+        self.assertIsNot(s.engine, original)
 
     def test_pi_setup_and_private_discovery_are_automatic(self):
         s = self.supervisor

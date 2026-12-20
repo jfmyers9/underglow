@@ -21,11 +21,14 @@ def installed_binary(prefix, name, legacy):
     return canonical if canonical.exists() else prefix / 'bin' / legacy
 
 
-def desktop_entry(binary):
+def desktop_entry(binary, name="Underglow", icon=None):
     if '\n' in str(binary) or '\r' in str(binary):
         raise ValueError('desktop paths cannot contain newlines')
     escaped = str(binary).replace('\\', '\\\\').replace('"', '\\"').replace('`', '\\`').replace('$', '\\$').replace('%', '%%')
-    return '[Desktop Entry]\nType=Application\nName=Underglow\nExec="' + escaped + '"\nTerminal=false\nCategories=Utility;\n'
+    entry = f'[Desktop Entry]\nType=Application\nName={name}\nExec="{escaped}"\nTerminal=false\nCategories=Utility;\n'
+    if icon:
+        entry += 'Icon=' + str(icon).replace('\\', '\\\\') + '\n'
+    return entry
 
 
 def integrations(prefix, system, home, remove=False):
@@ -61,17 +64,47 @@ def integrations(prefix, system, home, remove=False):
             shutil.rmtree(legacy)
     else:
         data = Path(os.environ.get('XDG_DATA_HOME', home / '.local/share'))
-        desktop = data / 'applications/wooting-signals.desktop'
-        content = desktop_entry(prefix / 'bin/underglow-gui')
-        old_content = desktop_entry(prefix / 'bin/wooting-gui').replace('Name=Underglow', 'Name=Wooting Signals')
-        if remove:
-            if desktop.exists() and desktop.read_text() in (content, old_content):
-                desktop.unlink()
-        elif (prefix / 'bin/underglow-gui').exists():
-            if desktop.exists() and desktop.read_text() not in (content, old_content):
-                raise RuntimeError('refusing to replace unrelated desktop entry')
-            desktop.parent.mkdir(parents=True, exist_ok=True)
-            desktop.write_text(content)
+        applications = data / 'applications'
+        gui = prefix / 'bin/underglow-gui'
+        studio = prefix / 'bin/underglow-studio'
+        legacy = desktop_entry(prefix / 'bin/wooting-gui').replace('Name=Underglow', 'Name=Wooting Signals')
+        entries = [
+            (applications / 'wooting-signals.desktop', gui, desktop_entry(gui), legacy),
+            (applications / 'app.underglow.studio.desktop', studio,
+             desktop_entry(studio, 'Underglow Studio', prefix / 'share/wooting-signals/studio.png'), None),
+        ]
+        # Check both launchers before changing either. Retire only our own
+        # entries when removing Studio or returning to a CLI-only release.
+        changes = []
+        for path, binary, content, old in entries:
+            wanted = not remove and binary.is_file()
+            if path.is_symlink() or (path.exists() and (not path.is_file() or path.read_text() not in (content, old))):
+                if wanted:
+                    raise RuntimeError('refusing to replace unrelated desktop entry: ' + str(path))
+                continue
+            if wanted or path.exists():
+                changes.append((path, content if wanted else None, path.read_bytes() if path.exists() else None))
+        applied = []
+        try:
+            for path, content, previous in changes:
+                if content is None:
+                    path.unlink()
+                else:
+                    applications.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=applications, delete=False) as tmp:
+                        tmp.write(content.encode())
+                    try:
+                        os.replace(tmp.name, path)
+                    finally:
+                        Path(tmp.name).unlink(missing_ok=True)
+                applied.append((path, previous))
+        except OSError:
+            for path, previous in reversed(applied):
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(previous)
+            raise
 
 
 def install(package, prefix, system, home):
@@ -102,6 +135,11 @@ def install(package, prefix, system, home):
     suffix = 'dylib' if system == 'Darwin' else 'so'
     required += ['lib/wooting-signals/libwooting-rgb-sdk.' + suffix,
                  'lib/wooting-signals/libwooting_analog_sdk_dist.' + suffix]
+    if 'bin/underglow-studio' in files or 'studio_system_libraries' in manifest:
+        required += ['bin/underglow-studio', 'bin/underglow-gui', 'share/wooting-signals/studio.png',
+                     'share/wooting-signals/studio-dependencies.json']
+        if not os.access(package / 'bin/underglow-studio', os.X_OK):
+            raise RuntimeError('Studio executable missing or not executable')
     for name in required:
         if name not in files or not (package / name).is_file():
             raise RuntimeError('incomplete release: ' + name)
