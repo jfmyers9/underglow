@@ -526,3 +526,104 @@ zones = ['function']
         log.lines().filter(|s| *s == "close").count()
     );
 }
+
+#[test]
+fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause() {
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    let mut h = Harness::new();
+    h.start(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/layers-profile.toml"
+    ));
+    let dir = h.dir.join("runtime");
+    let call = |action| control::request(&dir, action).unwrap();
+    let inspected = || {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let setup = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: setup.id,
+            revision: setup.revision,
+            library_revision: info.library_revision,
+        }
+    };
+    let base = inspected();
+    let state = dir.join("state.json");
+    let backup = dir.join("state.before-signals.json");
+    let before = fs::read(&state).unwrap();
+    let save = || Action::StudioSave {
+        expected: base.clone(),
+        mode: SaveMode::Create,
+        document: serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap(),
+    };
+    fs::create_dir(&backup).unwrap();
+    assert_eq!(call(save())["reason"], "persistence_failed");
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(inspected(), base);
+    fs::remove_dir(&backup).unwrap();
+    let result = call(save());
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["status"]["state"], "paused");
+    assert_eq!(result["setup"]["document"]["revision"], 1);
+    assert_eq!(result["studio"]["library_revision"], 1);
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(call(save())["reason"], "conflict");
+    assert_eq!(
+        call(Action::StudioResume { expected: base })["reason"],
+        "conflict"
+    );
+    assert!(h.log().is_empty());
+    let saved = inspected();
+    h.stop();
+    h.start(PROFILE);
+    assert_eq!(
+        call(Action::StudioResume { expected: saved })["reason"],
+        "conflict"
+    );
+    let ready = inspected();
+    assert_eq!(ready.id, "cpu-meter");
+    assert_eq!(
+        call(Action::LibraryGet {
+            id: ready.id.clone()
+        })["library"]["document"],
+        result["setup"]["document"]
+    );
+    let resume = call(Action::StudioResume {
+        expected: ready.clone(),
+    });
+    assert_eq!(resume["status"]["state"], "active", "{resume}");
+    let rejected = call(Action::StudioSave {
+        expected: ready.clone(),
+        mode: SaveMode::Active,
+        document: serde_json::from_value(result["setup"]["document"].clone()).unwrap(),
+    });
+    assert_eq!(rejected["reason"], "pause_required");
+    // Each control connection is already closed. The engine owns sampling and output.
+    let deadline = Instant::now() + Duration::from_secs(7);
+    let preview = loop {
+        let value = call(Action::Preview);
+        if value["sample"]["health"] == "ready" {
+            break value;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let expected: Vec<u8> = serde_json::from_value(preview["preview"]["rgb"].clone()).unwrap();
+    h.wait_frame(0, |rgb| rgb == expected);
+    let written = h.frames().len();
+    h.wait_frame(written + 2, |_| true);
+    assert_eq!(h.cli(&["control", "pause"])["status"]["state"], "paused");
+    assert!(h.log().lines().last() == Some("close"));
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    h.stop();
+    fs::rename(&state, dir.join("preserved-v2.json")).unwrap();
+    fs::copy(&backup, &state).unwrap();
+    h.start(PROFILE);
+    assert_eq!(inspected().id, "layer-demo");
+    h.stop();
+}

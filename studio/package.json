@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "start": "npm run build && cargo run --locked --manifest-path src-tauri/Cargo.toml"
+    "start": "npm run build && cd .. && cargo build --locked --bin underglow --target-dir target && cargo run --locked --manifest-path studio/src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

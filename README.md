@@ -20,13 +20,16 @@ model, macOS/Linux packaging, background engine, configuration, and GUI plan.
 
 ## Underglow Studio
 
-[Studio](studio/README.md) is an experimental desktop client for macOS and
-Linux. Run `npm --prefix studio ci` once, then `make studio-demo` to edit a
-CPU gradient meter in a private draft. Select keys on the 80HE ANSI keyboard,
-change the signal range and colors, and preview live CPU usage or simulate a
-value. The demo starts on F1–F12 with keyboard access disabled. Use `make studio`
-to open a copy of an existing engine setup or work offline. Studio does not
-save changes or activate lighting yet.
+[Studio](studio/README.md) is the experimental visual editor for macOS and
+Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start
+engine** if offline. Choose **New setup** and **Sources** to build a live CPU
+meter on an 80HE ANSI. **Save setup** stores the setup in the engine library
+and leaves lighting paused. Use **Library** to reopen a saved setup.
+
+For physical output, [build the RGB SDK](#1-build-the-rgb-sdk), switch to
+**Live**, then confirm **Resume lighting**. Closing Studio leaves the engine
+running. **Pause lighting** releases the keyboard. For temporary testing,
+`make studio-demo` disables hardware and removes its library on exit.
 
 ## Companion app
 

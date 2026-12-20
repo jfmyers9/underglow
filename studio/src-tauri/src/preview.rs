@@ -1,5 +1,6 @@
 //! One private editor per Studio window. Rendering never contacts the engine.
-use crate::draft::{self, Draft, Edit, View};
+use crate::draft::{self, Draft, Edit, Origin, View};
+use crate::operations;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -181,16 +182,81 @@ pub fn open_editor(editor: State<'_>) -> Result<Start, String> {
 }
 
 #[tauri::command]
-pub async fn load_active(editor: State<'_>, generation: String) -> Result<View, String> {
-    let (origin, doc) = tauri::async_runtime::spawn_blocking(draft::load)
-        .await
-        .map_err(|_| "Engine unavailable.")??;
+pub async fn load_active(
+    editor: State<'_>,
+    generation: String,
+    selected: Option<(Origin, String)>,
+) -> Result<View, String> {
+    let (origin, doc) =
+        operations::background(move || draft::load(&operations::dir()?, selected)).await?;
+    acknowledge(editor, generation, origin, doc)
+}
+
+fn acknowledge(
+    editor: State<'_>,
+    generation: String,
+    origin: Origin,
+    doc: SetupDocument,
+) -> Result<View, String> {
     let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
     editor.draft.check(&generation)?;
     let runtime = compile(&doc, &editor.info)?;
     editor.draft.replace(origin, doc);
     editor.install(runtime);
     Ok(editor.draft.view())
+}
+
+#[tauri::command]
+pub async fn save_setup(
+    editor: State<'_>,
+    generation: String,
+    expected: Origin,
+    copy: Option<String>,
+    pause: bool,
+) -> Result<View, String> {
+    let (mode, doc) = {
+        let editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+        editor.draft.check(&generation)?;
+        editor.draft.prepare_save(&expected, copy)?
+    };
+    let (origin, doc) = operations::background(move || {
+        operations::save(&operations::dir()?, expected, mode, doc, pause)
+    })
+    .await?;
+    acknowledge(editor, generation, origin, doc)
+}
+
+#[tauri::command]
+pub async fn resume_lighting(
+    editor: State<'_>,
+    generation: String,
+    expected: Origin,
+) -> Result<(), String> {
+    let expected = {
+        let editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+        editor.draft.check(&generation)?;
+        editor.draft.resume_base(&expected)?
+    };
+    operations::background(move || {
+        operations::lighting(
+            &operations::dir()?,
+            underglow::control::Action::StudioResume { expected },
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pause_lighting(expected: Origin) -> Result<(), String> {
+    operations::background(move || {
+        operations::lighting(
+            &operations::dir()?,
+            underglow::control::Action::StudioPause {
+                expected: expected.guard()?,
+            },
+        )
+    })
+    .await
 }
 
 #[tauri::command]

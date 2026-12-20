@@ -1,6 +1,20 @@
 {
   "identifier": "studio",
-  "description": "Read setup and CPU data, edit and preview a private Studio draft.",
-  "windows": ["main"],
-  "permissions": ["allow-engine-status", "allow-cpu-sample", "allow-open-editor", "allow-edit-draft", "allow-load-active", "allow-preview-frame"]
+  "description": "Edit, save and preview setups and control the local lighting engine from Studio.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-engine-status",
+    "allow-cpu-sample",
+    "allow-open-editor",
+    "allow-edit-draft",
+    "allow-load-active",
+    "allow-preview-frame",
+    "allow-list-setups",
+    "allow-save-setup",
+    "allow-pause-lighting",
+    "allow-resume-lighting",
+    "allow-start-engine"
+  ]
 }

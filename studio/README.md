@@ -1,10 +1,8 @@
 # Underglow Studio
 
-Studio is a Tauri desktop editor for the existing Underglow engine. Open a
-private copy of the active setup or start a new one. Meter edits and preview
-settings stay in memory until the window closes. Studio cannot save or
-activate lighting yet. **Engine** shows the setup and output state of the
-running engine independently of your draft.
+Studio is a Tauri desktop editor for the Underglow engine. **Editor** works
+on a private draft. **Engine** shows the selected setup and actual keyboard
+output state. The engine owns the library, the CPU sampler and the keyboard.
 
 ## Run from the repository root
 
@@ -14,14 +12,24 @@ The host embeds the local React build. It needs no dev server or Tauri CLI.
 
 ```sh
 npm --prefix studio ci
-make studio-demo
+make studio
 ```
+
+Studio connects to the local engine. If offline, choose **Start engine** to
+launch it paused. This leaves login settings alone. A supervised development
+session uses its own launcher. Use matching builds of Studio and the engine.
+An older running engine may need to be stopped and restarted with the new
+binary. If the engine displays a legacy-only profile, use the companion
+app's setup adoption flow before saving in Studio.
+
+For a hardware-disabled trial, run `make studio-demo`. It stores changes in
+a temporary library that is deleted when the demo closes.
 
 ## Make a CPU meter
 
-The demo opens a copy of the [CPU meter](../examples/cpu-meter.json). Choose
-**New setup** for a blank draft. You can also run `make studio` without an
-engine and choose **Simulate**.
+Open **New setup** for a blank draft and edit its name in the toolbar. The
+demo opens a copy of the [CPU meter](../examples/cpu-meter.json). **Simulate**
+also works offline.
 
 1. Choose **Sources** or **Add layer**, then **System → CPU usage → Use in Studio**.
    This creates a named signal and a gradient meter above the other layers.
@@ -53,6 +61,31 @@ The Rust host validates and compiles each accepted draft. The window receives
 only editor fields, the named-key layout and rendered frames over a private
 channel. Simulated values never go to the engine. Animated backgrounds render
 at up to 30 fps while the editor is visible.
+
+## Save, reopen and run on the keyboard
+
+1. Choose **Save setup**. Check the setup name and choose **Save and select**.
+   If lighting is running, **Pause and save** releases the keyboard first.
+   Choose **Save as a new copy** to keep the previous version. A successful
+   save leaves the engine paused. Only the setup and its bindings are stored.
+2. Open **Library** and choose **Open** to edit a saved setup. Opening a
+   draft leaves physical output unchanged. To run a different saved setup,
+   choose **Select setup** and confirm. If another client changes the
+   selection or library, reload the active setup or save a new copy.
+3. For an 80HE ANSI, [build the RGB SDK](../README.md#1-build-the-rgb-sdk)
+   or set `WOOTING_RGB_SDK_PATH` before launching the engine. Select **Live**
+   with a clean, selected setup, choose **Resume lighting** and confirm the
+   name and engine brightness. The preview brightness slider stays local.
+4. Check for **Lighting active**. If the engine is retrying, check the SDK,
+   USB connection, layout and other RGB writers. Use **Pause lighting** to
+   cancel retries and release control. If release fails, check the keyboard
+   before restarting the engine.
+
+Closing Studio discards unsaved edits and leaves engine intent unchanged.
+To release the keyboard with Studio closed, use
+`target/debug/underglow control pause` from the repository root with the same
+state directory. See [backup and rollback](../docs/setup-format.md#studio-storage-and-rollback)
+before using an older engine.
 
 ## Try a temporary engine
 
@@ -96,5 +129,5 @@ cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow cpu::tests
 cargo test --locked --test gradient_meter
-cargo test --locked --test setup_edits_cli studio_
+cargo test --locked --test setup_edits_cli --test matrix_pi studio_
 ```

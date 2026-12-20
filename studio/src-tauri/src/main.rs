@@ -1,4 +1,5 @@
 mod draft;
+mod operations;
 mod preview;
 
 use serde::Serialize;
@@ -23,6 +24,8 @@ enum Connection {
 #[derive(Serialize)]
 struct Details {
     live_cpu: bool,
+    can_save: bool,
+    can_resume: bool,
     generation: String,
     setup_versions: Vec<u32>,
     library_revision: String,
@@ -47,6 +50,8 @@ impl From<Result<Discovery, ControlError>> for Connection {
                 protocol: status.schema_version,
                 studio: studio.map(|info| {
                     Box::new(Details {
+                        can_save: info.features.iter().any(|f| f == "studio-save"),
+                        can_resume: info.features.iter().any(|f| f == "studio-resume"),
                         live_cpu: info.features.iter().any(|f| f == "studio-sample"),
                         generation: info.generation,
                         setup_versions: info.setup_versions,
@@ -103,6 +108,11 @@ fn main() {
             preview::open_editor,
             preview::edit_draft,
             preview::load_active,
+            operations::list_setups,
+            operations::start_engine,
+            preview::save_setup,
+            preview::resume_lighting,
+            preview::pause_lighting,
             preview::preview_frame
         ])
         .run(tauri::generate_context!())

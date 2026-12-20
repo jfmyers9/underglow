@@ -582,3 +582,96 @@ fn studio_v2_setup_in_simulation_round_trips_without_persisting_a_sample() {
     assert!(!engine.dir.join("runtime/lighting.lock").exists());
     engine.stop();
 }
+
+#[test]
+fn studio_guarded_cli_round_trip_checks_all_revisions_and_preserves_other_entries() {
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let info = h.call(&["studio-info"], None, true);
+    let generation = info["studio"]["generation"].as_str().unwrap();
+    let original = h.show()["document"].clone();
+    let save = |id: &str, rev: &str, lib: &str, mode: &str, doc: &Value, ok| {
+        h.call(
+            &[
+                "studio-save",
+                "--generation",
+                generation,
+                "--id",
+                id,
+                "--revision",
+                rev,
+                "--library-revision",
+                lib,
+                "--mode",
+                mode,
+            ],
+            Some(&doc.to_string()),
+            ok,
+        )
+    };
+    let mut meter: Value =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    let before = h.disk();
+    for (id, rev, lib) in [
+        ("other", "0", "0"),
+        ("layer-demo", "1", "0"),
+        ("layer-demo", "0", "1"),
+    ] {
+        assert_eq!(
+            save(id, rev, lib, "create", &meter, false)["reason"],
+            "conflict"
+        );
+    }
+    meter["signals"][0]["max_bp"] = json!(0);
+    assert_eq!(
+        save("layer-demo", "0", "0", "create", &meter, false)["reason"],
+        "invalid_document"
+    );
+    assert_eq!(h.disk(), before);
+    meter["signals"][0]["max_bp"] = json!(6500);
+    let created = save("layer-demo", "0", "0", "create", &meter, true);
+    assert_eq!(created["setup"]["document"]["signals"], meter["signals"]);
+    assert_eq!(
+        h.call(&["library", "get", "layer-demo"], None, true)["library"]["document"],
+        original
+    );
+    let resume = [
+        "studio-resume",
+        "--generation",
+        generation,
+        "--id",
+        "cpu-meter",
+        "--revision",
+        "1",
+        "--library-revision",
+        "1",
+    ];
+    assert_eq!(h.call(&resume, None, false)["reason"], "hardware_disabled");
+    assert_eq!(
+        save("cpu-meter", "1", "1", "create", &original, false)["reason"],
+        "conflict"
+    );
+    meter["name"] = json!("Updated");
+    assert_eq!(
+        save("cpu-meter", "1", "1", "active", &meter, true)["setup"]["revision"],
+        2
+    );
+    assert_eq!(
+        save("cpu-meter", "2", "2", "library", &original, true)["setup"]["revision"],
+        3
+    );
+    let reopened =
+        h.call(&["library", "get", "cpu-meter"], None, true)["library"]["document"].clone();
+    assert_eq!(reopened["name"], "Updated");
+    assert_eq!(
+        save("layer-demo", "3", "3", "library", &reopened, true)["setup"]["revision"],
+        4
+    );
+    assert_eq!(
+        h.call(&["library", "list"], None, true)["library"]["setups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    h.stop();
+}

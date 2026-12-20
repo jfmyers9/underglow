@@ -41,6 +41,17 @@ pub struct Request {
 pub enum Action {
     Status,
     StudioInfo,
+    StudioSave {
+        expected: StudioBase,
+        mode: SaveMode,
+        document: SetupDocument,
+    },
+    StudioPause {
+        expected: StudioBase,
+    },
+    StudioResume {
+        expected: StudioBase,
+    },
     StudioSample {
         metric: Metric,
     },
@@ -93,6 +104,41 @@ pub enum Action {
         #[serde(default)]
         ripple_palette: bool,
     },
+}
+
+/// The complete identity inspected by the editor, checked again by the engine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, clap::Args)]
+#[serde(deny_unknown_fields)]
+pub struct StudioBase {
+    #[arg(long)]
+    pub generation: String,
+    #[arg(long)]
+    pub id: String,
+    #[arg(long)]
+    pub revision: u64,
+    #[arg(long)]
+    pub library_revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+pub enum SaveMode {
+    Active,
+    Create,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StudioReason {
+    Conflict,
+    InvalidDocument,
+    PauseRequired,
+    Incompatible,
+    PersistenceFailed,
+    HardwareDisabled,
+    ActivationFailed,
+    ReleaseFailed,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

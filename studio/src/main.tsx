@@ -7,6 +7,8 @@ import "./editor.css";
 
 type Details = {
   live_cpu: boolean;
+  can_save: boolean;
+  can_resume: boolean;
   generation: string;
   setup_versions: number[];
   library_revision: string;
@@ -25,7 +27,7 @@ type Status = {
 
 const messages = {
   connecting: ["Connecting", "Looking for the local Underglow engine…"],
-  offline: ["Engine offline", "Start the Underglow engine in the same state directory. Studio will reconnect automatically."],
+  offline: ["Engine offline", "Use Start engine in the editor. Studio reconnects automatically."],
   incompatible: ["Incompatible protocol", "This engine uses a different control protocol. Update Studio and the engine to matching versions."],
   failed: ["Couldn’t read engine status", "Check access to the local engine and verify that it responds to the CLI."],
 };
@@ -115,7 +117,7 @@ function Overview({ status }: { status: Status }) {
         <h3>Lighting</h3>
         <strong className="state">{state}</strong>
         <p>{status.has_error ? "The engine reported an error. Check CLI status for details."
-          : state === "paused" ? "Underglow isn’t sending lighting updates."
+          : state === "paused" ? "Resume a saved setup from the editor."
           : state === "active" ? "The engine is driving the keyboard."
           : state === "retrying" ? "The engine is retrying the connection."
           : "Check engine diagnostics for details."}</p>
@@ -157,7 +159,12 @@ function App() {
     </header>
     <main className={preview ? "editing" : undefined}>
       <div hidden={!preview}>
-        <Editor visible={preview}
+        <Editor visible={preview} refresh={refresh}
+          output={connected ? {
+            state: connection.state, error: connection.has_error, brightness: connection.brightness,
+            canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
+            name: connection.studio?.active_setup?.name,
+          } : null}
           active={connected && connection.studio?.active_setup ? {
             generation: connection.studio.generation, library_revision: connection.studio.library_revision,
             id: connection.studio.active_setup.id, revision: connection.studio.active_setup.revision,

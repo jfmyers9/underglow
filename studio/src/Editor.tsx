@@ -1,17 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useLiveCpu } from "./useLiveCpu";
-import { ramp, useDraft, useFrame, type Origin } from "./draft";
+import { ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
-function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-label={title} onCancel={close}>
-    <div className="line"><h2>{title}</h2><button aria-label="Close" onClick={close}>×</button></div>
-    {children}
-  </dialog>;
-}
+import { Dialog } from "./Dialog";
+import { SetupActions, type Output } from "./SetupActions";
 
 function History({ sequence, value }: { sequence?: string; value: number | null }) {
   const [points, setPoints] = useState<number[]>([]);
@@ -31,11 +25,11 @@ function History({ sequence, value }: { sequence?: string; value: number | null 
   </svg>;
 }
 
-type Props = { visible: boolean; generation: string | null; engine: string; active: Origin | null };
+type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
 type Modal = "sources" | "discard" | "load" | null;
 
-export function Editor({ visible, generation, engine, active }: Props) {
-  const { draft, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active);
+export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
+  const { draft, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
   const [modal, setModal] = useState<Modal>(null);
   const [live, setLive] = useState(true);
   const [simulated, setSimulated] = useState(5000);
@@ -60,18 +54,17 @@ export function Editor({ visible, generation, engine, active }: Props) {
   const sources = () => setModal("sources");
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (!visible || modal || !draft?.undo || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z"
+      if (!visible || modal || loading || document.querySelector("dialog[open]") || !draft?.undo || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z"
         || e.shiftKey || e.target instanceof HTMLInputElement) return;
       e.preventDefault();
       void edit({kind:"undo"});
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [draft, modal, visible]);
+  }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
-  const changed = draft.origin && active && (draft.origin.id !== active.id || draft.origin.revision !== active.revision
-    || draft.origin.generation !== active.generation || draft.origin.library_revision !== active.library_revision);
+  const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
   function showSignal(id: string) {
     const linked = draft?.layers.find(l => l.meter?.signal === id);
     if (linked) {
@@ -87,15 +80,18 @@ export function Editor({ visible, generation, engine, active }: Props) {
   return <div className="editor">
     <div className="toolbar" inert={loading}>
       <Field name="Setup name" value={draft.name} commit={name => edit({ kind:"rename", name })}/>
-      <span className="badge">{loading ? "Loading…" : draft.dirty ? "Edited draft" : "Private draft"}</span>
+      <span className="badge">{loading ? "Working…" : draft.dirty ? "Unsaved" : draft.stored ? "Saved" : "Draft"}</span>
       <div className="spacer"/>
       <button onClick={() => edit({ kind:"new" })}>New setup</button>
-      {active && <button disabled={loading} onClick={() => draft.dirty ? setModal("load") : edit({kind:"load"})}>Load active</button>}
+
       <button disabled={!draft.undo} title="Undo (⌘/Ctrl Z)" onClick={() => edit({ kind:"undo" })}>↶ Undo</button>
       <button disabled={!draft.dirty} onClick={() => setModal("discard")}>Discard</button>
+      <SetupActions draft={draft} edit={edit} active={active} output={output} engine={engine}
+        live={live} changed={changed}/>
     </div>
     {issue && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
-    {changed && <div className="banner">The engine changed. Your draft is intact. Load active to refresh it.</div>}
+    {changed && <div className="banner">The engine changed. Your draft is intact.
+      <button onClick={() => draft.dirty ? setModal("load") : edit({kind:"load"})}>Load active</button></div>}
     <div className="workspace" inert={loading}>
       <aside className="sidebar">
         <div className="line"><b>Layers</b><span>{draft.layers.length}</span></div>
@@ -122,7 +118,7 @@ export function Editor({ visible, generation, engine, active }: Props) {
           <span>{signal.name}<small>{signal.min_bp / 100}–{signal.max_bp / 100}%</small></span></button>)}
         {!draft.signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
-        <p className="privacy">Preview only. Changes stay here until you close Studio. Keyboard lighting stays unchanged.</p>
+        <p className="privacy">Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard.</p>
       </aside>
       <div className="canvas">
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}

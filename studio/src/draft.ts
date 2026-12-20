@@ -9,7 +9,7 @@ export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
-  generation: string; name: string; dirty: boolean; undo: boolean;
+  generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   origin: Origin | null; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
@@ -22,7 +22,11 @@ export type Change =
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
 export type Edit =
-  | { kind: "new" | "undo" | "discard" | "load" }
+  | { kind: "new" | "undo" | "discard" }
+  | { kind: "load"; selected?: [Origin, string] }
+  | { kind: "save"; expected: Origin; pause: boolean; copy: string | null }
+  | { kind: "resume" | "pause"; expected: Origin }
+  | { kind: "start" }
   | { kind: "rename"; name: string }
   | { kind: "add"; signal: string | null }
   | ({ kind: "signal" } & Signal)
@@ -32,7 +36,11 @@ export type Edit =
 export const hex = (rgb: RGB) => "#" + rgb.map(n => n.toString(16).padStart(2, "0")).join("").toUpperCase();
 export const ramp = (colors: Stops) => "linear-gradient(90deg," + colors.map(hex).join(",") + ")";
 
-export function useDraft(active: Origin | null) {
+export function sameOrigin(a: Origin, b: Origin) {
+  return a.generation === b.generation && a.id === b.id && a.revision === b.revision && a.library_revision === b.library_revision;
+}
+
+export function useDraft(active: Origin | null, refresh: () => void) {
   const [draft, setDraft] = useState<Draft>();
   const [keys, setKeys] = useState<Key[]>([]);
   const [error, setError] = useState("");
@@ -53,16 +61,33 @@ export function useDraft(active: Origin | null) {
   // Serialize edits so even consecutive keystrokes use the accepted generation.
   function edit(edit: Edit, group?: string) {
     // Once a user starts a draft, a late first connection must never replace it.
-    started.current = true;
+    if (edit.kind !== "start") started.current = true;
     chain.current = chain.current.then(async () => {
       const generation = current.current?.generation;
       if (generation === undefined) return;
       try {
         setError("");
-        if (edit.kind === "load") setLoading(true);
-        const next = edit.kind === "load"
-          ? await invoke<Draft>("load_active", { generation })
-          : await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
+        let next: Draft;
+        switch (edit.kind) {
+          case "start":
+            setLoading(true);
+            await invoke("start_engine");
+            return;
+          case "pause": case "resume":
+            setLoading(true);
+            await invoke(edit.kind + "_lighting", { generation, expected: edit.expected });
+            return;
+          case "load":
+            setLoading(true);
+            next = await invoke<Draft>("load_active", { generation, selected: edit.selected ?? null });
+            break;
+          case "save":
+            setLoading(true);
+            next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy });
+            break;
+          default:
+            next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
+        }
         accept(next, ["load", "add", "discard", "new"].includes(edit.kind));
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
         if (["load", "discard", "undo", "new"].includes(edit.kind)) resetForms(n => n + 1);
@@ -70,6 +95,7 @@ export function useDraft(active: Origin | null) {
         setError(String(error));
       } finally {
         setLoading(false);
+        if (["save", "resume", "pause", "start", "load"].includes(edit.kind)) refresh();
       }
     });
     return chain.current;

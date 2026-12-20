@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use underglow::connection_registry::ConnectionRegistry;
-use underglow::control::{self, Action, ActiveSetup, Request, StudioInfo};
+use underglow::control::{
+    self, Action, ActiveSetup, Request, SaveMode, StudioBase, StudioInfo, StudioReason,
+};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::setup::SetupDocument;
 use underglow::setup_edits;
@@ -45,6 +47,23 @@ enum ControlCommand {
     Status,
     /// Read Studio compatibility, active setup identity and lighting status.
     StudioInfo,
+    /// Save a setup from bounded JSON stdin while paused. Requires studio-info identity.
+    StudioSave {
+        #[command(flatten)]
+        expected: StudioBase,
+        #[arg(long, value_enum)]
+        mode: SaveMode,
+    },
+    /// Resume only the inspected, saved setup.
+    StudioResume {
+        #[command(flatten)]
+        expected: StudioBase,
+    },
+    /// Pause only if the inspected setup is still selected.
+    StudioPause {
+        #[command(flatten)]
+        expected: StudioBase,
+    },
     /// Read the latest CPU sample and renew five seconds of preview demand.
     StudioSample {
         #[arg(value_enum, default_value = "cpu.usage")]
@@ -226,6 +245,8 @@ struct Status {
 struct Response {
     ok: bool,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<StudioReason>,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     studio: Option<StudioInfo>,
@@ -349,6 +370,68 @@ fn preset(name: &str) -> Result<String, Error> {
         .map(|visualization| visualization.preset_config())
         .ok_or_else(|| format!("unknown visualization preset: {name}").into())
 }
+fn uses_signals(state: &Saved) -> Result<bool, Error> {
+    let v2 = |doc: &SetupDocument| doc.schema_version == underglow::setup::SIGNAL_SCHEMA_VERSION;
+    Ok(state
+        .setup_library
+        .as_ref()
+        .is_some_and(|lib| lib.documents.iter().any(v2))
+        || toml::from_str::<AppConfig>(&state.config)?
+            .setup
+            .as_ref()
+            .is_some_and(v2))
+}
+
+// A v2 library entry alone makes old engines unable to load state.json.
+// Publish a separate, synced, private snapshot before the first upgrade.
+fn backup_before_signals(dir: &Path, candidate: &Saved) -> ProgramResult {
+    let path = dir.join("state.json");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let bytes = read_limited(&path)?;
+    let previous: Saved = serde_json::from_str(&bytes)?;
+    if uses_signals(&previous)? {
+        return Ok(());
+    }
+    if previous.enabled || candidate.enabled {
+        return Err("Pause lighting before upgrading to numeric signals".into());
+    }
+    let mut backup = dir.join("state.before-signals.json");
+    let directory = File::open(dir)?;
+    if let Ok(meta) = fs::symlink_metadata(&backup) {
+        // A retry after a failed state commit may find an identical backup.
+        if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
+            return Err("cannot replace existing state.before-signals.json backup".into());
+        }
+        if read_limited(&backup)? == bytes {
+            directory.sync_all()?;
+            return Ok(());
+        }
+        // A rollback or removal of the last v2 setup can lead to a new
+        // upgrade later. Preserve both snapshots, never overwrite the first.
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        backup = dir.join(format!("state.before-signals.{epoch}.json"));
+    }
+    let temp = dir.join(format!(".before-signals-{}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = (|| -> ProgramResult {
+        file.write_all(bytes.as_bytes())?;
+        file.sync_all()?;
+        fs::hard_link(&temp, backup)?;
+        directory.sync_all()?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+
 fn save(dir: &Path, state: &Saved) -> ProgramResult {
     if let Some(library) = &state.setup_library {
         library.validate()?;
@@ -357,24 +440,8 @@ fn save(dir: &Path, state: &Saved) -> ProgramResult {
     if bytes.len() as u64 + 1 > LIMIT {
         return Err("saved state exceeds 1 MiB; remove saved setups before saving".into());
     }
-    // Until Studio has a rollback-safe upgrade path, never strand a normal
-    // profile (including an inactive library entry) on an older binary.
-    if !crate::sdk::hardware_disabled() {
-        let v2 =
-            |doc: &SetupDocument| doc.schema_version == underglow::setup::SIGNAL_SCHEMA_VERSION;
-        if state
-            .setup_library
-            .as_ref()
-            .is_some_and(|lib| lib.documents.iter().any(v2))
-            || toml::from_str::<AppConfig>(&state.config)?
-                .setup
-                .as_ref()
-                .is_some_and(v2)
-        {
-            return Err(
-                "v2 setup persistence requires an isolated hardware-disabled engine".into(),
-            );
-        }
+    if !crate::sdk::hardware_disabled() && uses_signals(state)? {
+        backup_before_signals(dir, state)?;
     }
     // Create a new private file, sync contents, atomically rename, then sync the directory.
     // Never truncate the last valid snapshot on a failed edit or process crash.
@@ -622,12 +689,155 @@ struct Runtime {
     sdk: Option<PathBuf>,
     active: Option<Active>,
     last_error: Option<String>,
+    release_failed: bool,
     retry_attempt: u32,
     retry_at: Option<Instant>,
     next_frame: Instant,
     healthy_since: Instant,
 }
 impl Runtime {
+    fn studio_info(&self, generation: &str) -> Result<StudioInfo, Error> {
+        let mut features = vec![
+            "gradient-meter".into(),
+            "studio-sample".into(),
+            "setup-show".into(),
+            "library-list".into(),
+            "preview".into(),
+            "studio-save".into(),
+            "studio-pause".into(),
+        ];
+        if !crate::sdk::hardware_disabled() {
+            features.push("studio-resume".into());
+        }
+        Ok(StudioInfo {
+            generation: generation.into(),
+            setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
+            features,
+            active_setup: self.config.setup.as_ref().map(|setup| ActiveSetup {
+                id: setup.id.clone(),
+                name: setup.name.clone(),
+                revision: setup.revision,
+            }),
+            library_revision: self.library()?.revision,
+        })
+    }
+
+    // The socket loop is the sole writer. Check AND commit in this turn, with
+    // no intervening client request between identity validation and SDK open.
+    fn studio_action(
+        &mut self,
+        generation: &str,
+        action: Action,
+    ) -> Result<(), (StudioReason, Error)> {
+        use StudioReason::*;
+        let expected = match &action {
+            Action::StudioInfo => return Ok(()),
+            Action::StudioPause { expected }
+            | Action::StudioResume { expected }
+            | Action::StudioSave { expected, .. } => expected,
+            _ => return Err((Incompatible, "unsupported Studio operation".into())),
+        };
+        let current = self.config.setup.as_ref().ok_or_else(|| {
+            (
+                Incompatible,
+                Error::from("Adopt a canonical setup in the companion app first"),
+            )
+        })?;
+        let library = self.library().map_err(|e| (Incompatible, e))?;
+        if expected.generation != generation
+            || expected.id != current.id
+            || expected.revision != current.revision
+            || expected.library_revision != library.revision
+        {
+            return Err((
+                Conflict,
+                "The engine or setup changed. Reload or save a new copy.".into(),
+            ));
+        }
+        if matches!(action, Action::StudioPause { .. }) {
+            return self.pause().map_err(|e| {
+                (
+                    if self.release_failed {
+                        ReleaseFailed
+                    } else {
+                        PersistenceFailed
+                    },
+                    e,
+                )
+            });
+        }
+        if self.release_failed {
+            return Err((
+                ReleaseFailed,
+                "Keyboard release was not acknowledged".into(),
+            ));
+        }
+        if self.saved.enabled
+            || self.active.is_some()
+            || self.retry_at.is_some()
+            || self.last_error.is_some()
+        {
+            return Err((PauseRequired, "Pause lighting successfully first".into()));
+        }
+        match action {
+            Action::StudioResume { .. } => {
+                if crate::sdk::hardware_disabled() {
+                    return Err((HardwareDisabled, crate::sdk::SIMULATION_NOTICE.into()));
+                }
+                self.action(Action::Resume).map_err(|e| {
+                    (
+                        if self.saved.enabled {
+                            ActivationFailed
+                        } else {
+                            PersistenceFailed
+                        },
+                        e,
+                    )
+                })
+            }
+            Action::StudioSave {
+                ref document, mode, ..
+            } => {
+                let exists = library.get(&document.id).is_ok();
+                let same = document.id == current.id;
+                if !match mode {
+                    SaveMode::Active => same,
+                    SaveMode::Create => !same && !exists,
+                    SaveMode::Library => !same && exists,
+                } {
+                    return Err((Conflict, "Setup identity or library entry changed".into()));
+                }
+                let next = setup_edits::replace_setup(Some(current), expected.revision, document)
+                    .map_err(|e| (InvalidDocument, e.into()))?;
+                CompiledSetup::compile(&next).map_err(|e| (InvalidDocument, e.into()))?;
+                let mut candidate = library.clone();
+                if !same {
+                    match library.get(&current.id) {
+                        Ok(stored) if !setup_library::same_content(current, stored) => {
+                            return Err((
+                                Conflict,
+                                "Save the active composition before switching".into(),
+                            ));
+                        }
+                        Err(_) => candidate.documents.push(current.clone()),
+                        _ => {}
+                    }
+                }
+                let library = candidate
+                    .update(
+                        expected.library_revision,
+                        &LibraryMutation::Store {
+                            document: next.clone(),
+                        },
+                    )
+                    .map_err(|e| (InvalidDocument, e.into()))?;
+                self.install_setup_with_library(next, library)
+                    .map_err(|e| (PersistenceFailed, e))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn connection_report(&self) -> serde_json::Value {
         let health = self
             .connectors
@@ -962,8 +1172,11 @@ impl Runtime {
         }
     }
     fn release(&mut self) -> ProgramResult {
-        if let Some(mut active) = self.active.take() {
-            active.close()?;
+        if let Some(mut active) = self.active.take()
+            && let Err(error) = active.close()
+        {
+            self.release_failed = true;
+            return Err(error);
         }
         Ok(())
     }
@@ -1014,11 +1227,21 @@ impl Runtime {
             self.last_error = Some(error.to_string());
             return Err(error);
         }
+        if self.release_failed {
+            return Err(
+                "Keyboard release was not acknowledged. Restart the engine before resuming.".into(),
+            );
+        }
         self.last_error = None;
         Ok(())
     }
     fn action(&mut self, action: Action) -> ProgramResult {
         match action {
+            Action::StudioSave { .. }
+            | Action::StudioPause { .. }
+            | Action::StudioResume { .. } => {
+                return Err("Studio mutations require an engine identity check".into());
+            }
             Action::Status
             | Action::StudioInfo
             | Action::StudioSample { .. }
@@ -1119,6 +1342,14 @@ impl Runtime {
                 migrate_saved(&mut candidate, false)?;
                 let parsed = validate(&candidate.config)?;
                 let preview = LivePreview::new(&parsed, &self.sources.observe(0)?)?;
+                // A selected config can reuse the very same setup ID and revision.
+                // Invalidate outstanding Studio confirmations even in that case.
+                if let Some(lib) = &mut candidate.setup_library {
+                    lib.revision = lib
+                        .revision
+                        .checked_add(1)
+                        .ok_or("setup library revision exhausted")?;
+                }
                 save(&self.dir, &candidate)?;
                 let cleanup = self.release();
                 self.saved = candidate;
@@ -1317,6 +1548,7 @@ pub fn run(
         sdk,
         active: None,
         last_error: None,
+        release_failed: false,
         retry_attempt: 0,
         retry_at: None,
         next_frame: Instant::now(),
@@ -1350,6 +1582,7 @@ pub fn run(
                 Err(error) => return Err(error.into()),
             };
             let mut studio = None;
+            let mut reason = None;
             let mut sample = None;
             let mut diagnostics = None;
             let mut preview = None;
@@ -1370,6 +1603,7 @@ pub fn run(
                 }
                 let request: Request = serde_json::from_slice(&bytes)?;
                 if request.schema_version != control::SCHEMA_VERSION {
+                    reason = Some(StudioReason::Incompatible);
                     return Err("unsupported protocol version".into());
                 }
                 connection_request = matches!(
@@ -1383,25 +1617,13 @@ pub fn run(
                 if let Action::Select { config } = &request.action {
                     warning = crate::connection_store::select_warning(config);
                 }
-                if matches!(request.action, Action::StudioInfo) {
-                    studio = Some(StudioInfo {
-                        generation: generation.clone(),
-                        setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
-                        features: vec![
-                            "gradient-meter".into(),
-                            "studio-sample".into(),
-                            "setup-show".into(),
-                            "library-list".into(),
-                            "preview".into(),
-                        ],
-                        active_setup: runtime.config.setup.as_ref().map(|setup| ActiveSetup {
-                            id: setup.id.clone(),
-                            name: setup.name.clone(),
-                            revision: setup.revision,
-                        }),
-                        library_revision: runtime.library()?.revision,
-                    });
-                }
+                let studio_request = matches!(
+                    request.action,
+                    Action::StudioInfo
+                        | Action::StudioSave { .. }
+                        | Action::StudioResume { .. }
+                        | Action::StudioPause { .. }
+                );
                 let meter_preview = matches!(request.action, Action::Preview)
                     && runtime
                         .preview
@@ -1430,6 +1652,7 @@ pub fn run(
                 let setup_request = matches!(
                     request.action,
                     Action::SetupShow
+                        | Action::StudioSave { .. }
                         | Action::SetupEdit { .. }
                         | Action::SetupReplace { .. }
                         | Action::LibraryUpdate {
@@ -1454,7 +1677,17 @@ pub fn run(
                 if let Some(id) = &selected_id {
                     runtime.library()?.get(id)?;
                 }
-                runtime.action(request.action)?;
+                if studio_request {
+                    runtime.studio_action(&generation, request.action).map_err(
+                        |(kind, error)| {
+                            reason = Some(kind);
+                            error
+                        },
+                    )?;
+                    studio = Some(runtime.studio_info(&generation)?);
+                } else {
+                    runtime.action(request.action)?;
+                }
                 if setup_request {
                     setup = Some(runtime.setup_document());
                 }
@@ -1465,15 +1698,20 @@ pub fn run(
             })();
             let response = Response {
                 ok: result.is_ok(),
+                reason,
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
-                studio,
                 sample,
-                connectors: runtime
-                    .connectors
-                    .as_ref()
-                    .map(|c| c.status())
-                    .unwrap_or_default(),
+                connectors: if studio.is_some() || reason.is_some() {
+                    vec![]
+                } else {
+                    runtime
+                        .connectors
+                        .as_ref()
+                        .map(|c| c.status())
+                        .unwrap_or_default()
+                },
+                studio,
                 diagnostics,
                 preview,
                 setup,
@@ -1482,7 +1720,12 @@ pub fn run(
                 warning,
             };
             // A disconnected UI cannot terminate the engine or undo an applied operation.
-            let _ = serde_json::to_writer(&mut stream, &response);
+            let encoded = serde_json::to_vec(&response)?;
+            if encoded.len() < control::MAX_FRAME_BYTES as usize {
+                let _ = stream.write_all(&encoded);
+            } else {
+                let _ = stream.write_all(br#"{"ok":false,"error":"response exceeds 1 MiB","reason":"response_too_large"}"#);
+            }
             let _ = stream.write_all(b"\n");
             if stop {
                 break;
@@ -1516,6 +1759,13 @@ pub fn control(options: ControlOptions) -> ProgramResult {
         let action = match options.command {
             ControlCommand::Status => Action::Status,
             ControlCommand::StudioInfo => Action::StudioInfo,
+            ControlCommand::StudioSave { expected, mode } => Action::StudioSave {
+                expected,
+                mode,
+                document: read_setup_json(std::io::stdin().lock())?,
+            },
+            ControlCommand::StudioResume { expected } => Action::StudioResume { expected },
+            ControlCommand::StudioPause { expected } => Action::StudioPause { expected },
             ControlCommand::StudioSample { metric } => Action::StudioSample { metric },
             ControlCommand::Library { command } => match command {
                 LibraryCommand::List => Action::LibraryList,
@@ -2079,6 +2329,7 @@ zones = ['function']
             sdk: None,
             active: None,
             last_error: None,
+            release_failed: false,
             retry_attempt: 0,
             retry_at: None,
             next_frame: Instant::now(),

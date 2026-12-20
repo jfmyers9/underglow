@@ -150,3 +150,23 @@ dialog .line:first-child { margin-bottom:18px }
 }
 
 .editor .context { padding:7px 10px; background:#282733; border-radius:7px; margin-bottom:12px }
+
+.toolbar { flex-wrap:wrap; row-gap:8px; padding-inline:18px }
+.editor .toolbar input { width:clamp(135px,17vw,260px) }
+.toolbar .lighting, .action-hint { padding-inline:7px; font-size:12px; color:#bcbacb }
+.lighting.active { color:#80e7bc }
+.lighting.retrying, .lighting.error { color:#ffb483 }
+.editor .resume:not(:disabled) { color:#97f3d3; border-color:#3a7965; background:#1a3932 }
+.editor dialog { max-height:85vh; overflow:auto; overflow-wrap:anywhere }
+.editor dialog > p { line-height:1.6; font-size:13px; margin:12px 0; color:#c9c7d7 }
+.editor dialog > p.invalid { color:#ff9d9d }
+.editor .copy { display:flex; gap:8px; align-items:center; cursor:pointer; margin:14px 0 }
+.editor .copy input { accent-color:var(--accent) }
+.copy-name { display:block; margin-block:14px }
+.copy-name input { margin-top:5px }
+@media (max-width:1120px) {
+  .editor .toolbar button { padding:5px 7px; font-size:12px }
+  .toolbar { gap:5px; padding-inline:12px }
+  .editor .toolbar input { width:138px }
+  .toolbar .badge { display:none }
+}

@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
-use underglow::control::{self, Action};
+use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
 use underglow::setup::{
     Layer, Renderer, SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION, SetupDocument, SignalDefinition, Target,
 };
@@ -50,7 +50,8 @@ pub enum Change {
     Remove,
 }
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct Origin {
     generation: String,
     id: String,
@@ -58,39 +59,76 @@ pub struct Origin {
     library_revision: String,
 }
 
-fn current(dir: &std::path::Path) -> Result<Origin, String> {
+impl Origin {
+    pub fn from_info(info: StudioInfo) -> Result<Self, String> {
+        let setup = info
+            .active_setup
+            .ok_or("Adopt a setup in the companion app first.")?;
+        Ok(Self {
+            generation: info.generation,
+            id: setup.id,
+            revision: setup.revision.to_string(),
+            library_revision: info.library_revision.to_string(),
+        })
+    }
+
+    pub fn guard(&self) -> Result<StudioBase, String> {
+        Ok(StudioBase {
+            generation: self.generation.clone(),
+            id: self.id.clone(),
+            revision: self.revision.parse().map_err(|_| "Invalid revision.")?,
+            library_revision: self
+                .library_revision
+                .parse()
+                .map_err(|_| "Invalid library revision.")?,
+        })
+    }
+}
+
+pub const CONFLICT: &str = "The engine or setup changed. Load active or save a new copy.";
+pub fn current(dir: &std::path::Path) -> Result<Origin, String> {
     let info = control::discover(dir)
         .ok()
         .and_then(|d| d.studio)
         .ok_or("Cannot read the active engine. Your draft is unchanged.")?;
-    let setup = info
-        .active_setup
-        .ok_or("This engine has no active setup.")?;
-    Ok(Origin {
-        generation: info.generation,
-        id: setup.id,
-        revision: setup.revision.to_string(),
-        library_revision: info.library_revision.to_string(),
-    })
+    Origin::from_info(info)
 }
 
-pub fn load() -> Result<(Origin, SetupDocument), String> {
-    let dir = control::state_dir().map_err(|_| "Engine state is unavailable.")?;
-    let before = current(&dir)?;
-    let mut reply = control::request(&dir, Action::SetupShow)
-        .map_err(|_| "Could not load the active setup.")?;
+pub fn load(
+    dir: &std::path::Path,
+    selected: Option<(Origin, String)>,
+) -> Result<(Origin, SetupDocument), String> {
+    let before = current(dir)?;
+    let id = if let Some((expected, id)) = selected {
+        if before != expected {
+            return Err(CONFLICT.into());
+        }
+        id
+    } else {
+        before.id.clone()
+    };
+    let active = id == before.id;
+    let action = if active {
+        Action::SetupShow
+    } else {
+        Action::LibraryGet { id: id.clone() }
+    };
+    let mut reply =
+        control::request(dir, action).map_err(|_| "Could not load the selected setup.")?;
     if reply["ok"] != true {
-        return Err("The engine could not share this setup.".into());
+        return Err("This setup is unavailable. Refresh the library.".into());
     }
-    let document: SetupDocument = serde_json::from_value(reply["setup"]["document"].take())
+    let section = if active { "setup" } else { "library" };
+    let doc: SetupDocument = serde_json::from_value(reply[section]["document"].take())
         .map_err(|_| "This setup requires a newer Studio version.")?;
-    if document.id != before.id
-        || document.revision.to_string() != before.revision
-        || current(&dir)? != before
+    if doc.id != id
+        || (active && doc.revision.to_string() != before.revision)
+        || (!active && reply["library"]["revision"] != before.guard()?.library_revision)
+        || current(dir)? != before
     {
-        return Err("The active setup changed while loading. Try again.".into());
+        return Err(CONFLICT.into());
     }
-    Ok((before, document))
+    Ok((before, doc))
 }
 
 #[derive(Serialize)]
@@ -98,6 +136,8 @@ pub struct View {
     pub generation: String,
     name: String,
     dirty: bool,
+    selected: bool,
+    stored: bool,
     undo: bool,
     origin: Option<Origin>,
     signals: Vec<SignalDefinition>,
@@ -197,6 +237,8 @@ impl Draft {
             generation: self.generation.to_string(),
             name: self.doc.name.clone(),
             dirty: self.doc != self.base,
+            selected: self.origin.as_ref().is_some_and(|o| o.id == self.doc.id),
+            stored: self.origin.is_some() && self.doc.id == self.base.id,
             undo: !self.history.is_empty(),
             origin: self.origin.clone(),
             signals: self.doc.signals.clone(),
@@ -209,6 +251,40 @@ impl Draft {
                     )
             }),
         }
+    }
+
+    pub fn resume_base(&self, expected: &Origin) -> Result<StudioBase, String> {
+        if self.origin.as_ref() != Some(expected)
+            || self.base != self.doc
+            || self.doc.id != expected.id
+            || self.doc.revision.to_string() != expected.revision
+        {
+            return Err("Save this draft or load the active setup before resuming.".into());
+        }
+        expected.guard()
+    }
+
+    pub fn prepare_save(
+        &self,
+        expected: &Origin,
+        copy: Option<String>,
+    ) -> Result<(SaveMode, SetupDocument), String> {
+        let mut doc = self.doc.clone();
+        let mode = if let Some(name) = copy {
+            doc.id = blank().id;
+            doc.name = name.trim().into();
+            SaveMode::Create
+        } else if self.origin.as_ref().is_some_and(|base| base != expected) {
+            return Err(CONFLICT.into());
+        } else if self.origin.is_none() || doc.id != self.base.id {
+            SaveMode::Create
+        } else if doc.id == expected.id {
+            SaveMode::Active
+        } else {
+            SaveMode::Library
+        };
+        doc.validate()?;
+        Ok((mode, doc))
     }
 
     pub fn replace(&mut self, origin: Origin, doc: SetupDocument) {
@@ -379,6 +455,50 @@ fn edit_meter(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_requires_an_acknowledged_clean_current_draft_and_copy_rekeys_conflicts() {
+        let mut draft = Draft::new();
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/cpu-meter.json")).unwrap();
+        let base = Origin {
+            id: doc.id.clone(),
+            generation: "g".into(),
+            revision: "0".into(),
+            library_revision: "2".into(),
+        };
+        let new = Origin {
+            generation: "restarted".into(),
+            ..base.clone()
+        };
+        draft.replace(base.clone(), doc.clone());
+        assert!(draft.resume_base(&base).is_ok());
+        assert!(draft.resume_base(&new).is_err());
+        draft.doc.name = "Edited".into();
+        assert!(draft.resume_base(&base).is_err());
+        assert!(draft.prepare_save(&new, None).is_err());
+        let (mode, copy) = draft.prepare_save(&new, Some("Recovered".into())).unwrap();
+        assert!(matches!(mode, SaveMode::Create));
+        assert_ne!(copy.id, doc.id);
+        assert_eq!(copy.name, "Recovered");
+        assert_eq!(copy.signals, doc.signals);
+        assert_eq!(copy.layers, doc.layers);
+        draft.replace(
+            Origin {
+                id: "other".into(),
+                ..base.clone()
+            },
+            doc,
+        );
+        assert!(draft.resume_base(draft.origin.as_ref().unwrap()).is_err());
+        assert!(matches!(
+            draft
+                .prepare_save(draft.origin.as_ref().unwrap(), None)
+                .unwrap()
+                .0,
+            SaveMode::Library
+        ));
+    }
 
     #[test]
     fn preserve_active_setup_order_groups_identity_and_private_fields() {

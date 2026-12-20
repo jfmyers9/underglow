@@ -1,0 +1,235 @@
+//! Only the host talks to the private engine socket. A write is never retried.
+use crate::draft::{self, CONFLICT, Origin};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use underglow::control::{self, Action, ControlError, SaveMode, StudioReason};
+use underglow::setup::SetupDocument;
+use underglow::setup_library::SetupSummary;
+
+pub fn dir() -> Result<std::path::PathBuf, String> {
+    control::state_dir().map_err(|_| "Engine state is unavailable.".into())
+}
+
+pub async fn background<T: Send + 'static>(
+    op: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(op)
+        .await
+        .map_err(|_| "Could not complete the engine request.")?
+}
+
+#[tauri::command]
+pub async fn list_setups(expected: Origin) -> Result<Vec<SetupSummary>, String> {
+    background(move || {
+        let dir = dir()?;
+        let mut reply =
+            control::request(&dir, Action::LibraryList).map_err(|_| "Library unavailable.")?;
+        if reply["ok"] != true
+            || reply["library"]["revision"] != expected.guard()?.library_revision
+            || draft::current(&dir)? != expected
+        {
+            return Err(CONFLICT.into());
+        }
+        serde_json::from_value(reply["library"]["setups"].take())
+            .map_err(|_| "Cannot read the setup list.".into())
+    })
+    .await
+}
+
+fn rejection(reply: &serde_json::Value) -> String {
+    use StudioReason::*;
+    let message = match serde_json::from_value(reply["reason"].clone()).ok() {
+        Some(Conflict) => CONFLICT,
+        Some(PauseRequired) => "The engine has not confirmed a clean pause. Pause lighting first.",
+        Some(InvalidDocument) => "Check the setup and library size limits. Your draft is intact.",
+        Some(PersistenceFailed) => {
+            "Could not save. Check state directory permissions, backup and storage limits."
+        }
+        Some(HardwareDisabled) => "Keyboard access is disabled in the demo.",
+        Some(ActivationFailed) => {
+            "Check your RGB SDK and keyboard connection. The engine may be retrying."
+        }
+        Some(ReleaseFailed) => "Release failed. Check the keyboard and restart the engine.",
+        _ => "The engine rejected this operation. Check that Studio and the engine are up to date.",
+    };
+    message.into()
+}
+
+pub fn lighting(dir: &Path, action: Action) -> Result<(), String> {
+    let reply = control::request(dir, action)
+        .map_err(|_| "Lighting request unconfirmed. Check engine status before trying again.")?;
+    if reply["ok"] != true {
+        return Err(rejection(&reply));
+    }
+    Ok(())
+}
+
+pub fn save(
+    dir: &Path,
+    expected: Origin,
+    mode: SaveMode,
+    doc: SetupDocument,
+    pause: bool,
+) -> Result<(Origin, SetupDocument), String> {
+    let base = expected.guard()?;
+    if pause {
+        lighting(
+            dir,
+            Action::StudioPause {
+                expected: base.clone(),
+            },
+        )?;
+    }
+    let action = Action::StudioSave {
+        expected: base.clone(),
+        mode,
+        document: doc.clone(),
+    };
+    let verify = |origin: &Origin, saved: &SetupDocument| {
+        let Ok(now) = origin.guard() else {
+            return false;
+        };
+        now.generation == base.generation
+            && now.id == doc.id
+            && now.revision == saved.revision
+            && base.revision.checked_add(1) == Some(now.revision)
+            && base.library_revision.checked_add(1) == Some(now.library_revision)
+            && underglow::setup_library::same_content(&doc, saved)
+    };
+    if let Ok(mut reply) = control::request(dir, action) {
+        if reply["ok"] == false && reply["reason"] != "response_too_large" {
+            return Err(rejection(&reply));
+        }
+        if reply["ok"] == true
+            && reply["status"]["state"] == "paused"
+            && let Ok(info) = serde_json::from_value(reply["studio"].take())
+            && let Ok(origin) = Origin::from_info(info)
+            && let Ok(saved) = serde_json::from_value(reply["setup"]["document"].take())
+            && verify(&origin, &saved)
+        {
+            return Ok((origin, saved));
+        }
+    }
+    // The rename may already have committed even if the connection closed.
+    if let Ok((origin, saved)) = draft::load(dir, None)
+        && verify(&origin, &saved)
+    {
+        return Ok((origin, saved));
+    }
+    Err(
+        "Save unconfirmed. Check the active setup before trying again. Your draft is intact."
+            .into(),
+    )
+}
+
+#[tauri::command]
+pub async fn start_engine() -> Result<(), String> {
+    background(launch_paused).await
+}
+
+fn launch_paused() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("WOOTING_DEV_SUPERVISED").is_some()
+        || std::env::var_os("WOOTING_DEV_SIMULATION").is_some()
+    {
+        return Err("Start the engine through the development launcher.".into());
+    }
+    let dir = dir()?;
+    match control::discover(&dir) {
+        Ok(_) => return Ok(()),
+        Err(ControlError::Unavailable(_)) => (),
+        _ => return Err("An engine may already be running. Check its status.".into()),
+    }
+    let sibling = std::env::current_exe()
+        .map_err(|_| "Cannot locate the Studio executable.")?
+        .with_file_name("underglow");
+    #[cfg(debug_assertions)]
+    let sibling = if sibling.is_file() {
+        sibling
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/underglow")
+    };
+    let mut child = Command::new(sibling)
+        .args(["engine", "--paused"])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Cannot launch the companion underglow binary.")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if child
+            .try_wait()
+            .map_err(|_| "Cannot read engine status.")?
+            .is_some()
+        {
+            return Err(
+                "Engine exited. Check for another running engine or an incompatible state file."
+                    .into(),
+            );
+        }
+        if control::discover(&dir).is_ok() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    control::discover(&dir)
+        .map(|_| ())
+        .map_err(|_| "Engine startup unconfirmed. Check the Engine tab.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    fn origin() -> Origin {
+        serde_json::from_value(
+            json!({"id":"cpu-meter", "generation":"test", "revision":"3","library_revision":"8"}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn lost_save_reply_is_reconciled_by_reading_without_repeating_the_write() {
+        let dir = std::env::temp_dir().join(format!("ug-ack-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let mut doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/cpu-meter.json")).unwrap();
+        doc.revision = 3;
+        let mut acknowledged = doc.clone();
+        acknowledged.revision += 1;
+        let server = std::thread::spawn(move || {
+            for action in ["studio-save", "studio-info", "setup-show", "studio-info"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+                    action
+                );
+                if action == "studio-save" {
+                    continue;
+                }
+                let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"paused","brightness":255},
+                    "studio":{"generation":"test","setup_versions":[1,2],"features":["studio-save"],
+                    "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":4},"library_revision":9},
+                    "setup":{"document":acknowledged,"revision":4}});
+                writeln!(stream, "{reply}").unwrap();
+            }
+        });
+        let (ack, saved) = save(&dir, origin(), SaveMode::Active, doc, false).unwrap();
+        assert_eq!(saved.revision, 4);
+        assert_eq!(ack.guard().unwrap().library_revision, 9);
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

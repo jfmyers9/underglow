@@ -57,9 +57,34 @@ For enabled CPU meters, `control preview` includes the same `sample` used for
 the frame. Both commands renew sampling for five seconds, even while lighting
 is paused. The preview's `meters` object is keyed by layer ID with
 the signal ID, name, health, raw and normalized basis points, and lit count.
-A setup stores only definitions. Public sharing remains v1-only. During this
-preview phase, use an isolated hardware-disabled engine for v2 persistence.
-Older binaries can reject a library containing a v2 document.
+A setup stores only definitions. Public sharing remains v1-only.
+
+## Studio storage and rollback
+
+Studio uses the same per-user state directory as the companion app and CLI.
+The engine checks the generation, current setup ID, setup revision and library
+revision from `control studio-info` before applying a Studio mutation.
+`control studio-pause`, `control studio-save` and `control studio-resume` take
+`--generation`, `--id`, `--revision` and `--library-revision`. Save also takes
+`--mode active` for the current ID, `--mode create` for a fresh ID or
+`--mode library` for an existing inactive entry, and reads a setup from stdin.
+Save commits the library and selected setup together while paused. Read the
+returned identity before any subsequent operation. Resume is always explicit.
+If a save acknowledgement is lost, Studio checks the committed identity and
+content without resending the write.
+
+Older binaries can reject a library containing even one inactive v2 document.
+Before upgrading an existing v1 state file outside the simulator, the engine
+requires a pause and writes a private `state.before-signals.json` snapshot
+next to `state.json`. Backup failure blocks the upgrade. Later upgrades after
+a downgrade can create timestamped snapshots alongside the first.
+
+To roll back, pause lighting, stop the engine and ensure a service will not
+restart it. Preserve the newer `state.json` separately. Copy the appropriate
+pre-upgrade snapshot to `state.json` with private permissions (0600), leaving
+the original backup and `connections.json` intact. Start the older engine
+with `--paused` in the same state directory and verify the selected setup.
+Later edits are in the preserved newer file.
 
 ## Layer fields
 
