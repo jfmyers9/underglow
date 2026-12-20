@@ -535,10 +535,46 @@ fn studio_v2_setup_in_simulation_round_trips_without_persisting_a_sample() {
     assert_eq!(engine.show()["document"], json!(document));
     let before = engine.disk();
     let preview = engine.call(&["preview"], None, true);
-    assert_eq!(
-        preview["preview"]["meters"]["meter"]["health"],
-        "unavailable"
+    assert_eq!(preview["preview"]["meters"]["meter"]["health"], "warming");
+    assert!(preview["sample"]["value_bp"].is_null());
+    assert_eq!(preview["status"]["state"], "paused");
+    let info = engine.call(&["studio-info"], None, true);
+    assert!(
+        info["studio"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "studio-sample")
     );
+    let dir = engine.dir.join("runtime");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "CPU meter never produced a matching frame"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let sample = underglow::control::cpu_sample(&dir).unwrap();
+        assert_eq!(sample.generation, info["studio"]["generation"]);
+        let Some(bp) = sample.value_bp else { continue };
+        let frame = engine.call(&["preview"], None, true);
+        if frame["sample"]["sequence"] != sample.sequence {
+            continue;
+        }
+        assert_eq!(frame["sample"]["value_bp"], bp);
+        assert_eq!(frame["preview"]["meters"]["meter"]["value_bp"], bp);
+        let lit = (usize::from(bp) * 12) / 10_000;
+        assert_eq!(frame["preview"]["meters"]["meter"]["lit_count"], lit);
+        let rgb = frame["preview"]["rgb"].as_array().unwrap();
+        for (i, pixel) in rgb.chunks_exact(3).enumerate() {
+            assert_eq!(pixel.iter().any(|c| c != 0), (2..2 + lit).contains(&i));
+        }
+        let cli = engine.call(&["studio-sample", "cpu.usage"], None, true);
+        assert_eq!(cli["sample"]["health"], "ready");
+        assert_eq!(cli["sample"]["generation"], sample.generation);
+        assert!(cli["sample"]["age_ms"].as_u64().unwrap() < 3000);
+        break;
+    }
     assert_eq!(engine.disk(), before);
     engine.stop();
     engine.start();

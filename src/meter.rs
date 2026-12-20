@@ -3,8 +3,10 @@ use crate::key_targets::canonical_coord;
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame};
 use crate::setup::SignalDefinition;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+
+pub const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub const KEYS: [&str; 12] = [
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
@@ -14,7 +16,7 @@ pub const KEYS: [&str; 12] = [
 pub static COORDS: LazyLock<[MatrixCoord; KEYS.len()]> =
     LazyLock::new(|| KEYS.map(|key| canonical_coord(key).expect("canonical F-key")));
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Health {
     Warming,
@@ -43,6 +45,14 @@ impl CpuSample {
         health: Health::Unavailable,
         value_bp: None,
     };
+
+    pub fn health(self) -> Health {
+        self.health
+    }
+
+    pub fn value_bp(self) -> Option<u16> {
+        self.value_bp
+    }
 
     pub(crate) fn is_ready(self) -> bool {
         self.value_bp.is_some()

@@ -154,6 +154,27 @@ fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
 }
 
 #[test]
+fn disabling_the_last_meter_clears_its_observation_across_edits() {
+    let mut doc = fixture();
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    runtime.set_cpu_sample(CpuSample::ready(5000).unwrap());
+    let registry = Registry::default();
+    for enabled in [false, true] {
+        doc.layers[0].enabled = enabled;
+        runtime.reconfigure(
+            CompiledSetup::compile(&doc).unwrap(),
+            &registry.snapshot(),
+            &registry.events_since(runtime.event_cursor()),
+            Duration::ZERO,
+        );
+        assert_eq!(runtime.requirements().cpu_usage, enabled);
+        let reading = runtime.meter_reading("meter").unwrap();
+        assert_eq!(reading.health, Health::Unavailable);
+        assert_eq!(reading.value_bp, None);
+    }
+}
+
+#[test]
 fn one_sample_can_drive_distinct_ranges_without_rounding_coverage_up() {
     let mut doc = fixture();
     let mut range = doc.signals[0].clone();

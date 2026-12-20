@@ -70,8 +70,9 @@ pub enum SignalSource {
     System,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum Metric {
+    #[value(name = "cpu.usage")]
     #[serde(rename = "cpu.usage")]
     CpuUsage,
 }

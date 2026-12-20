@@ -12,7 +12,7 @@ enum Connection {
         has_error: bool,
         mode: String,
         protocol: u32,
-        studio: Option<Details>,
+        studio: Option<Box<Details>>,
     },
     Offline,
     Incompatible,
@@ -21,6 +21,7 @@ enum Connection {
 
 #[derive(Serialize)]
 struct Details {
+    live_cpu: bool,
     generation: String,
     setup_versions: Vec<u32>,
     library_revision: String,
@@ -43,15 +44,18 @@ impl From<Result<Discovery, ControlError>> for Connection {
                 has_error: status.last_error.is_some(),
                 mode: status.mode,
                 protocol: status.schema_version,
-                studio: studio.map(|info| Details {
-                    generation: info.generation,
-                    setup_versions: info.setup_versions,
-                    library_revision: info.library_revision.to_string(),
-                    active_setup: info.active_setup.map(|setup| Setup {
-                        id: setup.id,
-                        name: setup.name,
-                        revision: setup.revision.to_string(),
-                    }),
+                studio: studio.map(|info| {
+                    Box::new(Details {
+                        live_cpu: info.features.iter().any(|f| f == "studio-sample"),
+                        generation: info.generation,
+                        setup_versions: info.setup_versions,
+                        library_revision: info.library_revision.to_string(),
+                        active_setup: info.active_setup.map(|setup| Setup {
+                            id: setup.id,
+                            name: setup.name,
+                            revision: setup.revision.to_string(),
+                        }),
+                    })
                 }),
             },
             Err(ControlError::Unavailable(_)) => Self::Offline,
@@ -72,11 +76,27 @@ async fn engine_status() -> Connection {
     .unwrap_or(Connection::Failed)
 }
 
+// Reading the CPU source is independent of the private renderer. Never
+// accept a sample, a socket path, or an arbitrary metric from the window.
+#[tauri::command]
+async fn cpu_sample() -> Result<control::CpuObservation, ()> {
+    let start = std::time::Instant::now();
+    let mut sample = tauri::async_runtime::spawn_blocking(|| {
+        let dir = control::state_dir().map_err(|_| ())?;
+        control::cpu_sample(&dir).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())??;
+    sample.advance(start.elapsed());
+    Ok(sample)
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(preview::Preview::new().expect("compile bundled CPU meter"))
         .invoke_handler(tauri::generate_handler![
             engine_status,
+            cpu_sample,
             preview::preview_meter
         ])
         .run(tauri::generate_context!())

@@ -5,6 +5,7 @@ import { MeterPreview } from "./MeterPreview";
 import "./studio.css";
 
 type Details = {
+  live_cpu: boolean;
   generation: string;
   setup_versions: number[];
   library_revision: string;
@@ -154,7 +155,11 @@ function App() {
       </div>
     </header>
     <main>
-      <div hidden={!preview}><MeterPreview/></div>
+      <div hidden={!preview}>
+        <MeterPreview visible={preview}
+          generation={connected && connection.studio?.live_cpu ? connection.studio.generation : null}
+          engine={connection.kind}/>
+      </div>
       <div hidden={preview}>
         <div className="title">
           <h1>Engine overview</h1>

@@ -25,7 +25,10 @@ struct SourceState {
 
 /// All producers and readers share a clock; sample elapsed time only inside the lock.
 #[derive(Clone)]
-pub(crate) struct SharedSources(Arc<Mutex<SourceState>>);
+pub(crate) struct SharedSources {
+    external: Arc<Mutex<SourceState>>,
+    pub(crate) cpu: crate::cpu::Monitor,
+}
 
 pub(crate) struct Observation {
     pub now: Duration,
@@ -35,10 +38,13 @@ pub(crate) struct Observation {
 
 impl Default for SharedSources {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(SourceState {
-            origin: Instant::now(),
-            registry: Registry::default(),
-        })))
+        Self {
+            cpu: Default::default(),
+            external: Arc::new(Mutex::new(SourceState {
+                origin: Instant::now(),
+                registry: Registry::default(),
+            })),
+        }
     }
 }
 
@@ -46,7 +52,7 @@ impl SharedSources {
     /// No I/O or hardware access. Consumers keep independent event cursors.
     pub(crate) fn observe(&self, cursor: u64) -> Result<Observation, Error> {
         let mut state = self
-            .0
+            .external
             .lock()
             .map_err(|_| "external registry lock poisoned")?;
         let now = state.origin.elapsed();
@@ -60,7 +66,7 @@ impl SharedSources {
 
     pub(crate) fn expire(&self) -> Result<(), Error> {
         let mut state = self
-            .0
+            .external
             .lock()
             .map_err(|_| "external registry lock poisoned")?;
         let now = state.origin.elapsed();
@@ -70,7 +76,7 @@ impl SharedSources {
 
     pub(crate) fn apply(&self, message: Message) -> Result<external::ApplyOutcome, Error> {
         let mut state = self
-            .0
+            .external
             .lock()
             .map_err(|_| "external registry lock poisoned")?;
         let now = state.origin.elapsed();

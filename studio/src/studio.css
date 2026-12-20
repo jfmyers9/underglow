@@ -59,10 +59,9 @@ footer { text-align: center; padding-top: 18px; font-size: 12px }
 }
 
 .connection { justify-self: end }
-nav { display: flex; gap: 4px; background: #121217; padding: 3px; border-radius: 10px }
-nav button { color: var(--muted); border-color: transparent; background: transparent; font-weight: 550 }
-nav button[aria-pressed=true], .presets button[aria-pressed=true] { background: #342d49; color: #d9caff; border-color: #584976 }
-.simulation { font-size: 13px; font-weight: 550; color: #d1bfff; background: #2f2742; padding: 5px 12px; border: 1px solid #52416f; border-radius: 20px }
+nav, .modes { display: flex; gap: 4px; background: #121217; padding: 3px; border-radius: 10px }
+nav button, .modes button { color: var(--muted); border-color: transparent; background: transparent; font-weight: 550 }
+nav button[aria-pressed=true], .modes button[aria-pressed=true], .presets button[aria-pressed=true] { background: #342d49; color: #d9caff; border-color: #584976 }
 .stage { background: radial-gradient(#282832 .9px, transparent 1px) center / 14px 14px, #111116; padding-bottom: 24px }
 .stage-heading, .usage, .intensity, .presets { display: flex; justify-content: space-between; align-items: center }
 .stage-heading span { font-size: 13px; color: #b8b6cb; font-weight: 450 }
@@ -84,3 +83,7 @@ input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offs
   nav { grid-column: 1 / -1; grid-row: 2; justify-self: center }
   .presets button { padding-inline: 6px }
 }
+.stage p[role=status] { display: grid; place-items: center; color: var(--accent); font-size: 15px }
+.live-controls { min-height: 116px }
+.live-controls progress { margin: 20px 0; height: 10px }
+.live-controls p { font-variant-numeric: tabular-nums }

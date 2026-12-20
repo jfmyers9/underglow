@@ -1,6 +1,7 @@
 //! Schema-1 control protocol shared by the CLI, engine and desktop host.
 use crate::connection_registry::ConnectionRegistry;
-use crate::setup::SetupDocument;
+use crate::meter::{Health, MAX_SAMPLE_AGE};
+use crate::setup::{Metric, SetupDocument};
 use crate::setup_edits::LayerEdit;
 use crate::setup_library::LibraryMutation;
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,9 @@ pub struct Request {
 pub enum Action {
     Status,
     StudioInfo,
+    StudioSample {
+        metric: Metric,
+    },
     LibraryList,
     LibraryGet {
         id: String,
@@ -107,6 +111,30 @@ pub struct StudioInfo {
     pub library_revision: u64,
 }
 
+/// A single observation of whole-machine CPU usage. The sequence is a
+/// decimal string so it survives a WebView round trip without truncation.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CpuObservation {
+    pub generation: String,
+    pub sequence: String,
+    pub age_ms: Option<u64>,
+    pub health: Health,
+    pub value_bp: Option<u16>,
+}
+
+impl CpuObservation {
+    /// Charge the entire request time to the observation, including IPC.
+    pub fn advance(&mut self, elapsed: Duration) {
+        if let Some(age) = &mut self.age_ms {
+            *age = age.saturating_add(elapsed.as_millis() as u64);
+            if self.health == Health::Ready && Duration::from_millis(*age) >= MAX_SAMPLE_AGE {
+                self.health = Health::Stale;
+                self.value_bp = None;
+            }
+        }
+    }
+}
+
 /// Only the status fields needed by Studio. Never forward raw connector health,
 /// migration details, error text or configuration to the WebView.
 #[derive(Debug, Deserialize)]
@@ -145,7 +173,7 @@ pub enum ControlError {
 
 /// Preserve the full response (including rejected operations) for CLI output.
 pub fn request(dir: &Path, action: Action) -> Result<serde_json::Value, ControlError> {
-    let timeout = if matches!(action, Action::StudioInfo) {
+    let timeout = if matches!(action, Action::StudioInfo | Action::StudioSample { .. }) {
         2
     } else {
         30
@@ -180,6 +208,34 @@ fn read_reply(stream: impl Read) -> Result<serde_json::Value, ControlError> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+pub fn cpu_sample(dir: &Path) -> Result<CpuObservation, ControlError> {
+    let mut reply = request(
+        dir,
+        Action::StudioSample {
+            metric: Metric::CpuUsage,
+        },
+    )?;
+    if reply["status"]["schema_version"] != SCHEMA_VERSION {
+        return Err(ControlError::Incompatible);
+    }
+    if reply["ok"] != true {
+        return Err(ControlError::Rejected);
+    }
+    let sample: CpuObservation = serde_json::from_value(reply["sample"].take())?;
+    if sample.generation.is_empty()
+        || sample.sequence.parse::<u64>().is_err()
+        || match sample.health {
+            Health::Ready => {
+                sample.age_ms.is_none() || !matches!(sample.value_bp, Some(0..=10_000))
+            }
+            _ => sample.value_bp.is_some(),
+        }
+    {
+        return Err(ControlError::Invalid);
+    }
+    Ok(sample)
+}
+
 pub fn discover(dir: &Path) -> Result<Discovery, ControlError> {
     parse_discovery(request(dir, Action::StudioInfo)?)
 }
@@ -207,6 +263,28 @@ fn parse_discovery(mut reply: serde_json::Value) -> Result<Discovery, ControlErr
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn slow_ipc_expires_ready_data_and_samples_cannot_carry_injected_values() {
+        let mut sample = CpuObservation {
+            generation: "test".into(),
+            sequence: u64::MAX.to_string(),
+            health: Health::Ready,
+            value_bp: Some(0),
+            age_ms: Some(2900),
+        };
+        sample.advance(Duration::from_millis(99));
+        assert_eq!(sample.value_bp, Some(0));
+        sample.advance(Duration::from_millis(1));
+        assert_eq!(sample.health, Health::Stale);
+        assert!(sample.value_bp.is_none());
+        for request in [
+            json!({"schema_version":1,"action":"studio-sample","metric":"cpu.usage","value_bp":2500}),
+            json!({"schema_version":1,"action":"studio-sample","metric":"cpu.other"}),
+        ] {
+            assert!(serde_json::from_value::<Request>(request).is_err());
+        }
+    }
 
     #[test]
     fn only_an_unknown_studio_action_allows_basic_status() {

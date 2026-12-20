@@ -43,9 +43,16 @@ has a fixed color along the three-stop ramp. Unfilled keys let lower layers
 show through. Layer brightness, opacity, blend and the final brightness cap
 use the same pipeline as other layers.
 
-Studio supplies private synthetic samples. A fresh zero is valid. Warming,
-stale and unavailable samples contribute no pixels and carry null values.
-For v2 setups, `control preview` includes `meters` keyed by layer ID with
+The engine measures whole-machine CPU usage once per second on demand.
+`control studio-sample cpu.usage` returns the cached `sample` with an engine
+generation, decimal sequence string, age in milliseconds, health and value
+in basis points. The first interval warms up. A fresh zero is valid. Warming,
+stale (three seconds old) and unavailable samples contribute no pixels and
+carry null values. Studio's **Simulate** mode stays private to the desktop app.
+
+For enabled CPU meters, `control preview` includes the same `sample` used for
+the frame. Both commands renew sampling for five seconds, even while lighting
+is paused. The preview's `meters` object is keyed by layer ID with
 the signal ID, name, health, raw and normalized basis points, and lit count.
 A setup stores only definitions. Public sharing remains v1-only. During this
 preview phase, use an isolated hardware-disabled engine for v2 persistence.
@@ -358,8 +365,9 @@ input failure hides only input-dependent contributions until input recovers
 uses the same pure compiler/renderer as live runs, without either SDK or provider
 initialization. Ordinary config previews have no live facts. Engine `control
 preview` uses an independent canonical runtime with read-only live facts and
-synthetic input, including while paused; it does not resume lighting or start
-producers. Legacy notifications and automation remain optional overlays.
+synthetic keyboard input, including while paused. A CPU meter can request
+CPU sampling. Preview leaves lighting and external producers unchanged.
+Legacy notifications and automation remain optional overlays.
 
 Live setup programs initialize input only in the existing session lifecycle and
 never write RGB themselves: the session remains the sole RGB writer. Engine

@@ -22,6 +22,7 @@ pub struct Requirements {
     /// At most one enabled analog consumer is allowed, even across conditions.
     pub analog_input: bool,
     pub named_targets: bool,
+    pub cpu_usage: bool,
 }
 
 enum Simulation {
@@ -172,6 +173,8 @@ impl CompiledSetup {
             .insert("condition".into(), Scene::default());
         let mut layers = Vec::new();
         for definition in &document.layers {
+            requirements.cpu_usage |=
+                definition.enabled && matches!(definition.renderer, Renderer::GradientMeter { .. });
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -338,7 +341,9 @@ impl CompiledSetup {
             }
         }
         candidate.input_available = self.input_available;
-        candidate.cpu_sample = self.cpu_sample;
+        if candidate.requirements.cpu_usage && self.requirements.cpu_usage {
+            candidate.cpu_sample = self.cpu_sample;
+        }
         *self = candidate;
     }
 

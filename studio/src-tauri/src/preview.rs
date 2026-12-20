@@ -1,4 +1,4 @@
-//! The fixture and simulation live only in this process. No engine IPC.
+//! Render live or simulated values privately using the bundled CPU setup.
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;

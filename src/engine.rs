@@ -45,6 +45,11 @@ enum ControlCommand {
     Status,
     /// Read Studio compatibility, active setup identity and lighting status.
     StudioInfo,
+    /// Read the latest CPU sample and renew five seconds of preview demand.
+    StudioSample {
+        #[arg(value_enum, default_value = "cpu.usage")]
+        metric: underglow::setup::Metric,
+    },
     /// Saved declarative compositions, independent of machine connections.
     Library {
         #[command(subcommand)]
@@ -224,6 +229,8 @@ struct Response {
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     studio: Option<StudioInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample: Option<control::CpuObservation>,
     connectors: Vec<crate::managed_connectors::Health>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostics: Option<serde_json::Value>,
@@ -1014,6 +1021,7 @@ impl Runtime {
         match action {
             Action::Status
             | Action::StudioInfo
+            | Action::StudioSample { .. }
             | Action::Diagnostics
             | Action::Preview
             | Action::Connectors
@@ -1342,6 +1350,7 @@ pub fn run(
                 Err(error) => return Err(error.into()),
             };
             let mut studio = None;
+            let mut sample = None;
             let mut diagnostics = None;
             let mut preview = None;
             let mut setup = None;
@@ -1380,6 +1389,7 @@ pub fn run(
                         setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
                         features: vec![
                             "gradient-meter".into(),
+                            "studio-sample".into(),
                             "setup-show".into(),
                             "library-list".into(),
                             "preview".into(),
@@ -1390,6 +1400,25 @@ pub fn run(
                             revision: setup.revision,
                         }),
                         library_revision: runtime.library()?.revision,
+                    });
+                }
+                let meter_preview = matches!(request.action, Action::Preview)
+                    && runtime
+                        .preview
+                        .setup
+                        .as_ref()
+                        .is_some_and(|s| s.requirements().cpu_usage);
+                if meter_preview || matches!(request.action, Action::StudioSample { .. }) {
+                    let reading = runtime.sources.cpu.read();
+                    if meter_preview && let Some(setup) = &mut runtime.preview.setup {
+                        setup.set_cpu_sample(reading.sample);
+                    }
+                    sample = Some(control::CpuObservation {
+                        generation: generation.clone(),
+                        sequence: reading.sequence.to_string(),
+                        age_ms: reading.age.map(|d| d.as_millis() as u64),
+                        health: reading.sample.health(),
+                        value_bp: reading.sample.value_bp(),
                     });
                 }
                 if matches!(request.action, Action::Diagnostics) {
@@ -1439,6 +1468,7 @@ pub fn run(
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
                 studio,
+                sample,
                 connectors: runtime
                     .connectors
                     .as_ref()
@@ -1486,6 +1516,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
         let action = match options.command {
             ControlCommand::Status => Action::Status,
             ControlCommand::StudioInfo => Action::StudioInfo,
+            ControlCommand::StudioSample { metric } => Action::StudioSample { metric },
             ControlCommand::Library { command } => match command {
                 LibraryCommand::List => Action::LibraryList,
                 LibraryCommand::Get { id } => Action::LibraryGet { id },
