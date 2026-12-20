@@ -1,8 +1,8 @@
-# Canonical lighting setup format (v1 and v2)
+# Canonical lighting setup format (v1–v3)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
-legacy signals/profiles are unchanged. Reading either format never activates
+legacy signals/profiles are unchanged. Reading a setup never activates
 lighting. See [the document example](../examples/layer-setup.toml) and
 [a runnable profile](../examples/layers-profile.toml).
 
@@ -22,14 +22,35 @@ An empty layer stack is valid and does not create an implicit background.
 
 ## Numeric signals and the gradient meter
 
-The [CPU meter example](../examples/cpu-meter.json) is a standalone v2 setup.
-Only the nested setup version changes. The outer application config, library,
-saved state and control protocol remain at v1. Ordinary setups omit `signals`
-and keep their v1 encoding.
+Choose the lowest setup version that represents every signal definition,
+including unused definitions and signals on disabled layers. The validator
+rejects a mismatched version. Studio recalculates it on edits. Opening a
+setup preserves its version. The outer config, library, state file and
+control protocol all remain at v1.
 
-A v2 setup defines 1–16 signals. Each has a unique stable `id`, display
-`name`, `source` set to `system`, `metric` set to `cpu.usage`, and integer
-bounds satisfying `0 <= min_bp < max_bp <= 10000`. A basis point is 0.01%.
+| Setup version | Required content | Example |
+|---|---|---|
+| 1 | No signals. Omit the `signals` field. | [Layer setup](../examples/layer-setup.toml) |
+| 2 | CPU signals only | [CPU meter](../examples/cpu-meter.json) |
+| 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
+
+Versions 2 and 3 accept 1–16 signals. Each has a unique stable `id`, a
+display `name`, `source` set to `system`, a `metric` and integer bounds.
+One basis point is 0.01%.
+
+| Metric | Meaning | Bounds |
+|---|---|---|
+| `cpu.usage` | Whole-machine CPU utilization | `0 <= min_bp < max_bp <= 10000` |
+| `memory.usage` | Physical RAM used | Same percentage bounds |
+| `battery.level` | Remaining battery capacity | Same percentage bounds |
+| `battery.charging` | Charging state | Fixed `min_bp = 0`, `max_bp = 10000` |
+
+Charging uses 0 for off and 10000 for on. A missing reading is unavailable.
+In Phase 7.2, Studio and the engine can store and reopen all four definitions.
+Only CPU provides live data. Memory and battery meters stay transparent
+until their providers are installed. The CPU simulator and the legacy
+`studio-sample` command only supply `cpu.usage`.
+
 A layer with `kind = "gradient-meter"` references the signal by `signal_id`
 and supplies exactly three RGB byte triples in `colors`. Multiple layers
 can share a signal. Renaming it preserves references. Removing a referenced
@@ -73,11 +94,21 @@ returned identity before any subsequent operation. Resume is always explicit.
 If a save acknowledgement is lost, Studio checks the committed identity and
 content without resending the write.
 
-Older binaries can reject a library containing even one inactive v2 document.
-Before upgrading an existing v1 state file outside the simulator, the engine
-requires a pause and writes a private `state.before-signals.json` snapshot
-next to `state.json`. Backup failure blocks the upgrade. Later upgrades after
-a downgrade can create timestamped snapshots alongside the first.
+Studio checks `setup_versions` and the save and pause features before
+requesting a pause. The engine checks the selected setup and the entire
+library. Even one inactive setup can require a newer reader. Existing
+state must be paused before a version upgrade. The engine saves private
+snapshots next to `state.json`, including when running in simulation.
+
+| Upgrade | Copy of the previous state |
+|---|---|
+| v1 → v2 | `state.before-signals.json` |
+| v2 → v3 | `state.before-system-metrics.json` |
+| v1 → v3 | Both files contain the same previous v1 state |
+
+A failed backup blocks the state change. A retry can reuse an identical
+backup. A later upgrade with different state preserves the original and
+creates a timestamped copy. A fresh installation has no prior state to copy.
 
 To roll back, pause lighting, stop the engine and ensure a service will not
 restart it. Preserve the newer `state.json` separately. Copy the appropriate

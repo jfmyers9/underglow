@@ -5,7 +5,7 @@ import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
   state: string; error: boolean; brightness: number;
-  canSave: boolean; canResume: boolean; name?: string;
+  setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
 };
 type Props = {
   draft: Draft; edit: (edit: Edit) => void; engine: string; output: Output | null;
@@ -45,6 +45,7 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
   const close = () => setConfirm(undefined);
   const running = !!output && (output.state !== "paused" || output.error);
   const supported = output?.canSave && active;
+  const compatible = output?.setupVersions.includes(draft.schema_version);
   const saved = draft.selected && !draft.dirty && !changed;
   const show = (action: Confirmation["action"]) => {
     if (!active || !output) return;
@@ -68,7 +69,8 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        <button className="primary" onClick={() => show("save")}>
+        {!compatible && <span className="action-hint">Update the engine to save v{draft.schema_version}</span>}
+        <button className="primary" disabled={!compatible} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
         <span className={"lighting " + output.state} role="status" title={output.name}>
@@ -103,6 +105,7 @@ function SaveDialog({ draft, copy, setCopy, pause, name, setName, save, close }:
   const invalid = !!document.querySelector('.inspector [aria-invalid="true"]');
   return <>
     <p>{pause ? "Pause the current lighting and save " : "Save "}<b>{draft.name}</b> to the engine library and select it for output. Lighting stays paused until you resume.</p>
+    {draft.schema_version === 3 && <p>This setup requires v3. Older engines cannot open a library containing it. The engine backs up your state before the first upgrade.</p>}
     {setCopy && <label className="copy"><input type="checkbox" checked={copy} onChange={e => setCopy(e.target.checked)}/> Save as a new copy</label>}
     {copy && <label className="copy-name">Copy name<input value={name} maxLength={128} onChange={e=>setName(e.target.value)}/></label>}
     <p>Only the setup is saved. Simulated values and preview brightness stay private.</p>

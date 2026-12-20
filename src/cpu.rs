@@ -107,7 +107,10 @@ fn measure(
 }
 
 fn run(slot: Arc<Mutex<Slot>>) {
-    let interval = Duration::from_secs(1).max(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    let interval = Metric::CpuUsage
+        .provider()
+        .poll_interval()
+        .max(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
     let mut provider = None;
     let mut previous = None;
     loop {

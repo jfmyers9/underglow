@@ -1,9 +1,9 @@
 name: Underglow Studio
 on:
   push:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   pull_request:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/matrix_pi_sdk.c', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
       - run: cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo clippy --locked --manifest-path studio/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --lib layer_runtime::tests::metric
-      - run: cargo test --locked --bin underglow cpu::tests
+      - run: cargo test --locked --bin underglow -- cpu::tests studio_direct_v3
       - run: cargo test --locked --test setup_edits_cli --test matrix_pi studio_
       - run: cargo test --locked --test gradient_meter
 

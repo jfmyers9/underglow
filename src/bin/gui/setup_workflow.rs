@@ -703,30 +703,35 @@ mod tests {
 
     #[test]
     fn studio_meter_round_trips_through_companion_save_and_copy() {
-        let document: SetupDocument =
-            serde_json::from_str(include_str!("../../../examples/cpu-meter.json")).unwrap();
-        let library = report(&document, 8);
-        let view = view(&document, &library);
-        let mut flow = Workflow::default();
-        let action = flow
-            .save_copy(&view, "copy".into(), "Second meter".into())
-            .unwrap();
-        let Action::LibraryUpdate {
-            mutation: LibraryMutation::Store { document: copy },
-            ..
-        } = action
-        else {
-            panic!("expected a library copy")
-        };
-        assert_eq!(copy.signals, document.signals);
-        assert_eq!(copy.layers, document.layers);
-        let action = flow.request_save(&view).unwrap().action.unwrap();
-        let accepted = flow
-            .complete(&action, Ok(&reply(Some(&saved(&document)), Some(9))), &view)
-            .unwrap()
-            .accepted
-            .unwrap();
-        assert_eq!(accepted.document, saved(&document));
+        for fixture in [
+            include_str!("../../../examples/cpu-meter.json"),
+            include_str!("../../../examples/system-dashboard.json"),
+        ] {
+            let document: SetupDocument = serde_json::from_str(fixture).unwrap();
+            let library = report(&document, 8);
+            let view = view(&document, &library);
+            let mut flow = Workflow::default();
+            let action = flow
+                .save_copy(&view, "copy".into(), "Second meter".into())
+                .unwrap();
+            let Action::LibraryUpdate {
+                mutation: LibraryMutation::Store { document: copy },
+                ..
+            } = action
+            else {
+                panic!("expected a library copy")
+            };
+            assert_eq!(copy.schema_version, document.schema_version);
+            assert_eq!(copy.signals, document.signals);
+            assert_eq!(copy.layers, document.layers);
+            let action = flow.request_save(&view).unwrap().action.unwrap();
+            let accepted = flow
+                .complete(&action, Ok(&reply(Some(&saved(&document)), Some(9))), &view)
+                .unwrap()
+                .accepted
+                .unwrap();
+            assert_eq!(accepted.document, saved(&document));
+        }
     }
 
     #[test]

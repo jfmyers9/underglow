@@ -19,7 +19,9 @@ use underglow::control::{
 };
 use underglow::layer_runtime::CompiledSetup;
 use underglow::meter::MetricSnapshot;
-use underglow::setup::{Metric, SetupDocument};
+use underglow::setup::{
+    Metric, SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION, SYSTEM_METRICS_SCHEMA_VERSION, SetupDocument,
+};
 use underglow::setup_edits;
 use underglow::setup_library::{self, LibraryMutation, SetupLibrary};
 
@@ -68,7 +70,7 @@ enum ControlCommand {
     /// Read the latest CPU sample and renew five seconds of preview demand.
     StudioSample {
         #[arg(value_enum, default_value = "cpu.usage")]
-        metric: underglow::setup::Metric,
+        metric: control::StudioSampleMetric,
     },
     /// Saved declarative compositions, independent of machine connections.
     Library {
@@ -371,52 +373,64 @@ fn preset(name: &str) -> Result<String, Error> {
         .map(|visualization| visualization.preset_config())
         .ok_or_else(|| format!("unknown visualization preset: {name}").into())
 }
-fn uses_signals(state: &Saved) -> Result<bool, Error> {
-    let v2 = |doc: &SetupDocument| doc.schema_version == underglow::setup::SIGNAL_SCHEMA_VERSION;
-    Ok(state
-        .setup_library
-        .as_ref()
-        .is_some_and(|lib| lib.documents.iter().any(v2))
-        || toml::from_str::<AppConfig>(&state.config)?
-            .setup
-            .as_ref()
-            .is_some_and(v2))
+// The active setup can be absent from the library. Even an inactive entry
+// must be readable before the old engine can open state.json.
+fn required_setup_version(state: &Saved) -> Result<u32, Error> {
+    let active = toml::from_str::<AppConfig>(&state.config)?.setup;
+    Ok(active
+        .iter()
+        .chain(state.setup_library.iter().flat_map(|lib| &lib.documents))
+        .map(|doc| doc.schema_version)
+        .max()
+        .unwrap_or(SCHEMA_VERSION))
 }
 
-// A v2 library entry alone makes old engines unable to load state.json.
-// Publish a separate, synced, private snapshot before the first upgrade.
-fn backup_before_signals(dir: &Path, candidate: &Saved) -> ProgramResult {
+fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
+    let required = required_setup_version(candidate)?;
     let path = dir.join("state.json");
-    if !path.try_exists()? {
+    if required == SCHEMA_VERSION || !path.try_exists()? {
         return Ok(());
     }
     let bytes = read_limited(&path)?;
     let previous: Saved = serde_json::from_str(&bytes)?;
-    if uses_signals(&previous)? {
+    let current = required_setup_version(&previous)?;
+    if current >= required {
         return Ok(());
     }
     if previous.enabled || candidate.enabled {
-        return Err("Pause lighting before upgrading to numeric signals".into());
+        return Err("Pause lighting before upgrading the setup format".into());
     }
-    let mut backup = dir.join("state.before-signals.json");
+    for (version, name) in [
+        (SIGNAL_SCHEMA_VERSION, "before-signals"),
+        (SYSTEM_METRICS_SCHEMA_VERSION, "before-system-metrics"),
+    ] {
+        if current < version && version <= required {
+            publish_backup(dir, name, &bytes)?;
+        }
+    }
+    Ok(())
+}
+
+fn publish_backup(dir: &Path, name: &str, bytes: &str) -> ProgramResult {
+    let mut backup = dir.join(format!("state.{name}.json"));
     let directory = File::open(dir)?;
     if let Ok(meta) = fs::symlink_metadata(&backup) {
         // A retry after a failed state commit may find an identical backup.
         if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
-            return Err("cannot replace existing state.before-signals.json backup".into());
+            return Err(format!("cannot replace existing state.{name}.json backup").into());
         }
         if read_limited(&backup)? == bytes {
             directory.sync_all()?;
             return Ok(());
         }
-        // A rollback or removal of the last v2 setup can lead to a new
+        // A rollback or removal of the last newer setup can lead to a new
         // upgrade later. Preserve both snapshots, never overwrite the first.
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
-        backup = dir.join(format!("state.before-signals.{epoch}.json"));
+        backup = dir.join(format!("state.{name}.{epoch}.json"));
     }
-    let temp = dir.join(format!(".before-signals-{}.tmp", std::process::id()));
+    let temp = dir.join(format!(".{name}-{}.tmp", std::process::id()));
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -441,9 +455,8 @@ fn save(dir: &Path, state: &Saved) -> ProgramResult {
     if bytes.len() as u64 + 1 > LIMIT {
         return Err("saved state exceeds 1 MiB; remove saved setups before saving".into());
     }
-    if !crate::sdk::hardware_disabled() && uses_signals(state)? {
-        backup_before_signals(dir, state)?;
-    }
+    // Even a simulated engine persists a real, potentially shared state file.
+    backup_before_upgrade(dir, state)?;
     // Create a new private file, sync contents, atomically rename, then sync the directory.
     // Never truncate the last valid snapshot on a failed edit or process crash.
     let temp = dir.join(format!(".state-{}.tmp", std::process::id()));
@@ -1644,9 +1657,9 @@ pub fn run(
                             .contains(Metric::CpuUsage)
                             .then(|| metrics.get(Metric::CpuUsage))
                     }
-                    Action::StudioSample { metric } => match metric {
-                        Metric::CpuUsage => Some(runtime.sources.cpu.read()),
-                    },
+                    Action::StudioSample {
+                        metric: control::StudioSampleMetric::CpuUsage,
+                    } => Some(runtime.sources.cpu.read()),
                     _ => None,
                 };
                 if let Some(reading) = cpu {
@@ -1913,6 +1926,67 @@ mod tests {
         assert!(!runtime.saved.enabled);
         assert!(runtime.active.is_none() && runtime.connectors.is_none());
         assert_eq!(runtime.sources.observe(0).unwrap().snapshot, before_sources);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn studio_direct_v3_upgrade_checks_both_pause_states_and_preserves_each_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ug-v3-active-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut old = runtime(
+            include_str!("../examples/layers-profile.toml").into(),
+            dir.clone(),
+        )
+        .saved;
+        let state = dir.join("state.json");
+        let signals = dir.join("state.before-signals.json");
+        let system = dir.join("state.before-system-metrics.json");
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../examples/system-dashboard.json")).unwrap();
+        // A selected profile can contain a setup that isn't in the library.
+        let mut next = old.clone();
+        next.config =
+            toml::to_string(&std::collections::BTreeMap::from([("setup", &doc)])).unwrap();
+        assert_eq!(required_setup_version(&next).unwrap(), 3);
+        for (before, after) in [(true, false), (false, true)] {
+            old.enabled = before;
+            next.enabled = after;
+            save(&dir, &old).unwrap();
+            let bytes = fs::read(&state).unwrap();
+            assert!(save(&dir, &next).unwrap_err().to_string().contains("Pause"));
+            assert_eq!(fs::read(&state).unwrap(), bytes);
+            assert!(!signals.exists() && !system.exists());
+        }
+        next.enabled = false;
+        let original = fs::read(&state).unwrap();
+        fs::create_dir(&system).unwrap();
+        assert!(save(&dir, &next).is_err());
+        assert_eq!(fs::read(&state).unwrap(), original);
+        assert_eq!(fs::read(&signals).unwrap(), original);
+        fs::remove_dir(&system).unwrap();
+        save(&dir, &next).unwrap();
+        for backup in [&signals, &system] {
+            assert_eq!(fs::read(backup).unwrap(), original);
+            assert_eq!(
+                fs::metadata(backup).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        // A later upgrade after rollback must preserve the first snapshots.
+        old.config.push_str("\n# Restored profile\n");
+        save(&dir, &old).unwrap();
+        let later = fs::read(&state).unwrap();
+        assert_ne!(original, later);
+        save(&dir, &next).unwrap();
+        assert_eq!(fs::read(&signals).unwrap(), original);
+        assert_eq!(fs::read(&system).unwrap(), original);
+        for prefix in ["state.before-signals.", "state.before-system-metrics."] {
+            assert!(fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+                entry.file_name().to_string_lossy().starts_with(prefix)
+                    && fs::read(entry.path()).unwrap() == later
+            }));
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

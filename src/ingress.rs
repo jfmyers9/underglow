@@ -55,6 +55,10 @@ impl SharedSources {
     pub(crate) fn metrics(&self, required: MetricSet) -> MetricSnapshot {
         MetricSnapshot::capture(required, |metric| match metric {
             Metric::CpuUsage => self.cpu.read(),
+            // Schema support precedes the live providers. Never substitute CPU or zero.
+            Metric::MemoryUsage | Metric::BatteryLevel | Metric::BatteryCharging => {
+                Default::default()
+            }
         })
     }
 

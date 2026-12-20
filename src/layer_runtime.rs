@@ -1128,8 +1128,9 @@ mod tests {
         let mut gauge = doc.signals[0].clone();
         gauge.id = "gauge".into();
         gauge.name = "Gauge".into();
-        gauge.metric = Metric::TestGauge;
+        gauge.metric = Metric::MemoryUsage;
         doc.signals.push(gauge);
+        doc.schema_version = doc.minimum_schema_version();
         doc.layers.push(layer(
             "numbers",
             Renderer::GradientMeter {
@@ -1157,7 +1158,8 @@ mod tests {
             reads.push(metric);
             let value = match metric {
                 Metric::CpuUsage => 2500,
-                Metric::TestGauge => 6000,
+                Metric::MemoryUsage => 6000,
+                other => panic!("unexpected demand for {other:?}"),
             };
             MetricObservation {
                 sample: MetricSample::ready(value).unwrap(),
@@ -1179,11 +1181,11 @@ mod tests {
         assert_eq!(diagnostics[0].visible_keys, 3);
         assert_eq!(diagnostics[1].visible_keys, 6);
         assert_eq!(diagnostics[2].visible_keys, 1);
-        assert_eq!(reads, [Metric::CpuUsage, Metric::TestGauge]);
+        assert_eq!(reads, [Metric::CpuUsage, Metric::MemoryUsage]);
 
         // Replacing the frame drops the missing CPU slot without hiding the gauge.
         runtime.set_metric_snapshot(MetricSnapshot::single(
-            Metric::TestGauge,
+            Metric::MemoryUsage,
             MetricSample::ready(10000).unwrap(),
         ));
         assert!(runtime.selected_appearance("meter").is_none());
@@ -1244,14 +1246,14 @@ mod tests {
         );
 
         // Keep the same signal and layer IDs while changing their metric.
-        doc.signals[0].metric = Metric::TestGauge;
+        doc.signals[0].metric = Metric::MemoryUsage;
         doc.layers[0].enabled = false;
         apply(&mut runtime, &doc);
         assert!(!runtime.requirements().metrics.contains(Metric::CpuUsage));
         assert_eq!(runtime.meter_reading("meter").unwrap().value_bp, Some(7500));
         doc.signals[0].metric = Metric::CpuUsage;
         apply(&mut runtime, &doc);
-        assert!(!runtime.requirements().metrics.contains(Metric::TestGauge));
+        assert!(!runtime.requirements().metrics.contains(Metric::MemoryUsage));
         assert_eq!(runtime.meter_reading("meter").unwrap().value_bp, None);
         doc.layers[0].enabled = true;
         apply(&mut runtime, &doc);

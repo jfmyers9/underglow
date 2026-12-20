@@ -1,0 +1,32 @@
+{
+  "schema_version": 3,
+  "revision": 0,
+  "id": "system-dashboard",
+  "name": "System dashboard",
+  "groups": {},
+  "signals": [
+    {"id":"load","name":"CPU usage","source":"system","metric":"cpu.usage","min_bp":0,"max_bp":10000},
+    {"id":"ram","name":"RAM usage","source":"system","metric":"memory.usage","min_bp":0,"max_bp":10000},
+    {"id":"charge","name":"Battery level","source":"system","metric":"battery.level","min_bp":0,"max_bp":10000}
+  ],
+  "layers": [
+    {
+      "id":"cpu-row","name":"CPU on F1–F12","enabled":true,"brightness":255,"opacity":255,"blend":"normal",
+      "target":{"kind":"selection","keys":["F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"]},
+      "activation":{"kind":"always"},
+      "renderer":{"kind":"gradient-meter","signal_id":"load","colors":[[45,212,191],[250,189,62],[246,79,97]]}
+    },
+    {
+      "id":"ram-row","name":"RAM on 1–0","enabled":true,"brightness":255,"opacity":255,"blend":"normal",
+      "target":{"kind":"selection","keys":["1","2","3","4","5","6","7","8","9","0"]},
+      "activation":{"kind":"always"},
+      "renderer":{"kind":"gradient-meter","signal_id":"ram","colors":[[56,189,248],[99,102,241],[168,85,247]]}
+    },
+    {
+      "id":"battery-arrows","name":"Battery on arrows","enabled":true,"brightness":255,"opacity":255,"blend":"normal",
+      "target":{"kind":"selection","keys":["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]},
+      "activation":{"kind":"always"},
+      "renderer":{"kind":"gradient-meter","signal_id":"charge","colors":[[239,68,68],[245,158,11],[34,197,94]]}
+    }
+  ]
+}

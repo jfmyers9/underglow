@@ -3,9 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
-use underglow::setup::{
-    Layer, Renderer, SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION, SetupDocument, SignalDefinition, Target,
-};
+use underglow::setup::{Layer, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, Target};
 
 const HISTORY: usize = 40;
 pub type Stops = [[u8; 3]; 3];
@@ -133,6 +131,7 @@ pub fn load(
 
 #[derive(Serialize)]
 pub struct View {
+    schema_version: u32,
     pub generation: String,
     name: String,
     dirty: bool,
@@ -234,6 +233,7 @@ impl Draft {
             })
             .collect();
         View {
+            schema_version: self.doc.schema_version,
             generation: self.generation.to_string(),
             name: self.doc.name.clone(),
             dirty: self.doc != self.base,
@@ -336,12 +336,10 @@ impl Draft {
                     .position(|s| s.id == *id)
                     .ok_or("Signal no longer exists.")?;
                 doc.signals.remove(index);
-                if doc.signals.is_empty() {
-                    doc.schema_version = SCHEMA_VERSION;
-                }
             }
             Edit::Meter { id, change } => edit_meter(&mut doc, id, change)?,
         }
+        doc.schema_version = doc.minimum_schema_version();
         Ok(doc)
     }
 
@@ -399,7 +397,6 @@ fn add_meter(doc: &mut SetupDocument, shared: Option<&str>) -> Result<(), String
     if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
         *signal_id = signal;
     }
-    doc.schema_version = SIGNAL_SCHEMA_VERSION;
     doc.layers.push(layer);
     Ok(())
 }

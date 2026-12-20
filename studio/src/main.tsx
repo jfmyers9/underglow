@@ -162,6 +162,7 @@ function App() {
         <Editor visible={preview} refresh={refresh}
           output={connected ? {
             state: connection.state, error: connection.has_error, brightness: connection.brightness,
+            setupVersions: connection.studio?.setup_versions ?? [],
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
             name: connection.studio?.active_setup?.name,
           } : null}

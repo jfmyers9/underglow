@@ -317,6 +317,52 @@ mod tests {
     }
 
     #[test]
+    fn v3_drafts_keep_their_metrics_and_downgrade_only_after_the_last_definition() {
+        let mut editor = Editor::new().unwrap();
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/system-dashboard.json")).unwrap();
+        let origin: Origin = serde_json::from_value(serde_json::json!({
+            "id":doc.id, "generation":"test", "revision":"0", "library_revision":"1"
+        }))
+        .unwrap();
+        editor.install(compile(&doc, &editor.info).unwrap());
+        editor.draft.replace(origin.clone(), doc.clone());
+        let frame = editor
+            .frame(editor.draft.view().generation, Some(5000), 255)
+            .unwrap();
+        assert_eq!(frame.meters["cpu-row"].lit, 6);
+        assert_eq!(frame.meters["ram-row"].normalized, None);
+        assert_eq!(frame.meters["battery-arrows"].normalized, None);
+        apply(&mut editor, Edit::Add { signal: None });
+        let (_, copy) = editor
+            .draft
+            .prepare_save(&origin, Some("Copy".into()))
+            .unwrap();
+        assert_eq!(copy.schema_version, 3);
+        assert_eq!(copy.signals[..3], doc.signals);
+        apply(&mut editor, Edit::Undo);
+        for (layer, signal, version) in [
+            ("ram-row", "ram", 3),
+            ("battery-arrows", "charge", 2),
+            ("cpu-row", "load", 1),
+        ] {
+            apply(
+                &mut editor,
+                Edit::Meter {
+                    id: layer.into(),
+                    change: Change::Remove,
+                },
+            );
+            let before = editor.draft.doc.clone();
+            apply(&mut editor, Edit::DeleteSignal { id: signal.into() });
+            assert_eq!(editor.draft.doc.schema_version, version);
+            apply(&mut editor, Edit::Undo);
+            assert_eq!(editor.draft.doc, before);
+            apply(&mut editor, Edit::DeleteSignal { id: signal.into() });
+        }
+    }
+
+    #[test]
     fn blank_to_custom_meter_renders_the_host_layout_and_undoes_whole_edits() {
         let mut editor = Editor::new().unwrap();
         let blank = editor.draft.doc.clone();

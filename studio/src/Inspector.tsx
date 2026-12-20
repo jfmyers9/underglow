@@ -105,8 +105,9 @@ export function Inspector({ draft, layer, edit, sources }: {
         {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
       <label>Signal name<Field name="Signal name" value={signal.name} commit={name => updateSignal({ name })}/></label>
-      <Range key={[signal.id,signal.min_bp,signal.max_bp].join(":")} signal={signal}
-        save={(min_bp,max_bp) => updateSignal({ min_bp,max_bp })}/>
+      {signal.metric === "battery.charging" ? <p>Charging is an on/off signal with a fixed range.</p> :
+        <Range key={[signal.id,signal.min_bp,signal.max_bp].join(":")} signal={signal}
+          save={(min_bp,max_bp) => updateSignal({ min_bp,max_bp })}/>}
       {uses > 1 && <p>Signal edits affect all {uses} linked layers.</p>}
     </div>
     <div className="block">

@@ -73,6 +73,24 @@ pub fn save(
     pause: bool,
 ) -> Result<(Origin, SetupDocument), String> {
     let base = expected.guard()?;
+    // Recheck the running engine before a potentially disruptive pause. The
+    // engine still checks both revisions atomically on every mutation.
+    let info = control::discover(dir)
+        .ok()
+        .and_then(|reply| reply.studio)
+        .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
+    if !info.setup_versions.contains(&doc.schema_version)
+        || !info.features.iter().any(|f| f == "studio-save")
+        || (pause && !info.features.iter().any(|f| f == "studio-pause"))
+    {
+        return Err(format!(
+            "Update the engine to save setup v{}. Lighting is unchanged.",
+            doc.schema_version
+        ));
+    }
+    if Origin::from_info(info)? != expected {
+        return Err(CONFLICT.into());
+    }
     if pause {
         lighting(
             dir,
@@ -198,6 +216,32 @@ mod tests {
     }
 
     #[test]
+    fn older_engine_is_rejected_before_requesting_a_pause_for_v3() {
+        let dir = std::env::temp_dir().join(format!("ug-v3-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/system-dashboard.json")).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+                "studio-info"
+            );
+            let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"active","brightness":255},
+                "studio":{"generation":"test","setup_versions":[1,2],"features":["studio-save","studio-pause"],
+                "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8}});
+            writeln!(stream, "{reply}").unwrap();
+        });
+        let error = save(&dir, origin(), SaveMode::Create, doc, true).unwrap_err();
+        assert!(error.contains("Update the engine"), "{error}");
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn lost_save_reply_is_reconciled_by_reading_without_repeating_the_write() {
         let dir = std::env::temp_dir().join(format!("ug-ack-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -208,7 +252,14 @@ mod tests {
         let mut acknowledged = doc.clone();
         acknowledged.revision += 1;
         let server = std::thread::spawn(move || {
-            for action in ["studio-save", "studio-info", "setup-show", "studio-info"] {
+            let mut committed = false;
+            for action in [
+                "studio-info",
+                "studio-save",
+                "studio-info",
+                "setup-show",
+                "studio-info",
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut request = String::new();
                 BufReader::new(&stream).read_line(&mut request).unwrap();
@@ -217,11 +268,12 @@ mod tests {
                     action
                 );
                 if action == "studio-save" {
+                    committed = true;
                     continue;
                 }
                 let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"paused","brightness":255},
                     "studio":{"generation":"test","setup_versions":[1,2],"features":["studio-save"],
-                    "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":4},"library_revision":9},
+                    "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":if committed {4} else {3}},"library_revision":if committed {9} else {8}},
                     "setup":{"document":acknowledged,"revision":4}});
                 writeln!(stream, "{reply}").unwrap();
             }

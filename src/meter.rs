@@ -2,26 +2,10 @@
 use crate::key_targets::canonical_coord;
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame};
-use crate::setup::{Metric, SignalDefinition};
+use crate::setup::{Metric, MetricKind, SignalDefinition};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use std::time::Duration;
-
-impl Metric {
-    const ALL: &'static [Self] = &[
-        Self::CpuUsage,
-        #[cfg(test)]
-        Self::TestGauge,
-    ];
-
-    pub const fn max_age(self) -> Duration {
-        match self {
-            Self::CpuUsage => Duration::from_secs(3),
-            #[cfg(test)]
-            Self::TestGauge => Duration::from_secs(6),
-        }
-    }
-}
 
 /// Dense, process-local slots. Only enabled consumers create demand.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -138,6 +122,14 @@ impl MetricSnapshot {
         for &metric in Metric::ALL {
             if required.contains(metric) {
                 let mut reading = read(metric);
+                if metric.kind() == MetricKind::Boolean
+                    && reading
+                        .sample
+                        .value_bp()
+                        .is_some_and(|bp| !matches!(bp, 0 | 10_000))
+                {
+                    reading.sample = MetricSample::UNAVAILABLE;
+                }
                 reading.advance(metric, Duration::ZERO);
                 snapshot.0[metric as usize] = reading;
             }
@@ -147,9 +139,12 @@ impl MetricSnapshot {
 
     /// A private preview value has no provider clock or sequence.
     pub fn single(metric: Metric, sample: MetricSample) -> Self {
-        let mut snapshot = Self::default();
-        snapshot.0[metric as usize].sample = sample;
-        snapshot
+        let mut required = MetricSet::default();
+        required.insert(metric);
+        Self::capture(required, |_| MetricObservation {
+            sample,
+            ..Default::default()
+        })
     }
 
     pub fn get(&self, metric: Metric) -> MetricObservation {

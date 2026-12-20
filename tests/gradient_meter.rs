@@ -392,3 +392,108 @@ fn custom_targets_fill_in_physical_order_across_rows_and_matrix_gaps() {
         });
     }
 }
+
+#[test]
+fn v3_system_metrics_round_trip_and_render_without_changing_legacy_versions() {
+    use underglow::meter::MetricObservation;
+    use underglow::setup::SystemProvider;
+    let mut doc: SetupDocument =
+        serde_json::from_str(include_str!("../examples/system-dashboard.json")).unwrap();
+    let mut charging = doc.signals[2].clone();
+    charging.id = "charging".into();
+    charging.metric = Metric::BatteryCharging;
+    doc.signals.push(charging);
+    let mut indicator = doc.layers[2].clone();
+    indicator.id = "indicator".into();
+    if let Renderer::GradientMeter { signal_id, .. } = &mut indicator.renderer {
+        *signal_id = "charging".into();
+    }
+    if let Target::Selection { keys, .. } = &mut indicator.target {
+        *keys = vec!["Space".into()];
+    }
+    doc.layers.push(indicator);
+    let toml = doc.to_toml().unwrap();
+    assert_eq!(SetupDocument::from_toml(&toml).unwrap(), doc);
+    assert_eq!(doc.minimum_schema_version(), 3);
+    assert_eq!(Metric::BatteryLevel.provider(), SystemProvider::Battery);
+    assert_eq!(Metric::BatteryCharging.provider(), SystemProvider::Battery);
+    assert_eq!(Metric::BatteryCharging.max_age(), Duration::from_secs(15));
+    let v1 = SetupDocument::from_toml(include_str!("../examples/layer-setup.toml")).unwrap();
+    let library = SetupLibrary {
+        documents: vec![v1, fixture(), doc.clone()],
+        ..Default::default()
+    };
+    library.validate().unwrap();
+    assert_eq!(
+        serde_json::from_value::<SetupLibrary>(json!(library)).unwrap(),
+        library
+    );
+    for (format, bytes) in [
+        (Format::Toml, toml.into_bytes()),
+        (Format::Json, serde_json::to_vec(&doc).unwrap()),
+    ] {
+        assert!(export_document(&doc, format).is_err());
+        assert!(ImportPreview::parse(&bytes, format).is_err());
+    }
+
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    for (charging, health, lit) in [
+        (0, Health::Ready, 0),
+        (10000, Health::Ready, 1),
+        (5000, Health::Unavailable, 0),
+    ] {
+        let metrics = MetricSnapshot::capture(runtime.requirements().metrics, |metric| {
+            let bp = match metric {
+                Metric::CpuUsage => 5000,
+                Metric::MemoryUsage => 6000,
+                Metric::BatteryLevel => 7500,
+                Metric::BatteryCharging => charging,
+            };
+            MetricObservation {
+                sample: MetricSample::ready(bp).unwrap(),
+                ..Default::default()
+            }
+        });
+        runtime.set_metric_snapshot(metrics);
+        for (id, expected) in [
+            ("cpu-row", 6),
+            ("ram-row", 6),
+            ("battery-arrows", 3),
+            ("indicator", lit),
+        ] {
+            assert_eq!(runtime.meter_reading(id).unwrap().lit_count, expected);
+        }
+        assert_eq!(runtime.meter_reading("indicator").unwrap().health, health);
+    }
+}
+
+#[test]
+fn schema_depends_on_every_definition_even_without_active_consumers() {
+    let mut doc = fixture();
+    let mut extra = doc.signals[0].clone();
+    extra.id = "extra".into();
+    doc.signals.push(extra);
+    for &metric in Metric::ALL {
+        doc.signals[1].metric = metric;
+        let version = if metric == Metric::CpuUsage { 2 } else { 3 };
+        assert_eq!(doc.minimum_schema_version(), version);
+        for v in 1..=4 {
+            doc.schema_version = v;
+            assert_eq!(doc.validate().is_ok(), v == version, "{metric:?} v{v}");
+        }
+    }
+    doc.schema_version = 3;
+    doc.signals[1].metric = Metric::BatteryCharging;
+    for (min, max) in [(1, 10000), (0, 9999), (0, 0)] {
+        doc.signals[1].min_bp = min;
+        doc.signals[1].max_bp = max;
+        assert!(doc.validate().is_err());
+    }
+    let mut invalid = json!(doc);
+    invalid["signals"][1]["metric"] = json!("battery.unknown");
+    assert!(serde_json::from_value::<SetupDocument>(invalid).is_err());
+    doc.signals.clear();
+    doc.layers.clear();
+    assert_eq!(doc.minimum_schema_version(), 1);
+    assert!(doc.validate().is_err());
+}

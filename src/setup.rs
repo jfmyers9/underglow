@@ -17,11 +17,17 @@ use crate::render::PaletteName;
 pub use crate::transitions::{Transition, TransitionCurve};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 /// New ordinary setups stay compatible with existing v1 installations.
 pub const SCHEMA_VERSION: u32 = 1;
 pub const SIGNAL_SCHEMA_VERSION: u32 = 2;
-pub const SUPPORTED_VERSIONS: [u32; 2] = [SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION];
+pub const SYSTEM_METRICS_SCHEMA_VERSION: u32 = 3;
+pub const SUPPORTED_VERSIONS: [u32; 3] = [
+    SCHEMA_VERSION,
+    SIGNAL_SCHEMA_VERSION,
+    SYSTEM_METRICS_SCHEMA_VERSION,
+];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 pub const MAX_LAYERS: usize = 64;
@@ -70,16 +76,79 @@ pub enum SignalSource {
     System,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+/// Stable setup identifiers. Membership here describes storage, independent of
+/// whether the running engine or the current machine can supply a reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Metric {
-    #[value(name = "cpu.usage")]
     #[serde(rename = "cpu.usage")]
     CpuUsage,
-    // Exercise independent slots in renderer tests without extending the wire format.
-    #[cfg(test)]
-    #[value(skip)]
-    #[serde(skip_deserializing)]
-    TestGauge,
+    #[serde(rename = "memory.usage")]
+    MemoryUsage,
+    #[serde(rename = "battery.level")]
+    BatteryLevel,
+    #[serde(rename = "battery.charging")]
+    BatteryCharging,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemProvider {
+    Cpu,
+    Memory,
+    Battery,
+}
+
+impl SystemProvider {
+    pub const fn poll_interval(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Cpu => 1,
+            Self::Memory => 2,
+            Self::Battery => 5,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetricKind {
+    Percentage,
+    Boolean,
+}
+
+impl Metric {
+    pub const ALL: &'static [Self] = &[
+        Self::CpuUsage,
+        Self::MemoryUsage,
+        Self::BatteryLevel,
+        Self::BatteryCharging,
+    ];
+    pub const FULL_RANGE: (u16, u16) = (0, 10_000);
+
+    pub const fn provider(self) -> SystemProvider {
+        match self {
+            Self::CpuUsage => SystemProvider::Cpu,
+            Self::MemoryUsage => SystemProvider::Memory,
+            Self::BatteryLevel | Self::BatteryCharging => SystemProvider::Battery,
+        }
+    }
+
+    pub const fn kind(self) -> MetricKind {
+        match self {
+            Self::CpuUsage | Self::MemoryUsage | Self::BatteryLevel => MetricKind::Percentage,
+            Self::BatteryCharging => MetricKind::Boolean,
+        }
+    }
+
+    pub const fn max_age(self) -> Duration {
+        self.provider().poll_interval().saturating_mul(3)
+    }
+
+    pub const fn minimum_schema_version(self) -> u32 {
+        match self {
+            Self::CpuUsage => SIGNAL_SCHEMA_VERSION,
+            Self::MemoryUsage | Self::BatteryLevel | Self::BatteryCharging => {
+                SYSTEM_METRICS_SCHEMA_VERSION
+            }
+        }
+    }
 }
 
 // An explicit empty array must not silently introduce a new field in v1.
@@ -342,21 +411,31 @@ fn validate_keys(keys: &[String]) -> Result<(), String> {
 }
 
 impl SetupDocument {
-    /// Empty stacks are valid: the result is black, not an implicit background.
+    /// Include unused definitions. Older readers deserialize the entire document.
+    pub fn minimum_schema_version(&self) -> u32 {
+        self.signals
+            .iter()
+            .map(|s| s.metric.minimum_schema_version())
+            .max()
+            .unwrap_or(SCHEMA_VERSION)
+    }
+
+    /// Empty stacks render black.
     /// Disabled layers are validated too, so enabling one cannot reveal broken
     /// references or ignored settings later.
     pub fn validate(&self) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1 or 2",
+                "unsupported setup schema_version {}; expected 1, 2 or 3",
                 self.schema_version
             ));
         }
-        if self.schema_version == SCHEMA_VERSION && !self.signals.is_empty() {
-            return Err("signals require setup schema_version 2".into());
-        }
-        if self.schema_version == SIGNAL_SCHEMA_VERSION && self.signals.is_empty() {
-            return Err("setup schema_version 2 requires signals".into());
+        let required = self.minimum_schema_version();
+        if self.schema_version != required {
+            return Err(format!(
+                "these signal definitions require setup schema_version {required}, got {}",
+                self.schema_version
+            ));
         }
         if self.signals.len() > MAX_SIGNALS {
             return Err("at most 16 signals are supported".into());
@@ -371,7 +450,14 @@ impl SetupDocument {
                     "signals[{index}].name requires a bounded display name"
                 ));
             }
-            if signal.min_bp >= signal.max_bp || signal.max_bp > 10_000 {
+            if signal.metric.kind() == MetricKind::Boolean
+                && (signal.min_bp, signal.max_bp) != Metric::FULL_RANGE
+            {
+                return Err(format!(
+                    "signals[{index}] battery.charging requires min_bp 0 and max_bp 10000"
+                ));
+            }
+            if signal.min_bp >= signal.max_bp || signal.max_bp > Metric::FULL_RANGE.1 {
                 return Err(format!(
                     "signals[{index}] requires 0 <= min_bp < max_bp <= 10000"
                 ));
@@ -401,9 +487,6 @@ impl SetupDocument {
                 layer.renderer.validate()?;
                 layer.activation.validate()?;
                 if let Renderer::GradientMeter { signal_id, .. } = &layer.renderer {
-                    if self.schema_version != SIGNAL_SCHEMA_VERSION {
-                        return Err("gradient-meter requires setup schema_version 2".into());
-                    }
                     if !signals.contains(signal_id) {
                         return Err(format!(
                             "renderer.signal_id references unknown signal {signal_id:?}"

@@ -4,11 +4,15 @@ import { useEffect, useRef, useState } from "react";
 export type RGB = [number, number, number];
 export type Stops = [RGB, RGB, RGB];
 export type Key = [name: string, row: number, column: number];
-export type Signal = { id: string; name: string; min_bp: number; max_bp: number };
+export type Signal = {
+  metric: "cpu.usage" | "memory.usage" | "battery.level" | "battery.charging";
+  id: string; name: string; min_bp: number; max_bp: number;
+};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
+  schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   origin: Origin | null; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
@@ -29,7 +33,7 @@ export type Edit =
   | { kind: "start" }
   | { kind: "rename"; name: string }
   | { kind: "add"; signal: string | null }
-  | ({ kind: "signal" } & Signal)
+  | ({ kind: "signal" } & Omit<Signal, "metric">)
   | { kind: "delete-signal"; id: string }
   | { kind: "meter"; id: string; change: Change };
 

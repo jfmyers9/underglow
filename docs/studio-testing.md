@@ -20,10 +20,15 @@ It can contain local configuration and connection information.
 - If you set `WOOTING_STATE_DIR`, use the same directory for engine,
   Studio and CLI. Never change it to bypass an existing hardware lease.
 
-Older versions may reject a library containing a numeric signal, even in an
-inactive setup. The engine creates a private `state.before-signals.json`
-before upgrading existing v1 state outside simulation. Further upgrades
-after rollback may have timestamped snapshots. A backup failure blocks the save.
+Older versions may reject even an inactive setup in the library. A paused
+upgrade creates a private `state.before-signals.json` for the first numeric
+signals and `state.before-system-metrics.json` for memory or battery signals.
+Going directly from v1 to v3 creates both. Later upgrades may create
+timestamped copies. A backup failure blocks the save. See the
+[setup version and rollback guide](setup-format.md#studio-storage-and-rollback).
+
+In Phase 7.2 the engine stores memory and battery definitions. Their meters
+remain idle during testing. CPU continues to support live and simulated input.
 
 ## Install on macOS
 
@@ -98,7 +103,7 @@ or use `python3 install.py uninstall --apply` from the extracted Linux
 archive with the same prefix. User state remains on disk.
 
 To downgrade, preserve the newer runtime directory separately. Restore the
-matching private pre-test backup, or copy the appropriate pre-signals snapshot
+matching private pre-test backup, or copy the appropriate pre-upgrade snapshot
 to `state.json` with permissions 0600 while preserving `connections.json`.
 Install the older build and start its engine with `--paused`. Verify the
 selected setup and library before resuming. Later edits stay in the newer

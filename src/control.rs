@@ -36,6 +36,14 @@ pub struct Request {
     #[serde(flatten)]
     pub action: Action,
 }
+/// The legacy single-sample response is always a CpuObservation.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, clap::ValueEnum)]
+pub enum StudioSampleMetric {
+    #[value(name = "cpu.usage")]
+    #[serde(rename = "cpu.usage")]
+    CpuUsage,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
@@ -53,7 +61,7 @@ pub enum Action {
         expected: StudioBase,
     },
     StudioSample {
-        metric: Metric,
+        metric: StudioSampleMetric,
     },
     LibraryList,
     LibraryGet {
@@ -260,7 +268,7 @@ pub fn cpu_sample(dir: &Path) -> Result<CpuObservation, ControlError> {
     let mut reply = request(
         dir,
         Action::StudioSample {
-            metric: Metric::CpuUsage,
+            metric: StudioSampleMetric::CpuUsage,
         },
     )?;
     if reply["status"]["schema_version"] != SCHEMA_VERSION {
@@ -329,6 +337,9 @@ mod tests {
         for request in [
             json!({"schema_version":1,"action":"studio-sample","metric":"cpu.usage","value_bp":2500}),
             json!({"schema_version":1,"action":"studio-sample","metric":"cpu.other"}),
+            json!({"schema_version":1,"action":"studio-sample","metric":"memory.usage"}),
+            json!({"schema_version":1,"action":"studio-sample","metric":"battery.level"}),
+            json!({"schema_version":1,"action":"studio-sample","metric":"battery.charging"}),
         ] {
             assert!(serde_json::from_value::<Request>(request).is_err());
         }

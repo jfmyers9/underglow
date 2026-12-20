@@ -487,7 +487,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2]);
+    assert_eq!(info.setup_versions, [1, 2, 3]);
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();
@@ -673,5 +673,85 @@ fn studio_guarded_cli_round_trip_checks_all_revisions_and_preserves_other_entrie
             .len(),
         2
     );
+    h.stop();
+}
+
+#[test]
+fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::setup::SetupDocument;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let state = dir.join("state.json");
+    let backup = dir.join("state.before-system-metrics.json");
+    let original = h.disk();
+    let cpu = include_str!("../examples/cpu-meter.json");
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(cpu),
+        true,
+    );
+    let v2 = h.disk();
+    let selected = h.show();
+    assert_eq!(selected["document"]["schema_version"], 2);
+    assert!(!backup.exists());
+    let dashboard: SetupDocument =
+        serde_json::from_str(include_str!("../examples/system-dashboard.json")).unwrap();
+    let store = json!({"op":"store","document": dashboard}).to_string();
+    let update = ["library", "update", "--expected-revision", "1"];
+    fs::create_dir(&backup).unwrap();
+    h.call(&update, Some(&store), false);
+    assert_eq!(h.disk(), v2);
+    assert_eq!(
+        h.call(&["library", "list"], None, true)["library"]["revision"],
+        1
+    );
+    fs::remove_dir(&backup).unwrap();
+    h.call(&update, Some(&store), true);
+    assert_eq!(fs::read(&backup).unwrap(), v2);
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::read(dir.join("state.before-signals.json")).unwrap(),
+        original
+    );
+    let stored = h.disk();
+    h.call(&update, Some(&store), false);
+    assert_eq!(h.disk(), stored);
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), selected);
+    assert_eq!(
+        h.call(&["library", "get", "system-dashboard"], None, true)["library"]["document"],
+        json!(dashboard)
+    );
+    h.call(
+        &["library", "update", "--expected-revision", "2"],
+        Some(r#"{"op":"switch","id":"system-dashboard","expected_setup_revision":1}"#),
+        true,
+    );
+    let active = h.show();
+    assert_eq!(active["document"]["schema_version"], 3);
+    let preview = h.call(&["preview"], None, true);
+    for key in ["ram-row", "battery-arrows"] {
+        assert_eq!(preview["preview"]["meters"][key]["health"], "unavailable");
+        assert!(preview["preview"]["meters"][key]["value_bp"].is_null());
+    }
+    assert_eq!(fs::read(&backup).unwrap(), v2);
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), active);
+    h.stop();
+    fs::rename(&state, dir.join("preserved-v3.json")).unwrap();
+    fs::copy(&backup, &state).unwrap();
+    h.start();
+    assert_eq!(h.show(), selected);
+    assert_eq!(
+        h.call(&["library", "list"], None, true)["library"]["revision"],
+        1
+    );
+    assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
     h.stop();
 }

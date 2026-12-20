@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import { useLiveCpu } from "./useLiveCpu";
-import { ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
+import { ramp, useDraft, useFrame, sameOrigin, type Origin, type Signal } from "./draft";
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
+
+function signalRange(signal: Signal) {
+  return signal.metric === "battery.charging" ? "On / off" : `${signal.min_bp / 100}–${signal.max_bp / 100}%`;
+}
 
 function History({ sequence, value }: { sequence?: string; value: number | null }) {
   const [points, setPoints] = useState<number[]>([]);
@@ -48,6 +52,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     valueBp, brightness, live ? generation ?? "offline" : "simulation");
   const layer = draft?.layers.find(l => l.id === selected);
   const meter = layer?.meter;
+  const signal = draft?.signals.find(s => s.id === meter?.signal);
   const reading = frame?.meters[selected];
   const percent = valueBp === null ? "—" : (valueBp / 100).toFixed(2) + "%";
   const close = () => setModal(null);
@@ -115,12 +120,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {draft.signals.map(signal => <button key={signal.id} className="signal-row" onClick={() => showSignal(signal.id)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M1 12h5l3-8 5 16 3-8h6"/></svg>
-          <span>{signal.name}<small>{signal.min_bp / 100}–{signal.max_bp / 100}%</small></span></button>)}
+          <span>{signal.name}<small>{signalRange(signal)}</small></span></button>)}
         {!draft.signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
         <p className="privacy">Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard.</p>
       </aside>
       <div className="canvas">
+        {draft.schema_version === 3 && <p className="context">This build saves memory and battery signals. Their meters stay idle until live sampling is available.</p>}
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
           <div className="line">
@@ -157,8 +163,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
                   <button key={bp} aria-pressed={bp===simulated} onClick={() => setSimulated(bp)}>{bp/100}%</button>)}</div>
               </div>}
           </div>
-          {meter && <div className="line scaled">
-            <span>{draft.signals.find(s => s.id === meter.signal)?.name} · normalized</span>
+          {signal?.metric === "cpu.usage" && <div className="line scaled">
+            <span>{signal.name} · normalized</span>
             <b>{reading?.normalized == null ? "—" : reading.normalized / 100 + "%"}</b>
           </div>}
         </div>
@@ -185,7 +191,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {draft.signals.map(s => {
           const count = draft.layers.filter(l => l.meter?.signal === s.id).length;
           return <div className="line reuse" key={s.id}>
-            <div>{s.name}<p>{s.min_bp/100}–{s.max_bp/100}% · {count} linked {count === 1 ? "layer" : "layers"}</p></div>
+            <div>{s.name}<p>{signalRange(s)} · {count} linked {count === 1 ? "layer" : "layers"}</p></div>
             {!count && <button onClick={() => edit({kind:"delete-signal", id:s.id})}>Delete</button>}
             <button onClick={() => add(s.id)}>Add meter</button>
           </div>;
