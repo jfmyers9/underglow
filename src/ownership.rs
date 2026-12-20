@@ -1,25 +1,10 @@
 //! Per-user process locks. Lock files are never unlinked (which would split locks).
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 pub type Error = Box<dyn std::error::Error>;
 
-pub fn state_dir() -> Result<PathBuf, Error> {
-    // Compatibility identity, not product branding: changing this also changes
-    // the hardware lease namespace and could allow an older engine to coexist.
-    if let Some(path) = std::env::var_os("WOOTING_STATE_DIR") {
-        return Ok(path.into());
-    }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set; set WOOTING_STATE_DIR")?;
-    if cfg!(target_os = "macos") {
-        Ok(PathBuf::from(home).join("Library/Application Support/wooting-signals/runtime"))
-    } else {
-        Ok(std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(home).join(".local/state"))
-            .join("wooting-signals"))
-    }
-}
+pub use underglow::control::state_dir;
 pub fn private_dir(path: &Path) -> Result<(), Error> {
     fs::DirBuilder::new()
         .recursive(true)

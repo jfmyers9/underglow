@@ -1,0 +1,6 @@
+{
+  "identifier": "studio",
+  "description": "Read engine status from the bundled Studio window.",
+  "windows": ["main"],
+  "permissions": ["allow-engine-status"]
+}

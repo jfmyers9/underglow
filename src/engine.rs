@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use underglow::connection_registry::ConnectionRegistry;
+use underglow::control::{self, Action, ActiveSetup, Request, StudioInfo};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::setup::SetupDocument;
-use underglow::setup_edits::{self, LayerEdit};
+use underglow::setup_edits;
 use underglow::setup_library::{self, LibraryMutation, SetupLibrary};
 
 const LIMIT: u64 = 1024 * 1024;
@@ -42,6 +43,8 @@ pub struct ControlOptions {
 #[derive(Debug, Subcommand)]
 enum ControlCommand {
     Status,
+    /// Read Studio compatibility, active setup identity and lighting status.
+    StudioInfo,
     /// Saved declarative compositions, independent of machine connections.
     Library {
         #[command(subcommand)]
@@ -145,66 +148,6 @@ enum LibraryCommand {
         expected_revision: u64,
     },
 }
-#[derive(Serialize, Deserialize)]
-struct Request {
-    schema_version: u32,
-    #[serde(flatten)]
-    action: Action,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
-enum Action {
-    Status,
-    LibraryList,
-    LibraryGet {
-        id: String,
-    },
-    LibraryUpdate {
-        expected_revision: u64,
-        mutation: LibraryMutation,
-    },
-    ConnectionsShow,
-    ConnectionsReplace {
-        expected_revision: u64,
-        registry: ConnectionRegistry,
-    },
-    SetupShow,
-    SetupEdit {
-        expected_revision: u64,
-        edits: Vec<LayerEdit>,
-    },
-    SetupReplace {
-        expected_revision: u64,
-        document: SetupDocument,
-    },
-    Diagnostics,
-    Preview,
-    DevSetup,
-    Connectors,
-    ConnectorEnable {
-        id: String,
-    },
-    ConnectorDisable {
-        id: String,
-    },
-    Pause,
-    Resume,
-    Stop,
-    Select {
-        config: String,
-    },
-    Settings {
-        brightness: Option<u8>,
-        palette: Option<String>,
-        fps: Option<u32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        speed: Option<u32>,
-        ripple_base_color: Option<[u8; 3]>,
-        ripple_color: Option<[u8; 3]>,
-        #[serde(default)]
-        ripple_palette: bool,
-    },
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -279,6 +222,8 @@ struct Response {
     ok: bool,
     error: Option<String>,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    studio: Option<StudioInfo>,
     connectors: Vec<crate::managed_connectors::Health>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostics: Option<serde_json::Value>,
@@ -952,7 +897,7 @@ impl Runtime {
                 .to_string()
         };
         Status {
-            schema_version: 1,
+            schema_version: control::SCHEMA_VERSION,
             state: if !self.saved.enabled {
                 "paused"
             } else if self.active.is_some() {
@@ -1034,6 +979,7 @@ impl Runtime {
     fn action(&mut self, action: Action) -> ProgramResult {
         match action {
             Action::Status
+            | Action::StudioInfo
             | Action::Diagnostics
             | Action::Preview
             | Action::Connectors
@@ -1341,6 +1287,14 @@ pub fn run(
         "engine listening at {}; use control resume to enable paused lighting",
         path.display()
     );
+    // One opaque identity for this process, independent of saved revisions.
+    let generation = format!(
+        "{:x}-{:x}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    );
     let mut stop = false;
     while !stop && !interrupted.load(Ordering::SeqCst) {
         // Expiry and ingress stay live while lighting is paused, without touching SDKs.
@@ -1353,6 +1307,7 @@ pub fn run(
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error.into()),
             };
+            let mut studio = None;
             let mut diagnostics = None;
             let mut preview = None;
             let mut setup = None;
@@ -1365,12 +1320,13 @@ pub fn run(
                 stream.set_read_timeout(Some(Duration::from_millis(500)))?;
                 stream.set_write_timeout(Some(Duration::from_secs(2)))?;
                 let mut bytes = Vec::new();
-                BufReader::new((&stream).take(LIMIT + 1)).read_until(b'\n', &mut bytes)?;
-                if bytes.len() as u64 > LIMIT || !bytes.ends_with(b"\n") {
+                BufReader::new((&stream).take(control::MAX_FRAME_BYTES + 1))
+                    .read_until(b'\n', &mut bytes)?;
+                if bytes.len() as u64 > control::MAX_FRAME_BYTES || !bytes.ends_with(b"\n") {
                     return Err("request too large or missing newline".into());
                 }
                 let request: Request = serde_json::from_slice(&bytes)?;
-                if request.schema_version != 1 {
+                if request.schema_version != control::SCHEMA_VERSION {
                     return Err("unsupported protocol version".into());
                 }
                 connection_request = matches!(
@@ -1383,6 +1339,23 @@ pub fn run(
                 stop = matches!(request.action, Action::Stop);
                 if let Action::Select { config } = &request.action {
                     warning = crate::connection_store::select_warning(config);
+                }
+                if matches!(request.action, Action::StudioInfo) {
+                    studio = Some(StudioInfo {
+                        generation: generation.clone(),
+                        setup_versions: vec![underglow::setup::SCHEMA_VERSION],
+                        features: vec![
+                            "setup-show".into(),
+                            "library-list".into(),
+                            "preview".into(),
+                        ],
+                        active_setup: runtime.config.setup.as_ref().map(|setup| ActiveSetup {
+                            id: setup.id.clone(),
+                            name: setup.name.clone(),
+                            revision: setup.revision,
+                        }),
+                        library_revision: runtime.library()?.revision,
+                    });
                 }
                 if matches!(request.action, Action::Diagnostics) {
                     diagnostics = Some(runtime.diagnostics()?);
@@ -1430,6 +1403,7 @@ pub fn run(
                 ok: result.is_ok(),
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
+                studio,
                 connectors: runtime
                     .connectors
                     .as_ref()
@@ -1476,6 +1450,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
         let dir = options.state_dir.unwrap_or(ownership::state_dir()?);
         let action = match options.command {
             ControlCommand::Status => Action::Status,
+            ControlCommand::StudioInfo => Action::StudioInfo,
             ControlCommand::Library { command } => match command {
                 LibraryCommand::List => Action::LibraryList,
                 LibraryCommand::Get { id } => Action::LibraryGet { id },
@@ -1542,24 +1517,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
                 ripple_palette,
             },
         };
-        let mut stream = UnixStream::connect(dir.join("control.sock"))
-            .map_err(|e| format!("engine unavailable; start it with 'engine': {e}"))?;
-        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        serde_json::to_writer(
-            &mut stream,
-            &Request {
-                schema_version: 1,
-                action,
-            },
-        )?;
-        stream.write_all(b"\n")?;
-        let mut bytes = Vec::new();
-        BufReader::new(stream.take(LIMIT + 1)).read_until(b'\n', &mut bytes)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err("response exceeds size limit".into());
-        }
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(control::request(&dir, action)?)
     })();
     match result {
         Ok(value) => {
@@ -1584,6 +1542,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
 mod tests {
     use super::*;
     use clap::Parser;
+    use underglow::setup_edits::LayerEdit;
 
     #[test]
     fn library_switch_requires_pause_and_atomic_persistence_without_sdk_or_sources() {

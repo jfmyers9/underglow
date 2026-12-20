@@ -1,0 +1,130 @@
+use serde::Serialize;
+use underglow::control::{self, ControlError, Discovery};
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum Connection {
+    Connected {
+        state: String,
+        brightness: u8,
+        has_error: bool,
+        mode: String,
+        protocol: u32,
+        studio: Option<Details>,
+    },
+    Offline,
+    Incompatible,
+    Failed,
+}
+
+#[derive(Serialize)]
+struct Details {
+    generation: String,
+    setup_versions: Vec<u32>,
+    library_revision: String,
+    active_setup: Option<Setup>,
+}
+
+#[derive(Serialize)]
+struct Setup {
+    id: String,
+    name: String,
+    revision: String,
+}
+
+impl From<Result<Discovery, ControlError>> for Connection {
+    fn from(result: Result<Discovery, ControlError>) -> Self {
+        match result {
+            Ok(Discovery { status, studio }) => Self::Connected {
+                state: status.state,
+                brightness: status.brightness,
+                has_error: status.last_error.is_some(),
+                mode: status.mode,
+                protocol: status.schema_version,
+                studio: studio.map(|info| Details {
+                    generation: info.generation,
+                    setup_versions: info.setup_versions,
+                    library_revision: info.library_revision.to_string(),
+                    active_setup: info.active_setup.map(|setup| Setup {
+                        id: setup.id,
+                        name: setup.name,
+                        revision: setup.revision.to_string(),
+                    }),
+                }),
+            },
+            Err(ControlError::Unavailable(_)) => Self::Offline,
+            Err(ControlError::Incompatible) => Self::Incompatible,
+            Err(_) => Self::Failed,
+        }
+    }
+}
+
+// The window cannot choose a path or send an arbitrary engine command.
+#[tauri::command]
+async fn engine_status() -> Connection {
+    tauri::async_runtime::spawn_blocking(|| match control::state_dir() {
+        Ok(dir) => control::discover(&dir).into(),
+        Err(_) => Connection::Failed,
+    })
+    .await
+    .unwrap_or(Connection::Failed)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![engine_status])
+        .run(tauri::generate_context!())
+        .expect("run Underglow Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use control::{ActiveSetup, LightingStatus, StudioInfo};
+
+    #[test]
+    fn revisions_reach_javascript_without_precision_loss() {
+        let discovery = Discovery {
+            status: LightingStatus {
+                schema_version: 1,
+                state: "paused".into(),
+                mode: "setup".into(),
+                brightness: 120,
+                last_error: None,
+            },
+            studio: Some(StudioInfo {
+                generation: "test".into(),
+                features: vec![],
+                setup_versions: vec![1],
+                library_revision: u64::MAX,
+                active_setup: Some(ActiveSetup {
+                    id: "setup".into(),
+                    name: "Studio".into(),
+                    revision: u64::MAX - 1,
+                }),
+            }),
+        };
+        let Connection::Connected {
+            studio: Some(info), ..
+        } = Connection::from(Ok(discovery))
+        else {
+            panic!("expected connection details");
+        };
+        assert_eq!(info.library_revision, "18446744073709551615");
+        assert_eq!(info.active_setup.unwrap().revision, "18446744073709551614");
+    }
+
+    #[test]
+    fn offline_incompatible_and_invalid_have_distinct_states() {
+        let absent = ControlError::Unavailable(std::io::ErrorKind::NotFound.into());
+        assert!(matches!(Connection::from(Err(absent)), Connection::Offline));
+        assert!(matches!(
+            Connection::from(Err(ControlError::Incompatible)),
+            Connection::Incompatible
+        ));
+        assert!(matches!(
+            Connection::from(Err(ControlError::Invalid)),
+            Connection::Failed
+        ));
+    }
+}

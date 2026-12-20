@@ -1,0 +1,26 @@
+{
+  "productName": "Underglow Studio",
+  "identifier": "app.underglow.studio",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Underglow Studio",
+        "width": 930,
+        "height": 660,
+        "minWidth": 600,
+        "minHeight": 525,
+        "backgroundColor": "#141419"
+      }
+    ],
+    "security": {
+      "capabilities": ["studio"],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../assets/icon/underglow-256.png"]
+  }
+}

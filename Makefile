@@ -64,3 +64,13 @@ test-dev:
 test-connectors:
 	node --test connectors/pi/*.test.mjs
 	python3 -m unittest discover -s scripts/tests -p 'test_connectors.py'
+
+.PHONY: studio studio-demo
+studio:
+	npm --prefix studio start
+
+studio-demo:
+	cargo build --locked --bin underglow --target-dir target
+	npm --prefix studio run build
+	cargo build --locked --manifest-path studio/src-tauri/Cargo.toml --target-dir studio/src-tauri/target
+	python3 scripts/studio_demo.py

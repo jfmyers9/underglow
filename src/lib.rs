@@ -6,6 +6,8 @@ pub mod capability_manifest;
 pub mod catalog;
 pub mod compositor;
 pub mod connection_registry;
+#[cfg(unix)]
+pub mod control;
 pub mod device;
 pub mod effects;
 pub mod explanations;

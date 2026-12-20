@@ -1,0 +1,59 @@
+:root {
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  background: #141419;
+  color: #f4f3f9;
+  --muted: #aaa9b9;
+  --line: #32323d;
+  --accent: #c0aaff;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, dl, dd { margin: 0 }
+header, .brand, .connection, .title, button, .metadata { display: flex; align-items: center }
+header, .title { justify-content: space-between }
+header { padding: 15px 28px; background: #1a1a20; border-bottom: 1px solid var(--line) }
+.brand { font-weight: 680; font-size: 18px; letter-spacing: -.6px }
+.brand svg { width: 30px; margin-right: 9px }
+.brand span { margin-left: 5px; color: var(--accent); font-weight: 500 }
+.connection { gap: 9px; color: #ffc781; font-size: 13px }
+.connection.connected { color: #80e7bc }
+.connection.connecting { color: var(--muted) }
+.connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor }
+main { width: min(92%, 920px); margin: 30px auto 20px }
+.title { margin-bottom: 19px }
+h1 { font-size: 25px; font-weight: 620; letter-spacing: -.75px }
+button { cursor: pointer; border-radius: 8px; padding: 7px 13px; gap: 7px; font: inherit; font-size: 13px; background: #272730; color: #e8e7f0; border: 1px solid #3d3d48 }
+button svg { width: 16px }
+button:hover { border-color: #80769c }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+button:active { background: #383548 }
+button:disabled { cursor: progress }
+section { background: #1d1d24; border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; overflow-wrap: anywhere }
+.setup { position: relative; overflow: hidden; background: radial-gradient(ellipse at 85% 75%, #392657, transparent 54%), #201e2c; border-color: #3d3651; padding: 24px }
+.art { position: absolute; right: 0; top: 0; height: 100%; width: 48%; pointer-events: none }
+.setup-info { width: 61%; position: relative }
+.label { color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; font-weight: 650; font-size: 11px }
+h2 { font-size: 24px; letter-spacing: -.55px; line-height: 1.22; margin: 10px 0 16px; font-weight: 590 }
+.metadata { flex-wrap: wrap; gap: 8px 20px; font-size: 13px; color: #bcb7cd }
+code, dd { font: 13px/1.4 ui-monospace, monospace; color: #ebe8fa }
+code { margin-left: 5px }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin: 15px 0 }
+h3 { font-size: 14px; font-weight: 530; color: #d1cfde }
+strong { display: block; font-size: 27px; letter-spacing: -.5px; font-weight: 590; margin: 5px 0 6px }
+.state::first-letter { text-transform: uppercase }
+small { color: var(--muted); font-size: 17px; font-weight: 450 }
+p, dt, footer { color: var(--muted); font-size: 13px }
+progress { display: block; appearance: none; height: 7px; width: 100%; border: none; margin-top: 13px }
+progress::-webkit-progress-bar { background: #373641; border-radius: 8px }
+progress::-webkit-progress-value { background: linear-gradient(90deg,#8665ee,#c5a2ff); border-radius: 8px }
+dl { display: grid; grid-template-columns: 1fr 1.25fr 1.35fr 1.7fr; gap: 14px; margin-top: 16px }
+dd { margin-top: 5px }
+footer { text-align: center; padding-top: 18px; font-size: 12px }
+.notice { padding: 36px; text-align: center }
+.notice h2 { margin: 0 0 10px }
+.notice p { max-width: 440px; margin: auto; font-size: 14px }
+@media (max-width: 740px) {
+  dl { grid-template-columns: 1fr 1fr }
+  .setup-info { width: 75% }
+  .art { width: 34% }
+  section { padding: 18px }
+}

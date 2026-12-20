@@ -471,3 +471,50 @@ fn named_library_duplicate_dismantle_switch_and_restart_are_atomic_and_private()
     assert_eq!(fs::read(connections_path).unwrap(), connections);
     assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
 }
+
+#[test]
+fn studio_discovery_matches_cli_through_edits_and_restart() {
+    use underglow::control::{ControlError, discover};
+    let mut engine = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = engine.dir.join("runtime");
+    let disk = engine.disk();
+    let status = engine.call(&["status"], None, true);
+    assert!(status.get("studio").is_none());
+    let cli = engine.call(&["studio-info"], None, true);
+    assert_eq!(cli["status"], status["status"]);
+    let discovery = discover(&dir).unwrap();
+    assert_eq!(discovery.status.state, "paused");
+    assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
+    let info = discovery.studio.unwrap();
+    assert_eq!(info.generation, cli["studio"]["generation"]);
+    assert_eq!(info.setup_versions, [1]);
+    assert!(info.features.iter().any(|f| f == "setup-show"));
+    let setup = info.active_setup.unwrap();
+    let show = engine.show();
+    assert_eq!(setup.id, show["document"]["id"]);
+    assert_eq!(setup.name, show["document"]["name"]);
+    assert_eq!(setup.revision, show["revision"]);
+    assert_eq!(engine.disk(), disk);
+
+    engine.call(&["settings", "--brightness", "134"], None, true);
+    let edit = r#"[{"op":"update","id":"matrix","patch":{"brightness":80}}]"#;
+    let edited = engine.call(
+        &["setup", "edit", "--expected-revision", "0"],
+        Some(edit),
+        true,
+    );
+    let updated = discover(&dir).unwrap();
+    assert_eq!(updated.status.brightness, 134);
+    let changed = updated.studio.unwrap();
+    assert_eq!(changed.generation, info.generation);
+    assert_eq!(changed.active_setup.unwrap().revision, 1);
+    assert_eq!(changed.library_revision, edited["library"]["revision"]);
+    engine.stop();
+    assert!(matches!(discover(&dir), Err(ControlError::Unavailable(_))));
+    engine.start();
+    let restarted = discover(&dir).unwrap().studio.unwrap();
+    assert_ne!(restarted.generation, info.generation);
+    assert_eq!(restarted.active_setup.unwrap().revision, 1);
+    assert!(!dir.join("lighting.lock").exists());
+    engine.stop();
+}

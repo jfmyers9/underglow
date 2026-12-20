@@ -18,6 +18,13 @@ lighting or enable login startup automatically.
 See the [companion app roadmap](docs/roadmap.md) for the Wootility coexistence
 model, macOS/Linux packaging, background engine, configuration, and GUI plan.
 
+## Underglow Studio
+
+[Studio](studio/README.md) is an experimental read-only desktop client for
+macOS and Linux. Run `npm --prefix studio ci` once, then `make studio-demo`
+to see a paused engine with a temporary setup and hardware access disabled.
+Use `make studio` to inspect an already running engine.
+
 ## Companion app
 
 The optional native GUI and CLI control the same persistent engine. A fresh

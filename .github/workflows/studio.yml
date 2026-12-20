@@ -1,0 +1,37 @@
+name: Underglow Studio
+on:
+  push:
+    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'assets/icon/**', '.github/workflows/studio.yml']
+  pull_request:
+    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'assets/icon/**', '.github/workflows/studio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  studio:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - run: npm --prefix studio ci
+      - run: npm --prefix studio run build
+      - run: cargo fmt --manifest-path studio/src-tauri/Cargo.toml --check
+      - run: cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
+      - run: cargo clippy --locked --manifest-path studio/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --test setup_edits_cli studio_discovery
