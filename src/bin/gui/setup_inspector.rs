@@ -13,6 +13,7 @@ const PRIMITIVES: [(&str, &str); 3] = [("solid", "Solid"), ("pulse", "Pulse"), (
 
 fn renderer_id(renderer: &Renderer) -> &'static str {
     renderer.catalog_id().unwrap_or(match renderer {
+        Renderer::GradientMeter { .. } => "gradient-meter",
         Renderer::Solid { .. } => "solid",
         Renderer::Pulse { .. } => "pulse",
         Renderer::Sweep { .. } => "sweep",
@@ -239,6 +240,9 @@ pub fn show_advanced(ui: &mut Ui, layer: &mut Layer) {
             ui.selectable_value(&mut layer.blend, BlendMode::Multiply, "Multiply");
         });
     ui.small("Opacity and blend apply to every appearance in this logical layer. Zero opacity is transparent; black is a color, not transparency.");
+    if matches!(layer.renderer, Renderer::GradientMeter { .. }) {
+        return;
+    }
     ui.add(
         egui::Slider::new(&mut layer.transition.duration_ms, 0..=5000)
             .text("Transition duration (ms)"),
@@ -320,6 +324,13 @@ pub fn show_renderer_compact(ui: &mut Ui, renderer: &mut Renderer) -> bool {
 }
 
 fn renderer_controls(ui: &mut Ui, renderer: &mut Renderer, compact: bool) -> bool {
+    if let Renderer::GradientMeter { signal_id, .. } = renderer {
+        ui.label("Gradient meter · F1–F12");
+        ui.small(format!(
+            "Signal {signal_id} · Read-only. Simulate CPU usage in Studio."
+        ));
+        return false;
+    }
     let before = renderer.clone();
     ui.push_id("appearance", |ui| {
         let mut selected = renderer_id(renderer);
@@ -396,6 +407,7 @@ fn renderer_controls(ui: &mut Ui, renderer: &mut Renderer, compact: bool) -> boo
                 }
                 if !compact { ui.small("Input: key presses. Preview uses synthetic input; live input requires separate explicit activation. No SDK paths or permission toggles belong to this layer."); }
             }
+            Renderer::GradientMeter { .. } => unreachable!("meter is read-only"),
             Renderer::Solid { color } => { if !inline_color { color_control(ui, "Color", color); } }
             Renderer::Pulse { color, period_ms } => {
                 if !inline_color { color_control(ui, "Color", color); }

@@ -9,6 +9,7 @@ use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
+use crate::meter::{CpuSample, MeterReading};
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
@@ -32,6 +33,7 @@ enum Simulation {
 struct CompiledLayer {
     transition: FrameTransition,
     definition: Layer,
+    signal: Option<crate::setup::SignalDefinition>,
     coordinates: Vec<MatrixCoord>,
     zones: Vec<Zone>,
     simulation: Simulation,
@@ -60,6 +62,7 @@ pub struct CompiledSetup {
     conditions: AutomationRuntime,
     requirements: Requirements,
     input_available: bool,
+    cpu_sample: CpuSample,
 }
 
 /// Cached evaluator evidence, including appearances that lost internal priority.
@@ -78,6 +81,7 @@ pub struct AppearanceCondition<'a> {
 
 pub struct LayerInspection<'a> {
     pub definition: &'a Layer,
+    pub meter: Option<MeterReading<'a>>,
     /// Selected-key membership from `inspect_key`; false for `inspect_layers`.
     pub covers: bool,
     pub target_mask: KeyMask,
@@ -146,6 +150,7 @@ impl CompiledSetup {
                 }));
                 LayerInspection {
                     definition,
+                    meter: layer.meter(self.cpu_sample),
                     covers: false,
                     target_mask: layer.target_mask(ctx),
                     conditions,
@@ -218,6 +223,17 @@ impl CompiledSetup {
             layers.push(CompiledLayer {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
+                signal: match &definition.renderer {
+                    Renderer::GradientMeter { signal_id, .. } => Some(
+                        document
+                            .signals
+                            .iter()
+                            .find(|s| s.id == *signal_id)
+                            .expect("validated signal")
+                            .clone(),
+                    ),
+                    _ => None,
+                },
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -238,7 +254,20 @@ impl CompiledSetup {
             conditions: AutomationRuntime::new(conditions)?.configured_event_durations(),
             requirements,
             input_available: true,
+            cpu_sample: CpuSample::UNAVAILABLE,
         })
+    }
+
+    /// One observation per setup, shared across all ranges and layers.
+    pub fn set_cpu_sample(&mut self, sample: CpuSample) {
+        self.cpu_sample = sample;
+    }
+
+    pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
+        self.layers
+            .iter()
+            .find(|layer| layer.definition.id == layer_id)?
+            .meter(self.cpu_sample)
     }
 
     pub fn requirements(&self) -> Requirements {
@@ -309,6 +338,7 @@ impl CompiledSetup {
             }
         }
         candidate.input_available = self.input_available;
+        candidate.cpu_sample = self.cpu_sample;
         *self = candidate;
     }
 
@@ -482,6 +512,7 @@ impl CompiledSetup {
                 ctx,
                 appearance.elapsed.unwrap_or(elapsed),
                 &mask,
+                layer.meter(self.cpu_sample),
             );
             layer
                 .transition
@@ -505,6 +536,9 @@ impl CompiledSetup {
             .layers
             .iter()
             .find(|layer| layer.definition.id == layer_id)?;
+        if !layer.has_sample(self.cpu_sample) {
+            return None;
+        }
         let (appearance, simulation) = layer.appearance(&self.conditions)?;
         (self.input_available || matches!(simulation, Simulation::None)).then_some(appearance)
     }
@@ -586,7 +620,9 @@ impl CompiledSetup {
             .enumerate()
             .filter_map(|(index, layer)| {
                 let (appearance, simulation) = layer.appearance(&self.conditions)?;
-                if !self.input_available && !matches!(simulation, Simulation::None) {
+                if !layer.has_sample(self.cpu_sample)
+                    || (!self.input_available && !matches!(simulation, Simulation::None))
+                {
                     return None;
                 }
                 let mask = layer.target_mask(ctx);
@@ -608,6 +644,7 @@ impl CompiledSetup {
                                 ctx,
                                 appearance.elapsed.unwrap_or(elapsed),
                                 &mask,
+                                layer.meter(self.cpu_sample),
                             )
                         }),
                     mask,
@@ -620,6 +657,16 @@ impl CompiledSetup {
 }
 
 impl CompiledLayer {
+    fn has_sample(&self, sample: CpuSample) -> bool {
+        self.signal.is_none() || sample.is_ready()
+    }
+
+    fn meter(&self, sample: CpuSample) -> Option<MeterReading<'_>> {
+        self.signal
+            .as_ref()
+            .map(|signal| MeterReading::new(signal, sample))
+    }
+
     fn input_appearance(&self, id: &str) -> bool {
         let renderer = self
             .definition
@@ -741,6 +788,7 @@ fn render_appearance(
     ctx: &RenderContext<'_>,
     elapsed: Duration,
     mask: &KeyMask,
+    meter: Option<MeterReading<'_>>,
 ) -> Frame {
     let default_palette = renderer
         .catalog_id()
@@ -760,6 +808,9 @@ fn render_appearance(
         ..ctx.clone()
     };
     match renderer {
+        Renderer::GradientMeter { colors, .. } => {
+            meter.expect("compiled meter").frame(colors, ctx.brightness)
+        }
         Renderer::Effect { effect, .. } => effect.render(&ctx),
         Renderer::Reactive { .. } => match simulation {
             Simulation::Reactive(sim) => sim.render(&ctx),
@@ -1012,6 +1063,7 @@ mod tests {
     }
     fn document(layers: Vec<Layer>) -> SetupDocument {
         SetupDocument {
+            signals: vec![],
             schema_version: SCHEMA_VERSION,
             revision: 0,
             id: "test".into(),

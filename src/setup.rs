@@ -18,7 +18,11 @@ pub use crate::transitions::{Transition, TransitionCurve};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// New ordinary setups stay compatible with existing v1 installations.
 pub const SCHEMA_VERSION: u32 = 1;
+pub const SIGNAL_SCHEMA_VERSION: u32 = 2;
+pub const SUPPORTED_VERSIONS: [u32; 2] = [SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION];
+pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 pub const MAX_LAYERS: usize = 64;
 pub const MAX_BEHAVIOR_VARIANTS: usize = 16;
@@ -35,11 +39,54 @@ pub struct SetupDocument {
     /// Stable identity, independent of the editable display name or file path.
     pub id: String,
     pub name: String,
+    /// Setup-local definitions, never observations or simulated values.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "parse_signals"
+    )]
+    pub signals: Vec<SignalDefinition>,
     /// Bottom to top; order, not the ID or name, determines visual precedence.
     pub layers: Vec<Layer>,
     /// Flat reusable key groups. References and physical key names are distinct.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalDefinition {
+    pub id: String,
+    pub name: String,
+    pub source: SignalSource,
+    pub metric: Metric,
+    pub min_bp: u16,
+    pub max_bp: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignalSource {
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Metric {
+    #[serde(rename = "cpu.usage")]
+    CpuUsage,
+}
+
+// An explicit empty array must not silently introduce a new field in v1.
+fn parse_signals<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<SignalDefinition>, D::Error> {
+    let signals = Vec::<SignalDefinition>::deserialize(de)?;
+    if signals.is_empty() {
+        return Err(serde::de::Error::custom(
+            "omit signals for a setup without numeric signals",
+        ));
+    }
+    Ok(signals)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +180,10 @@ impl SweepBackground {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Renderer {
+    GradientMeter {
+        signal_id: String,
+        colors: [[u8; 3]; 3],
+    },
     Effect {
         effect: EffectKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,11 +340,36 @@ impl SetupDocument {
     /// Disabled layers are validated too, so enabling one cannot reveal broken
     /// references or ignored settings later.
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema_version != SCHEMA_VERSION {
+        if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected {SCHEMA_VERSION}",
+                "unsupported setup schema_version {}; expected 1 or 2",
                 self.schema_version
             ));
+        }
+        if self.schema_version == SCHEMA_VERSION && !self.signals.is_empty() {
+            return Err("signals require setup schema_version 2".into());
+        }
+        if self.schema_version == SIGNAL_SCHEMA_VERSION && self.signals.is_empty() {
+            return Err("setup schema_version 2 requires signals".into());
+        }
+        if self.signals.len() > MAX_SIGNALS {
+            return Err("at most 16 signals are supported".into());
+        }
+        let mut signals = BTreeSet::new();
+        for (index, signal) in self.signals.iter().enumerate() {
+            if !token(&signal.id) || !signals.insert(&signal.id) {
+                return Err(format!("signals[{index}].id must be bounded and unique"));
+            }
+            if !label(&signal.name) {
+                return Err(format!(
+                    "signals[{index}].name requires a bounded display name"
+                ));
+            }
+            if signal.min_bp >= signal.max_bp || signal.max_bp > 10_000 {
+                return Err(format!(
+                    "signals[{index}] requires 0 <= min_bp < max_bp <= 10000"
+                ));
+            }
         }
         if !token(&self.id) || !label(&self.name) {
             return Err("setup requires a bounded ID and display name".into());
@@ -318,11 +394,41 @@ impl SetupDocument {
                 layer.transition.validate()?;
                 layer.renderer.validate()?;
                 layer.activation.validate()?;
+                if let Renderer::GradientMeter { signal_id, .. } = &layer.renderer {
+                    if self.schema_version != SIGNAL_SCHEMA_VERSION {
+                        return Err("gradient-meter requires setup schema_version 2".into());
+                    }
+                    if !signals.contains(signal_id) {
+                        return Err(format!(
+                            "renderer.signal_id references unknown signal {signal_id:?}"
+                        ));
+                    }
+                    if !layer.variants.is_empty() {
+                        return Err("gradient-meter does not support variants".into());
+                    }
+                    if !layer.transition.is_default() {
+                        return Err("gradient-meter does not support transition".into());
+                    }
+                    if !matches!(&layer.target, Target::Selection { zones, keys, groups }
+                        if groups.is_empty() && zones.is_empty() && keys.len() == crate::meter::KEYS.len()
+                        && crate::meter::KEYS.iter().all(|name| keys.iter().any(|key| key.eq_ignore_ascii_case(name))))
+                    {
+                        return Err(
+                            "gradient-meter target requires only F1–F12, each exactly once".into(),
+                        );
+                    }
+                }
                 if layer.variants.len() > MAX_BEHAVIOR_VARIANTS {
                     return Err("at most 16 behavior variants per layer are supported".into());
                 }
                 let mut variant_ids = BTreeSet::new();
                 for variant in &layer.variants {
+                    if matches!(variant.renderer, Renderer::GradientMeter { .. }) {
+                        return Err(format!(
+                            "variant {}: gradient-meter is only supported as a base renderer",
+                            variant.id
+                        ));
+                    }
                     if !token(&variant.id)
                         || !label(&variant.name)
                         || !variant_ids.insert(&variant.id)
@@ -464,6 +570,11 @@ impl Renderer {
                     || !(1..=100).contains(cycles)
                 {
                     return Err("focus requires 1..1440 focus minutes, 0..1440 break minutes, and 1..100 cycles".into());
+                }
+            }
+            Self::GradientMeter { signal_id, .. } => {
+                if !token(signal_id) {
+                    return Err("gradient-meter requires a bounded renderer.signal_id".into());
                 }
             }
             Self::Reactive { .. } | Self::Solid { .. } => {}

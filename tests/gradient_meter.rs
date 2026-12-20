@@ -1,0 +1,327 @@
+//! Hardware-free acceptance of the shared renderer, including all physical gaps.
+use serde_json::{Value, json};
+use std::time::Duration;
+use underglow::device::DeviceInfo;
+use underglow::explanations::{
+    CoverageStatus, ExplanationContext, ExplanationMode, analyze_coverage,
+};
+use underglow::external::Registry;
+use underglow::layer_runtime::CompiledSetup;
+use underglow::layout::KeyboardLayout;
+use underglow::meter::{CpuSample, Health};
+use underglow::render::{Color, Frame, RenderContext};
+use underglow::setup::{BlendMode, Renderer, SetupDocument, Target};
+use underglow::setup_library::SetupLibrary;
+use underglow::setup_sharing::{Format, ImportPreview, export_document};
+
+const FIXTURE: &str = include_str!("../examples/cpu-meter.json");
+const RAMP: [[u8; 3]; 12] = [
+    [45, 212, 191],
+    [81, 207, 167],
+    [118, 203, 144],
+    [157, 199, 120],
+    [194, 195, 96],
+    [231, 191, 73],
+    [249, 179, 65],
+    [248, 159, 71],
+    [248, 139, 77],
+    [247, 118, 84],
+    [246, 98, 90],
+    [246, 79, 97],
+];
+
+fn fixture() -> SetupDocument {
+    serde_json::from_str(FIXTURE).unwrap()
+}
+
+fn with_background() -> SetupDocument {
+    let mut doc = fixture();
+    let mut base = doc.layers[0].clone();
+    base.id = "base".into();
+    base.target = Target::Whole {};
+    base.renderer = Renderer::Solid {
+        color: [37, 49, 71],
+    };
+    doc.layers.insert(0, base);
+    doc
+}
+
+fn with_context(brightness: u8, test: impl FnOnce(&RenderContext<'_>)) {
+    let info = DeviceInfo::synthetic_80he();
+    let layout = KeyboardLayout::for_device(&info);
+    test(&RenderContext {
+        info: &info,
+        layout: &layout,
+        brightness,
+        palette: Default::default(),
+        tick: 0,
+        animation_seconds: 0.0,
+    });
+}
+
+#[test]
+fn golden_frames_are_fixed_in_physical_order_and_transparent_elsewhere() {
+    let mut doc = with_background();
+    let Target::Selection { keys, .. } = &mut doc.layers[1].target else {
+        unreachable!()
+    };
+    keys.reverse();
+    keys[0] = "f12".into();
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    for brightness in [0, 128, 255] {
+        with_context(brightness, |ctx| {
+            runtime.validate_device(ctx.info).unwrap();
+            for (bp, lit) in [
+                (0, 0),
+                (833, 0),
+                (834, 1),
+                (2500, 3),
+                (5000, 6),
+                (7500, 9),
+                (9999, 11),
+                (10000, 12),
+            ] {
+                runtime.set_cpu_sample(CpuSample::ready(bp).unwrap());
+                let mut expected = Frame::black();
+                for key in ctx.layout.keys() {
+                    expected.set_coord(key.coord, Color::new(37, 49, 71).scale(brightness));
+                }
+                // Hard-code the SDK cells so the test cannot inherit a mapping bug.
+                for (index, &[r, g, b]) in RAMP.iter().take(lit).enumerate() {
+                    expected.set(0, index + 2, Color::new(r, g, b).scale(brightness));
+                }
+                let frame = runtime.render(ctx, Duration::ZERO);
+                assert_eq!(
+                    frame.as_bytes(),
+                    expected.as_bytes(),
+                    "bp={bp}, brightness={brightness}"
+                );
+                assert_eq!(runtime.render(ctx, Duration::from_secs(300)), frame);
+                assert_eq!(runtime.meter_reading("meter").unwrap().lit_count, lit);
+                let diagnostics = runtime.diagnostics(ctx);
+                assert_eq!(diagnostics[1].targeted_keys, 12);
+                assert_eq!(diagnostics[1].visible_keys, lit);
+            }
+        });
+    }
+    let mut wrong = DeviceInfo::synthetic_80he();
+    wrong.max_columns = 16;
+    assert!(runtime.validate_device(&wrong).is_err());
+}
+
+#[test]
+fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
+    let mut runtime = CompiledSetup::compile(&with_background()).unwrap();
+    assert!(CpuSample::ready(10_001).is_err());
+    with_context(255, |ctx| {
+        let snapshot = Registry::default().snapshot();
+        let context = ExplanationContext {
+            render: ctx,
+            elapsed: Duration::ZERO,
+            now: Duration::ZERO,
+            snapshot: &snapshot,
+            mode: ExplanationMode::Scenario,
+        };
+        let base = runtime.render(ctx, Duration::ZERO);
+        for (sample, health) in [
+            (CpuSample::WARMING, Health::Warming),
+            (CpuSample::STALE, Health::Stale),
+            (CpuSample::UNAVAILABLE, Health::Unavailable),
+        ] {
+            runtime.set_cpu_sample(CpuSample::ready(5000).unwrap());
+            let report = analyze_coverage(&runtime, &context);
+            assert_eq!(report.layers[1].visible.len(), 6);
+            assert_eq!(report.layers[0].obscured.len(), 6);
+            assert_eq!(report.frame, runtime.render(ctx, Duration::ZERO));
+            runtime.set_cpu_sample(sample);
+            let reading = runtime.inspect_layers(ctx)[1].meter.unwrap();
+            assert_eq!(reading.health, health);
+            assert_eq!(reading.value_bp, None);
+            assert_eq!(reading.normalized_bp, None);
+            let report = analyze_coverage(&runtime, &context);
+            assert_eq!(report.layers[1].status, CoverageStatus::InputUnavailable);
+            assert_eq!(report.frame, base);
+        }
+        runtime.set_cpu_sample(CpuSample::ready(0).unwrap());
+        let reading = runtime.meter_reading("meter").unwrap();
+        assert_eq!(reading.health, Health::Ready);
+        assert_eq!(reading.value_bp, Some(0));
+        assert_eq!(
+            analyze_coverage(&runtime, &context).layers[1].status,
+            CoverageStatus::Transparent
+        );
+    });
+}
+
+#[test]
+fn one_sample_can_drive_distinct_ranges_without_rounding_coverage_up() {
+    let mut doc = fixture();
+    let mut range = doc.signals[0].clone();
+    range.id = "high".into();
+    range.name = "High load".into();
+    range.min_bp = 5000;
+    range.max_bp = 9000;
+    doc.signals.push(range);
+    let mut layer = doc.layers[0].clone();
+    layer.id = "high-meter".into();
+    if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
+        *signal_id = "high".into();
+    }
+    doc.layers.push(layer);
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    for (raw, normalized, count) in [
+        (4000, 0, 0),
+        (5000, 0, 0),
+        (5333, 833, 0),
+        (7000, 5000, 6),
+        (8999, 9998, 11),
+        (9500, 10000, 12),
+    ] {
+        runtime.set_cpu_sample(CpuSample::ready(raw).unwrap());
+        let reading = runtime.meter_reading("high-meter").unwrap();
+        assert_eq!(reading.signal_id, "high");
+        assert_eq!(reading.signal_name, "High load");
+        assert_eq!(reading.value_bp, Some(raw));
+        assert_eq!(reading.normalized_bp, Some(normalized));
+        assert_eq!(reading.lit_count, count);
+        assert_eq!(
+            runtime.meter_reading("meter").unwrap().normalized_bp,
+            Some(raw)
+        );
+    }
+}
+
+#[test]
+fn brightness_opacity_add_and_cap_run_once() {
+    let mut doc = with_background();
+    doc.layers[1].brightness = 128;
+    doc.layers[1].opacity = 128;
+    doc.layers[1].blend = BlendMode::Add;
+    with_context(128, |ctx| {
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        runtime.set_cpu_sample(CpuSample::ready(2500).unwrap());
+        let frame = runtime.render(ctx, Duration::ZERO);
+        assert_eq!(frame.get(0, 2), Color::new(24, 51, 59));
+        assert_eq!(frame.get(0, 5), Color::new(18, 24, 35));
+        doc.layers[1].brightness = 255;
+        doc.layers[1].opacity = 255;
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        runtime.set_cpu_sample(CpuSample::ready(10000).unwrap());
+        assert_eq!(
+            runtime.render(ctx, Duration::ZERO).get(0, 13),
+            Color::new(128, 63, 83)
+        );
+    });
+}
+
+#[test]
+fn v2_round_trips_in_mixed_libraries_without_changing_v1_or_public_sharing() {
+    let doc = fixture();
+    let toml = doc.to_toml().unwrap();
+    assert_eq!(SetupDocument::from_toml(&toml).unwrap(), doc);
+    let v1 = SetupDocument::from_toml(include_str!("../examples/layer-setup.toml")).unwrap();
+    assert!(!v1.to_toml().unwrap().contains("signals"));
+    assert!(serde_json::to_value(&v1).unwrap().get("signals").is_none());
+    let library = SetupLibrary {
+        documents: vec![v1, doc.clone()],
+        ..Default::default()
+    };
+    library.validate().unwrap();
+    let encoded = serde_json::to_vec(&library).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<SetupLibrary>(&encoded).unwrap(),
+        library
+    );
+    for (format, input) in [
+        (Format::Toml, toml.as_bytes()),
+        (Format::Json, FIXTURE.as_bytes()),
+    ] {
+        assert!(export_document(&doc, format).is_err());
+        assert!(ImportPreview::parse(input, format).is_err());
+    }
+}
+
+#[test]
+fn malformed_meters_are_rejected_before_render_even_when_disabled() {
+    let original: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut duplicate = original["signals"][0].clone();
+    duplicate["name"] = json!("New name");
+    for (path, value) in [
+        ("/schema_version", json!(1)),
+        ("/schema_version", json!(3)),
+        ("/signals", json!([original["signals"][0], duplicate])),
+        ("/signals", json!(vec![original["signals"][0].clone(); 17])),
+        ("/signals/0/id", json!("bad id")),
+        ("/signals/0/name", json!("  ")),
+        ("/signals/0/metric", json!("memory")),
+        ("/signals/0/source", json!("cli")),
+        ("/signals/0/min_bp", json!(-1)),
+        ("/signals/0/min_bp", json!(10000)),
+        ("/signals/0/max_bp", json!(10001)),
+        ("/signals/0/max_bp", json!(0)),
+        ("/layers/0/renderer/signal_id", json!("missing")),
+        ("/layers/0/renderer/colors", json!([[1, 2, 3], [4, 5, 6]])),
+        ("/layers/0/renderer/colors/0/1", json!(256)),
+        ("/layers/0/target/keys/0", json!("f2")),
+        ("/layers/0/target", json!({"kind":"whole"})),
+    ] {
+        let mut candidate = original.clone();
+        candidate["layers"][0]["enabled"] = json!(false);
+        *candidate.pointer_mut(path).unwrap() = value;
+        if let Ok(doc) = serde_json::from_value::<SetupDocument>(candidate) {
+            assert!(CompiledSetup::compile(&doc).is_err(), "{path}");
+        }
+    }
+    let mut doc = original.clone();
+    doc["layers"][0]["target"]["zones"] = json!(["function"]);
+    assert!(
+        serde_json::from_value::<SetupDocument>(doc)
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+    let mut doc = fixture();
+    doc.layers[0].transition.duration_ms = 100;
+    assert!(doc.validate().unwrap_err().contains("transition"));
+    let mut doc = original.clone();
+    doc["layers"][0]["variants"] = json!([{"id":"test", "name":"Test", "activation":{"kind":"always"}, "renderer":original["layers"][0]["renderer"]}]);
+    let mut model: SetupDocument = serde_json::from_value(doc).unwrap();
+    assert!(model.validate().unwrap_err().contains("variants"));
+    model.layers[0].renderer = Renderer::Solid { color: [0; 3] };
+    assert!(model.validate().unwrap_err().contains("variant test"));
+}
+
+#[test]
+fn adding_a_meter_preserves_existing_layers_and_signal_references_across_renames() {
+    use underglow::setup_edits::replace_setup;
+    use underglow::setup_library::{Starter, starter};
+
+    let mut original = starter(Starter::MatrixPi, "desk".into(), "Desk".into()).unwrap();
+    original.layers[1].transition.duration_ms = 250;
+    original
+        .groups
+        .insert("extras".into(), vec!["F1".into(), "F4".into()]);
+    let mut draft = original.clone();
+    let meter = fixture();
+    draft.schema_version = meter.schema_version;
+    draft.signals = meter.signals;
+    draft.layers.extend(meter.layers);
+    let upgraded = replace_setup(Some(&original), original.revision, &draft).unwrap();
+    assert_eq!(upgraded.layers[..original.layers.len()], original.layers);
+    assert_eq!(upgraded.groups, original.groups);
+    draft.signals[0].name = "Processor load".into();
+    let renamed = replace_setup(Some(&upgraded), upgraded.revision, &draft).unwrap();
+    let runtime = CompiledSetup::compile(&renamed).unwrap();
+    let reading = runtime.meter_reading("meter").unwrap();
+    assert_eq!(
+        (reading.signal_id, reading.signal_name),
+        ("load", "Processor load")
+    );
+    draft.signals[0].id = "different".into();
+    assert!(
+        replace_setup(Some(&renamed), renamed.revision, &draft)
+            .unwrap_err()
+            .contains("renderer.signal_id")
+    );
+    assert_eq!(renamed.layers, upgraded.layers);
+}

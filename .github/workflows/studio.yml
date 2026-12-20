@@ -1,9 +1,9 @@
 name: Underglow Studio
 on:
   push:
-    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
   pull_request:
-    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'assets/icon/**', '.github/workflows/studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,4 +34,5 @@ jobs:
       - run: cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo clippy --locked --manifest-path studio/src-tauri/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --locked --test setup_edits_cli studio_discovery
+      - run: cargo test --locked --test setup_edits_cli studio_
+      - run: cargo test --locked --test gradient_meter

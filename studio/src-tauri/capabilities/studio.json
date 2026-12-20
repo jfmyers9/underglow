@@ -1,6 +1,6 @@
 {
   "identifier": "studio",
-  "description": "Read engine status from the bundled Studio window.",
+  "description": "Read engine status and simulate a private meter from the bundled Studio window.",
   "windows": ["main"],
-  "permissions": ["allow-engine-status"]
+  "permissions": ["allow-engine-status", "allow-preview-meter"]
 }

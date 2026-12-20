@@ -214,6 +214,7 @@ fn document(config: &AppConfig) -> Result<SetupDocument, String> {
         layers.push(migrated);
     }
     let document = SetupDocument {
+        signals: vec![],
         schema_version: 1,
         revision: 0,
         id: "legacy-setup".into(),

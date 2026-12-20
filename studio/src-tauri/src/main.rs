@@ -1,3 +1,5 @@
+mod preview;
+
 use serde::Serialize;
 use underglow::control::{self, ControlError, Discovery};
 
@@ -72,7 +74,11 @@ async fn engine_status() -> Connection {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![engine_status])
+        .manage(preview::Preview::new().expect("compile bundled CPU meter"))
+        .invoke_handler(tauri::generate_handler![
+            engine_status,
+            preview::preview_meter
+        ])
         .run(tauri::generate_context!())
         .expect("run Underglow Studio");
 }

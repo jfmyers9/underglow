@@ -8,9 +8,9 @@
 }
 * { box-sizing: border-box }
 body, h1, h2, h3, p, dl, dd { margin: 0 }
-header, .brand, .connection, .title, button, .metadata { display: flex; align-items: center }
-header, .title { justify-content: space-between }
-header { padding: 15px 28px; background: #1a1a20; border-bottom: 1px solid var(--line) }
+.brand, .connection, .title, button, .metadata { display: flex; align-items: center }
+.title { justify-content: space-between }
+header { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; padding: 12px 28px; background: #1a1a20; border-bottom: 1px solid var(--line) }
 .brand { font-weight: 680; font-size: 18px; letter-spacing: -.6px }
 .brand svg { width: 30px; margin-right: 9px }
 .brand span { margin-left: 5px; color: var(--accent); font-weight: 500 }
@@ -56,4 +56,31 @@ footer { text-align: center; padding-top: 18px; font-size: 12px }
   .setup-info { width: 75% }
   .art { width: 34% }
   section { padding: 18px }
+}
+
+.connection { justify-self: end }
+nav { display: flex; gap: 4px; background: #121217; padding: 3px; border-radius: 10px }
+nav button { color: var(--muted); border-color: transparent; background: transparent; font-weight: 550 }
+nav button[aria-pressed=true], .presets button[aria-pressed=true] { background: #342d49; color: #d9caff; border-color: #584976 }
+.simulation { font-size: 13px; font-weight: 550; color: #d1bfff; background: #2f2742; padding: 5px 12px; border: 1px solid #52416f; border-radius: 20px }
+.stage { background: radial-gradient(#282832 .9px, transparent 1px) center / 14px 14px, #111116; padding-bottom: 24px }
+.stage-heading, .usage, .intensity, .presets { display: flex; justify-content: space-between; align-items: center }
+.stage-heading span { font-size: 13px; color: #b8b6cb; font-weight: 450 }
+.stage p { text-align: center }
+.function-row, .stage p[role=status] { display: block; width: 100%; margin: 14px auto 12px; max-width: 820px; aspect-ratio: 804 / 102 }
+.inputs { margin-top: 16px; padding-block: 22px }
+.inputs label { font-size: 15px; font-weight: 550 }
+output { font-variant-numeric: tabular-nums; color: var(--accent); font-size: 24px; font-weight: 610 }
+input[type=range] { display: block; accent-color: #baa2ff; cursor: pointer; width: 100%; margin: 10px 0 17px; height: 20px }
+input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px }
+.presets { gap: 8px }
+.presets button { flex: 1; justify-content: center; font-variant-numeric: tabular-nums }
+.intensity { gap: 24px; margin-top: 22px; border-top: 1px solid var(--line); padding-top: 20px }
+.intensity label { font-size: 14px; color: #d1cfde }
+.intensity input[type=range] { flex: 1; margin: 0 }
+.intensity output { width: 68px; font-size: 14px; text-align: right; font-weight: 510 }
+@media (max-width: 740px) {
+  header { padding-inline: 16px; grid-template-columns: auto auto; justify-content: space-between }
+  nav { grid-column: 1 / -1; grid-row: 2; justify-self: center }
+  .presets button { padding-inline: 6px }
 }

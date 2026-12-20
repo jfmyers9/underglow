@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1)
+# Canonical lighting setup format (v1 and v2)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -8,7 +8,7 @@ lighting. See [the document example](../examples/layer-setup.toml) and
 
 ## Identity and ordering
 
-Required fields are `schema_version = 1`, `id`, `name`, and `layers`.
+Ordinary v1 setups require `schema_version = 1`, `id`, `name`, and `layers`.
 `revision` defaults to zero for optimistic editing; loading does not increment it.
 IDs are explicit, stable tokens, independent of names, file paths, or position.
 Layer IDs must be unique within a setup. Names need not be unique.
@@ -19,6 +19,37 @@ their target keys. Default normal/255 replaces exactly as before. Black is a col
 not transparency; opacity zero is transparent. Uncovered keys are black
 while the engine owns lighting. Pause releases lighting back to the keyboard.
 An empty layer stack is valid and does not create an implicit background.
+
+## Numeric signals and the F1–F12 gradient meter
+
+The [CPU meter example](../examples/cpu-meter.json) is a standalone v2 setup.
+Only the nested setup version changes. The outer application config, library,
+saved state and control protocol remain at v1. Ordinary setups omit `signals`
+and keep their v1 encoding.
+
+A v2 setup defines 1–16 signals. Each has a unique stable `id`, display
+`name`, `source` set to `system`, `metric` set to `cpu.usage`, and integer
+bounds satisfying `0 <= min_bp < max_bp <= 10000`. A basis point is 0.01%.
+A layer with `kind = "gradient-meter"` references the signal by `signal_id`
+and supplies exactly three RGB byte triples in `colors`. Multiple layers
+can share a signal. Renaming it preserves references. Removing a referenced
+definition fails validation, even for a disabled layer.
+
+Select F1 through F12 exactly once each by name. The meter excludes zones,
+groups, variants and crossfades. The physical order always runs from F1 to
+F12, regardless of the selector order. The renderer clamps the input to the
+configured bounds and rounds the number of filled keys down. Each position
+has a fixed color along the three-stop ramp. Unfilled keys let lower layers
+show through. Layer brightness, opacity, blend and the final brightness cap
+use the same pipeline as other layers.
+
+Studio supplies private synthetic samples. A fresh zero is valid. Warming,
+stale and unavailable samples contribute no pixels and carry null values.
+For v2 setups, `control preview` includes `meters` keyed by layer ID with
+the signal ID, name, health, raw and normalized basis points, and lit count.
+A setup stores only definitions. Public sharing remains v1-only. During this
+preview phase, use an isolated hardware-disabled engine for v2 persistence.
+Older binaries can reject a library containing a v2 document.
 
 ## Layer fields
 

@@ -487,7 +487,8 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1]);
+    assert_eq!(info.setup_versions, [1, 2]);
+    assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();
     let show = engine.show();
@@ -516,5 +517,32 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_ne!(restarted.generation, info.generation);
     assert_eq!(restarted.active_setup.unwrap().revision, 1);
     assert!(!dir.join("lighting.lock").exists());
+    engine.stop();
+}
+
+#[test]
+fn studio_v2_setup_in_simulation_round_trips_without_persisting_a_sample() {
+    let mut engine = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let mut document: underglow::setup::SetupDocument =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    document.id = engine.show()["document"]["id"].as_str().unwrap().into();
+    engine.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(&serde_json::to_string(&document).unwrap()),
+        true,
+    );
+    document.revision = 1;
+    assert_eq!(engine.show()["document"], json!(document));
+    let before = engine.disk();
+    let preview = engine.call(&["preview"], None, true);
+    assert_eq!(
+        preview["preview"]["meters"]["meter"]["health"],
+        "unavailable"
+    );
+    assert_eq!(engine.disk(), before);
+    engine.stop();
+    engine.start();
+    assert_eq!(engine.show()["document"], json!(document));
+    assert!(!engine.dir.join("runtime/lighting.lock").exists());
     engine.stop();
 }

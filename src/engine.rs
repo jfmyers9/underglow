@@ -350,6 +350,25 @@ fn save(dir: &Path, state: &Saved) -> ProgramResult {
     if bytes.len() as u64 + 1 > LIMIT {
         return Err("saved state exceeds 1 MiB; remove saved setups before saving".into());
     }
+    // Until Studio has a rollback-safe upgrade path, never strand a normal
+    // profile (including an inactive library entry) on an older binary.
+    if !crate::sdk::hardware_disabled() {
+        let v2 =
+            |doc: &SetupDocument| doc.schema_version == underglow::setup::SIGNAL_SCHEMA_VERSION;
+        if state
+            .setup_library
+            .as_ref()
+            .is_some_and(|lib| lib.documents.iter().any(v2))
+            || toml::from_str::<AppConfig>(&state.config)?
+                .setup
+                .as_ref()
+                .is_some_and(v2)
+        {
+            return Err(
+                "v2 setup persistence requires an isolated hardware-disabled engine".into(),
+            );
+        }
+    }
     // Create a new private file, sync contents, atomically rename, then sync the directory.
     // Never truncate the last valid snapshot on a failed edit or process crash.
     let temp = dir.join(format!(".state-{}.tmp", std::process::id()));
@@ -528,7 +547,7 @@ impl LivePreview {
                                     },
                                 )
                             })
-                            && layer.mask.contains(key)
+                            && layer.opacity_at(key) != 0
                     })
                 })
                 .map(|key| [key.coord.row, key.coord.column])
@@ -557,7 +576,7 @@ impl LivePreview {
         } else {
             overlay_keys
         };
-        serde_json::json!({
+        let mut preview = serde_json::json!({
             "schema_version": 1,
             "kind": "simulated-live-sources",
             "layout": layout.name,
@@ -565,7 +584,22 @@ impl LivePreview {
             "overlay_keys": overlay_keys,
             "conditional_keys": conditional_keys,
             "base_effect": if self.setup.is_some() { "setup".to_string() } else { effect.to_string() },
-        })
+        });
+        if let (Some(setup), Some(document)) = (&self.setup, &config.setup)
+            && !document.signals.is_empty()
+        {
+            let meters: std::collections::BTreeMap<_, _> = document
+                .layers
+                .iter()
+                .filter_map(|layer| {
+                    setup
+                        .meter_reading(&layer.id)
+                        .map(|reading| (&layer.id, reading))
+                })
+                .collect();
+            preview["meters"] = serde_json::json!(meters);
+        }
+        preview
     }
 }
 
@@ -1343,8 +1377,9 @@ pub fn run(
                 if matches!(request.action, Action::StudioInfo) {
                     studio = Some(StudioInfo {
                         generation: generation.clone(),
-                        setup_versions: vec![underglow::setup::SCHEMA_VERSION],
+                        setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
                         features: vec![
+                            "gradient-meter".into(),
                             "setup-show".into(),
                             "library-list".into(),
                             "preview".into(),
@@ -2067,6 +2102,51 @@ zones = ['function']
             actual["rgb"],
             serde_json::json!(pure.render(&ctx, Duration::from_secs(2)).as_bytes())
         );
+    }
+
+    #[test]
+    fn cpu_meter_control_preview_shares_pixels_and_reports_missing_samples() {
+        use underglow::meter::CpuSample;
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+        let text = toml::to_string(&std::collections::BTreeMap::from([("setup", &doc)])).unwrap();
+        let mut runtime = runtime(text, PathBuf::from("/unused"));
+        let missing = runtime.preview().unwrap();
+        assert_eq!(missing["meters"]["meter"]["health"], "unavailable");
+        assert!(missing["meters"]["meter"]["value_bp"].is_null());
+        let config = &runtime.config;
+        let info = underglow::device::DeviceInfo::synthetic_80he();
+        let layout = underglow::layout::KeyboardLayout::for_device(&info);
+        let ctx = underglow::render::RenderContext {
+            info: &info,
+            layout: &layout,
+            brightness: config.brightness,
+            palette: config.palette,
+            tick: 0,
+            animation_seconds: 0.0,
+        };
+        let mut pure = CompiledSetup::compile(&doc).unwrap();
+        let sample = CpuSample::ready(2500).unwrap();
+        pure.set_cpu_sample(sample);
+        runtime
+            .preview
+            .setup
+            .as_mut()
+            .unwrap()
+            .set_cpu_sample(sample);
+        let actual = runtime.preview().unwrap();
+        assert_eq!(
+            actual["rgb"],
+            serde_json::json!(pure.render(&ctx, Duration::ZERO).as_bytes())
+        );
+        assert_eq!(
+            actual["meters"]["meter"],
+            serde_json::json!({
+                "signal_id":"load", "signal_name":"CPU usage", "health":"ready",
+                "value_bp":2500, "normalized_bp":2500, "lit_count":3,
+            })
+        );
+        assert!(runtime.active.is_none() && !runtime.saved.enabled);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { MeterPreview } from "./MeterPreview";
 import "./studio.css";
 
 type Details = {
@@ -140,27 +141,35 @@ function Overview({ status }: { status: Status }) {
 function App() {
   const { connection, busy, refresh } = useEngine();
   const connected = connection.kind === "connected";
+  const [preview, setPreview] = useState(true);
   return <>
     <header>
       <Brand/>
+      <nav aria-label="Studio views">
+        <button aria-pressed={preview} onClick={() => setPreview(true)}>Meter preview</button>
+        <button aria-pressed={!preview} onClick={() => setPreview(false)}>Engine</button>
+      </nav>
       <div role="status" className={"connection " + connection.kind}>
         {connected ? "Engine connected" : messages[connection.kind][0]}
       </div>
     </header>
     <main>
-      <div className="title">
-        <h1>Engine overview</h1>
-        <button onClick={refresh} disabled={busy}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.4 6"/>
-          </svg>
-          {connected ? "Refresh" : "Retry"}
-        </button>
+      <div hidden={!preview}><MeterPreview/></div>
+      <div hidden={preview}>
+        <div className="title">
+          <h1>Engine overview</h1>
+          <button onClick={refresh} disabled={busy}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.4 6"/>
+            </svg>
+            {connected ? "Refresh" : "Retry"}
+          </button>
+        </div>
+        {connected ? <Overview status={connection}/> : <section className="notice">
+          <h2>{messages[connection.kind][0]}</h2><p>{messages[connection.kind][1]}</p>
+        </section>}
+        <footer>Read-only · {connected ? "Updates automatically" : "Checking for an engine automatically"}</footer>
       </div>
-      {connected ? <Overview status={connection}/> : <section className="notice">
-        <h2>{messages[connection.kind][0]}</h2><p>{messages[connection.kind][1]}</p>
-      </section>}
-      <footer>Read-only · {connected ? "Updates automatically" : "Checking for an engine automatically"}</footer>
     </main>
   </>;
 }

@@ -34,6 +34,9 @@ fn source_mut(activation: &mut Activation) -> Option<&mut String> {
 /// argv, paths, executable trust and engine enabled state cannot enter the file.
 /// Source names become role-1, role-2, ...; fact/instance selectors stay intent.
 pub fn export_document(document: &SetupDocument, format: Format) -> Result<String, String> {
+    if document.schema_version != crate::setup::SCHEMA_VERSION {
+        return Err("sharing requires a v1 setup".into());
+    }
     CompiledSetup::compile(document)?;
     let mut document = document.clone();
     document.revision = 0;
@@ -125,6 +128,9 @@ impl ImportPreview {
                 serde_json::from_str::<SetupDocument>(text).map_err(|e| e.to_string())?
             }
         };
+        if document.schema_version != crate::setup::SCHEMA_VERSION {
+            return Err("sharing requires a v1 setup".into());
+        }
         CompiledSetup::compile(&document)?;
         document.revision = 0;
         Ok(Self { document })
