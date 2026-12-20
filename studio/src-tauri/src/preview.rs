@@ -10,9 +10,9 @@ use underglow::external::Registry;
 use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::{KeyboardLayout, MatrixCoord};
-use underglow::meter::CpuSample;
+use underglow::meter::{MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
-use underglow::setup::SetupDocument;
+use underglow::setup::{Metric, SetupDocument};
 
 pub struct Editor {
     draft: Draft,
@@ -113,10 +113,11 @@ impl Editor {
     ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
         let sample = value_bp
-            .map(CpuSample::ready)
+            .map(MetricSample::ready)
             .transpose()?
-            .unwrap_or(CpuSample::UNAVAILABLE);
-        self.runtime.set_cpu_sample(sample);
+            .unwrap_or(MetricSample::UNAVAILABLE);
+        self.runtime
+            .set_metric_snapshot(MetricSnapshot::single(Metric::CpuUsage, sample));
         let elapsed = self.start.elapsed();
         let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
         self.previous = elapsed;

@@ -1,12 +1,41 @@
-//! Pure CPU meter inputs and physical 80HE ANSI ramp. No clock, provider or SDK.
+//! Pure meter inputs and physical 80HE ANSI ramp. No clock, provider or SDK.
 use crate::key_targets::canonical_coord;
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame};
-use crate::setup::SignalDefinition;
+use crate::setup::{Metric, SignalDefinition};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+use std::time::Duration;
 
-pub const MAX_SAMPLE_AGE: std::time::Duration = std::time::Duration::from_secs(3);
+impl Metric {
+    const ALL: &'static [Self] = &[
+        Self::CpuUsage,
+        #[cfg(test)]
+        Self::TestGauge,
+    ];
+
+    pub const fn max_age(self) -> Duration {
+        match self {
+            Self::CpuUsage => Duration::from_secs(3),
+            #[cfg(test)]
+            Self::TestGauge => Duration::from_secs(6),
+        }
+    }
+}
+
+/// Dense, process-local slots. Only enabled consumers create demand.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MetricSet([bool; Metric::ALL.len()]);
+
+impl MetricSet {
+    pub fn insert(&mut self, metric: Metric) {
+        self.0[metric as usize] = true;
+    }
+
+    pub fn contains(self, metric: Metric) -> bool {
+        self.0[metric as usize]
+    }
+}
 
 pub const KEYS: [&str; 12] = [
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
@@ -25,14 +54,14 @@ pub enum Health {
     Unavailable,
 }
 
-/// The caller owns freshness. A missing observation has no numeric value.
+/// A missing observation has no numeric value. Ready zero is a valid reading.
 #[derive(Clone, Copy, Debug)]
-pub struct CpuSample {
+pub struct MetricSample {
     health: Health,
     value_bp: Option<u16>,
 }
 
-impl CpuSample {
+impl MetricSample {
     pub const WARMING: Self = Self {
         health: Health::Warming,
         value_bp: None,
@@ -60,12 +89,88 @@ impl CpuSample {
 
     pub fn ready(value_bp: u16) -> Result<Self, &'static str> {
         if value_bp > 10_000 {
-            return Err("CPU usage must be 0–10000 basis points");
+            return Err("metric value must be 0–10000 basis points");
         }
         Ok(Self {
             health: Health::Ready,
             value_bp: Some(value_bp),
         })
+    }
+}
+
+/// Provider metadata travels with the exact sample used to produce the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct MetricObservation {
+    pub sample: MetricSample,
+    pub sequence: u64,
+    pub age: Option<Duration>,
+}
+
+impl Default for MetricObservation {
+    fn default() -> Self {
+        Self {
+            sample: MetricSample::UNAVAILABLE,
+            sequence: 0,
+            age: None,
+        }
+    }
+}
+
+impl MetricObservation {
+    fn advance(&mut self, metric: Metric, elapsed: Duration) {
+        if let Some(age) = &mut self.age {
+            *age = age.saturating_add(elapsed);
+            if self.sample.is_ready() && *age >= metric.max_age() {
+                self.sample = MetricSample::STALE;
+            }
+        }
+    }
+}
+
+/// One immutable frame of raw observations, shared across named ranges and layers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MetricSnapshot([MetricObservation; Metric::ALL.len()]);
+
+impl MetricSnapshot {
+    /// Read each requested cache once. Missing slots always start unavailable.
+    pub fn capture(required: MetricSet, mut read: impl FnMut(Metric) -> MetricObservation) -> Self {
+        let mut snapshot = Self::default();
+        for &metric in Metric::ALL {
+            if required.contains(metric) {
+                let mut reading = read(metric);
+                reading.advance(metric, Duration::ZERO);
+                snapshot.0[metric as usize] = reading;
+            }
+        }
+        snapshot
+    }
+
+    /// A private preview value has no provider clock or sequence.
+    pub fn single(metric: Metric, sample: MetricSample) -> Self {
+        let mut snapshot = Self::default();
+        snapshot.0[metric as usize].sample = sample;
+        snapshot
+    }
+
+    pub fn get(&self, metric: Metric) -> MetricObservation {
+        self.0[metric as usize]
+    }
+
+    /// Advance the cached copy between frames without renewing provider demand.
+    pub(crate) fn advance(&mut self, elapsed: Duration) {
+        for &metric in Metric::ALL {
+            self.0[metric as usize].advance(metric, elapsed);
+        }
+    }
+
+    pub(crate) fn retained(&self, previous: MetricSet, required: MetricSet) -> Self {
+        let mut retained = Self::default();
+        for &metric in Metric::ALL {
+            if previous.contains(metric) && required.contains(metric) {
+                retained.0[metric as usize] = self.get(metric);
+            }
+        }
+        retained
     }
 }
 
@@ -84,7 +189,7 @@ pub struct MeterReading<'a> {
 impl<'a> MeterReading<'a> {
     pub(crate) fn new(
         signal: &'a SignalDefinition,
-        sample: CpuSample,
+        sample: MetricSample,
         coordinates: &'a [MatrixCoord],
     ) -> Self {
         let span = u32::from(signal.max_bp - signal.min_bp);

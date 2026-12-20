@@ -1,6 +1,6 @@
 //! Schema-1 control protocol shared by the CLI, engine and desktop host.
 use crate::connection_registry::ConnectionRegistry;
-use crate::meter::{Health, MAX_SAMPLE_AGE};
+use crate::meter::Health;
 use crate::setup::{Metric, SetupDocument};
 use crate::setup_edits::LayerEdit;
 use crate::setup_library::LibraryMutation;
@@ -173,7 +173,9 @@ impl CpuObservation {
     pub fn advance(&mut self, elapsed: Duration) {
         if let Some(age) = &mut self.age_ms {
             *age = age.saturating_add(elapsed.as_millis() as u64);
-            if self.health == Health::Ready && Duration::from_millis(*age) >= MAX_SAMPLE_AGE {
+            if self.health == Health::Ready
+                && Duration::from_millis(*age) >= Metric::CpuUsage.max_age()
+            {
                 self.health = Health::Stale;
                 self.value_bp = None;
             }

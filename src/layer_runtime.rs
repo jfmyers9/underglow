@@ -9,7 +9,7 @@ use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
-use crate::meter::{CpuSample, MeterReading};
+use crate::meter::{MeterReading, MetricSet, MetricSnapshot};
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
@@ -22,7 +22,7 @@ pub struct Requirements {
     /// At most one enabled analog consumer is allowed, even across conditions.
     pub analog_input: bool,
     pub named_targets: bool,
-    pub cpu_usage: bool,
+    pub metrics: MetricSet,
 }
 
 enum Simulation {
@@ -63,7 +63,7 @@ pub struct CompiledSetup {
     conditions: AutomationRuntime,
     requirements: Requirements,
     input_available: bool,
-    cpu_sample: CpuSample,
+    metrics: MetricSnapshot,
 }
 
 /// Cached evaluator evidence, including appearances that lost internal priority.
@@ -151,7 +151,7 @@ impl CompiledSetup {
                 }));
                 LayerInspection {
                     definition,
-                    meter: layer.meter(self.cpu_sample),
+                    meter: layer.meter(&self.metrics),
                     covers: false,
                     target_mask: layer.target_mask(ctx),
                     conditions,
@@ -173,8 +173,22 @@ impl CompiledSetup {
             .insert("condition".into(), Scene::default());
         let mut layers = Vec::new();
         for definition in &document.layers {
-            requirements.cpu_usage |=
-                definition.enabled && matches!(definition.renderer, Renderer::GradientMeter { .. });
+            let signal = match &definition.renderer {
+                Renderer::GradientMeter { signal_id, .. } => Some(
+                    document
+                        .signals
+                        .iter()
+                        .find(|s| s.id == *signal_id)
+                        .expect("validated signal")
+                        .clone(),
+                ),
+                _ => None,
+            };
+            if definition.enabled
+                && let Some(signal) = &signal
+            {
+                requirements.metrics.insert(signal.metric);
+            }
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -230,17 +244,7 @@ impl CompiledSetup {
             layers.push(CompiledLayer {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
-                signal: match &definition.renderer {
-                    Renderer::GradientMeter { signal_id, .. } => Some(
-                        document
-                            .signals
-                            .iter()
-                            .find(|s| s.id == *signal_id)
-                            .expect("validated signal")
-                            .clone(),
-                    ),
-                    _ => None,
-                },
+                signal,
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -261,20 +265,21 @@ impl CompiledSetup {
             conditions: AutomationRuntime::new(conditions)?.configured_event_durations(),
             requirements,
             input_available: true,
-            cpu_sample: CpuSample::UNAVAILABLE,
+            metrics: MetricSnapshot::default(),
         })
     }
 
-    /// One observation per setup, shared across all ranges and layers.
-    pub fn set_cpu_sample(&mut self, sample: CpuSample) {
-        self.cpu_sample = sample;
+    /// Install after observing the current tick. Replace the whole frame so
+    /// omitted metrics cannot keep a previous value.
+    pub fn set_metric_snapshot(&mut self, metrics: MetricSnapshot) {
+        self.metrics = metrics;
     }
 
     pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
         self.layers
             .iter()
             .find(|layer| layer.definition.id == layer_id)?
-            .meter(self.cpu_sample)
+            .meter(&self.metrics)
     }
 
     pub fn requirements(&self) -> Requirements {
@@ -345,9 +350,9 @@ impl CompiledSetup {
             }
         }
         candidate.input_available = self.input_available;
-        if candidate.requirements.cpu_usage && self.requirements.cpu_usage {
-            candidate.cpu_sample = self.cpu_sample;
-        }
+        candidate.metrics = self
+            .metrics
+            .retained(self.requirements.metrics, candidate.requirements.metrics);
         *self = candidate;
     }
 
@@ -375,6 +380,7 @@ impl CompiledSetup {
         if now < self.conditions.observed_at() {
             return;
         }
+        self.metrics.advance(now - self.conditions.observed_at());
         self.conditions.observe(snapshot, events, now);
         for layer in &mut self.layers {
             layer.variant_conditions.observe(snapshot, events, now);
@@ -521,7 +527,7 @@ impl CompiledSetup {
                 ctx,
                 appearance.elapsed.unwrap_or(elapsed),
                 &mask,
-                layer.meter(self.cpu_sample),
+                layer.meter(&self.metrics),
             );
             layer
                 .transition
@@ -545,7 +551,7 @@ impl CompiledSetup {
             .layers
             .iter()
             .find(|layer| layer.definition.id == layer_id)?;
-        if !layer.has_sample(self.cpu_sample) {
+        if !layer.has_sample(&self.metrics) {
             return None;
         }
         let (appearance, simulation) = layer.appearance(&self.conditions)?;
@@ -629,7 +635,7 @@ impl CompiledSetup {
             .enumerate()
             .filter_map(|(index, layer)| {
                 let (appearance, simulation) = layer.appearance(&self.conditions)?;
-                if !layer.has_sample(self.cpu_sample)
+                if !layer.has_sample(&self.metrics)
                     || (!self.input_available && !matches!(simulation, Simulation::None))
                 {
                     return None;
@@ -653,7 +659,7 @@ impl CompiledSetup {
                                 ctx,
                                 appearance.elapsed.unwrap_or(elapsed),
                                 &mask,
-                                layer.meter(self.cpu_sample),
+                                layer.meter(&self.metrics),
                             )
                         }),
                     mask,
@@ -666,14 +672,16 @@ impl CompiledSetup {
 }
 
 impl CompiledLayer {
-    fn has_sample(&self, sample: CpuSample) -> bool {
-        self.signal.is_none() || sample.is_ready()
-    }
-
-    fn meter(&self, sample: CpuSample) -> Option<MeterReading<'_>> {
+    fn has_sample(&self, metrics: &MetricSnapshot) -> bool {
         self.signal
             .as_ref()
-            .map(|signal| MeterReading::new(signal, sample, &self.coordinates))
+            .is_none_or(|signal| metrics.get(signal.metric).sample.is_ready())
+    }
+
+    fn meter(&self, metrics: &MetricSnapshot) -> Option<MeterReading<'_>> {
+        self.signal.as_ref().map(|signal| {
+            MeterReading::new(signal, metrics.get(signal.metric).sample, &self.coordinates)
+        })
     }
 
     fn input_appearance(&self, id: &str) -> bool {
@@ -1051,8 +1059,9 @@ mod tests {
     use crate::effects::EffectKind;
     use crate::external::{Message, Payload, Registry};
     use crate::layout::KeyboardLayout;
+    use crate::meter::{Health, MetricObservation, MetricSample};
     use crate::reactive::ReactiveKind;
-    use crate::setup::{BehaviorVariant, SCHEMA_VERSION, TargetZone};
+    use crate::setup::{BehaviorVariant, Metric, SCHEMA_VERSION, TargetZone};
     use std::collections::BTreeMap;
 
     fn layer(id: &str, renderer: Renderer, target: Target) -> Layer {
@@ -1112,6 +1121,143 @@ mod tests {
             .unwrap()
             .render(&context(&info, &layout), Duration::from_secs_f64(seconds))
     }
+
+    fn two_metrics() -> SetupDocument {
+        let mut doc: SetupDocument =
+            serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+        let mut gauge = doc.signals[0].clone();
+        gauge.id = "gauge".into();
+        gauge.name = "Gauge".into();
+        gauge.metric = Metric::TestGauge;
+        doc.signals.push(gauge);
+        doc.layers.push(layer(
+            "numbers",
+            Renderer::GradientMeter {
+                signal_id: "gauge".into(),
+                colors: [[10, 20, 30]; 3],
+            },
+            selection(&["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]),
+        ));
+        doc
+    }
+
+    #[test]
+    fn metrics_render_and_report_independently_from_one_snapshot() {
+        let mut doc = two_metrics();
+        let mut duplicate = doc.layers[1].clone();
+        duplicate.id = "arrows".into();
+        duplicate.target = selection(&["ArrowUp", "ArrowDown"]);
+        doc.layers.push(duplicate);
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        let info = DeviceInfo::synthetic_80he();
+        let layout = KeyboardLayout::for_device(&info);
+        let ctx = context(&info, &layout);
+        let mut reads = Vec::new();
+        let snapshot = MetricSnapshot::capture(runtime.requirements().metrics, |metric| {
+            reads.push(metric);
+            let value = match metric {
+                Metric::CpuUsage => 2500,
+                Metric::TestGauge => 6000,
+            };
+            MetricObservation {
+                sample: MetricSample::ready(value).unwrap(),
+                sequence: 1,
+                age: Some(Duration::ZERO),
+            }
+        });
+        runtime.set_metric_snapshot(snapshot);
+        runtime.prepare_render(&ctx, Duration::ZERO);
+        let frame = runtime.render(&ctx, Duration::ZERO);
+        assert_eq!(frame.get(0, 4), Color::new(118, 203, 144));
+        assert_eq!(frame.get(0, 5), Color::new(0, 0, 0));
+        assert_eq!(frame.get(1, 6), Color::new(10, 20, 30));
+        assert_eq!(frame.get(1, 7), Color::new(0, 0, 0));
+        let inspected = runtime.inspect_key(&ctx, canonical_coord("6").unwrap());
+        assert!(inspected[1].covers);
+        assert_eq!(inspected[1].meter.unwrap().value_bp, Some(6000));
+        let diagnostics = runtime.diagnostics(&ctx);
+        assert_eq!(diagnostics[0].visible_keys, 3);
+        assert_eq!(diagnostics[1].visible_keys, 6);
+        assert_eq!(diagnostics[2].visible_keys, 1);
+        assert_eq!(reads, [Metric::CpuUsage, Metric::TestGauge]);
+
+        // Replacing the frame drops the missing CPU slot without hiding the gauge.
+        runtime.set_metric_snapshot(MetricSnapshot::single(
+            Metric::TestGauge,
+            MetricSample::ready(10000).unwrap(),
+        ));
+        assert!(runtime.selected_appearance("meter").is_none());
+        assert_eq!(
+            runtime.meter_reading("meter").unwrap().health,
+            Health::Unavailable
+        );
+        assert_eq!(runtime.meter_reading("numbers").unwrap().lit_count, 10);
+        assert_eq!(
+            runtime.render(&ctx, Duration::ZERO).get(0, 2),
+            Color::new(0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn metric_reconfiguration_preserves_only_fresh_continuing_demand() {
+        let mut doc = two_metrics();
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        let registry = Registry::default();
+        let apply = |runtime: &mut CompiledSetup, doc: &SetupDocument| {
+            runtime.reconfigure(
+                CompiledSetup::compile(doc).unwrap(),
+                &registry.snapshot(),
+                &registry.events_since(runtime.event_cursor()),
+                Duration::from_secs(1),
+            );
+        };
+        runtime.set_metric_snapshot(MetricSnapshot::capture(
+            runtime.requirements().metrics,
+            |metric| MetricObservation {
+                sample: MetricSample::ready(if metric == Metric::CpuUsage {
+                    5000
+                } else {
+                    7500
+                })
+                .unwrap(),
+                age: Some(Duration::from_secs(2)),
+                sequence: 9,
+            },
+        ));
+        // Preview ticks continue even in the absence of new sample requests.
+        runtime.observe(
+            &registry.snapshot(),
+            &registry.events_since(0),
+            Duration::from_millis(999),
+        );
+        assert_eq!(runtime.meter_reading("meter").unwrap().value_bp, Some(5000));
+        doc.layers.reverse();
+        apply(&mut runtime, &doc);
+        assert_eq!(
+            runtime.meter_reading("meter").unwrap().health,
+            Health::Stale
+        );
+        assert!(runtime.selected_appearance("meter").is_none());
+        assert_eq!(
+            runtime.meter_reading("numbers").unwrap().value_bp,
+            Some(7500)
+        );
+
+        // Keep the same signal and layer IDs while changing their metric.
+        doc.signals[0].metric = Metric::TestGauge;
+        doc.layers[0].enabled = false;
+        apply(&mut runtime, &doc);
+        assert!(!runtime.requirements().metrics.contains(Metric::CpuUsage));
+        assert_eq!(runtime.meter_reading("meter").unwrap().value_bp, Some(7500));
+        doc.signals[0].metric = Metric::CpuUsage;
+        apply(&mut runtime, &doc);
+        assert!(!runtime.requirements().metrics.contains(Metric::TestGauge));
+        assert_eq!(runtime.meter_reading("meter").unwrap().value_bp, None);
+        doc.layers[0].enabled = true;
+        apply(&mut runtime, &doc);
+        assert_eq!(runtime.meter_reading("numbers").unwrap().value_bp, None);
+    }
+
     fn publish(registry: &mut Registry, sequence: u64, payload: Payload, now: u64) {
         registry
             .apply(

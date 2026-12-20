@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use underglow::external::{self, EventBatch, Limits, Message, Payload, Registry, Snapshot};
+use underglow::meter::{MetricSet, MetricSnapshot};
+use underglow::setup::Metric;
 
 const MAX_FRAME: usize = 4096;
 const MAX_RESPONSE: usize = 256 * 1024;
@@ -49,6 +51,13 @@ impl Default for SharedSources {
 }
 
 impl SharedSources {
+    /// Only renew demand for caches used by this frame. Workers own all OS reads.
+    pub(crate) fn metrics(&self, required: MetricSet) -> MetricSnapshot {
+        MetricSnapshot::capture(required, |metric| match metric {
+            Metric::CpuUsage => self.cpu.read(),
+        })
+    }
+
     /// No I/O or hardware access. Consumers keep independent event cursors.
     pub(crate) fn observe(&self, cursor: u64) -> Result<Observation, Error> {
         let mut state = self

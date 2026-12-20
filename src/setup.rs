@@ -75,6 +75,11 @@ pub enum Metric {
     #[value(name = "cpu.usage")]
     #[serde(rename = "cpu.usage")]
     CpuUsage,
+    // Exercise independent slots in renderer tests without extending the wire format.
+    #[cfg(test)]
+    #[value(skip)]
+    #[serde(skip_deserializing)]
+    TestGauge,
 }
 
 // An explicit empty array must not silently introduce a new field in v1.

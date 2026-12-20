@@ -18,7 +18,8 @@ use underglow::control::{
     self, Action, ActiveSetup, Request, SaveMode, StudioBase, StudioInfo, StudioReason,
 };
 use underglow::layer_runtime::CompiledSetup;
-use underglow::setup::SetupDocument;
+use underglow::meter::MetricSnapshot;
+use underglow::setup::{Metric, SetupDocument};
 use underglow::setup_edits;
 use underglow::setup_library::{self, LibraryMutation, SetupLibrary};
 
@@ -1083,11 +1084,14 @@ impl Runtime {
         Ok(())
     }
 
-    fn preview(&mut self) -> Result<serde_json::Value, Error> {
+    fn preview(&mut self, metrics: MetricSnapshot) -> Result<serde_json::Value, Error> {
         let observation = self
             .sources
             .observe(self.preview.automation.event_cursor())?;
         self.preview.observe(&observation);
+        if let Some(setup) = &mut self.preview.setup {
+            setup.set_metric_snapshot(metrics);
+        }
         Ok(self.preview.frame(&self.config, observation.now))
     }
 
@@ -1624,17 +1628,28 @@ pub fn run(
                         | Action::StudioResume { .. }
                         | Action::StudioPause { .. }
                 );
-                let meter_preview = matches!(request.action, Action::Preview)
-                    && runtime
-                        .preview
-                        .setup
-                        .as_ref()
-                        .is_some_and(|s| s.requirements().cpu_usage);
-                if meter_preview || matches!(request.action, Action::StudioSample { .. }) {
-                    let reading = runtime.sources.cpu.read();
-                    if meter_preview && let Some(setup) = &mut runtime.preview.setup {
-                        setup.set_cpu_sample(reading.sample);
+                // The legacy scalar reply is CPU-only. Preview pixels and metadata
+                // come from the same cache read, even if a worker publishes mid-frame.
+                let cpu = match &request.action {
+                    Action::Preview => {
+                        let required = runtime
+                            .preview
+                            .setup
+                            .as_ref()
+                            .map(|setup| setup.requirements().metrics)
+                            .unwrap_or_default();
+                        let metrics = runtime.sources.metrics(required);
+                        preview = Some(runtime.preview(metrics)?);
+                        required
+                            .contains(Metric::CpuUsage)
+                            .then(|| metrics.get(Metric::CpuUsage))
                     }
+                    Action::StudioSample { metric } => match metric {
+                        Metric::CpuUsage => Some(runtime.sources.cpu.read()),
+                    },
+                    _ => None,
+                };
+                if let Some(reading) = cpu {
                     sample = Some(control::CpuObservation {
                         generation: generation.clone(),
                         sequence: reading.sequence.to_string(),
@@ -1645,9 +1660,6 @@ pub fn run(
                 }
                 if matches!(request.action, Action::Diagnostics) {
                     diagnostics = Some(runtime.diagnostics()?);
-                }
-                if matches!(request.action, Action::Preview) {
-                    preview = Some(runtime.preview()?);
                 }
                 let setup_request = matches!(
                     request.action,
@@ -2183,7 +2195,7 @@ zones = ['function']
         assert!(signal.composition(&ctx).1.is_empty());
         signal.shutdown(false).unwrap();
         assert!(
-            runtime.preview().unwrap()["rgb"]
+            runtime.preview(MetricSnapshot::default()).unwrap()["rgb"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -2342,7 +2354,7 @@ zones = ['function']
         let text = include_str!("../examples/layers-profile.toml").to_string();
         let mut runtime = runtime(text, PathBuf::from("/unused/offline-preview-test"));
         let before = runtime.sources.observe(0).unwrap().snapshot;
-        let result = runtime.preview().unwrap();
+        let result = runtime.preview(MetricSnapshot::default()).unwrap();
         assert_eq!(result["base_effect"], "setup");
         assert_eq!(runtime.status().mode, "setup");
         assert!(!runtime.saved.enabled);
@@ -2388,12 +2400,12 @@ zones = ['function']
 
     #[test]
     fn cpu_meter_control_preview_shares_pixels_and_reports_missing_samples() {
-        use underglow::meter::CpuSample;
+        use underglow::meter::MetricSample;
         let doc: SetupDocument =
             serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
         let text = toml::to_string(&std::collections::BTreeMap::from([("setup", &doc)])).unwrap();
         let mut runtime = runtime(text, PathBuf::from("/unused"));
-        let missing = runtime.preview().unwrap();
+        let missing = runtime.preview(MetricSnapshot::default()).unwrap();
         assert_eq!(missing["meters"]["meter"]["health"], "unavailable");
         assert!(missing["meters"]["meter"]["value_bp"].is_null());
         let config = &runtime.config;
@@ -2408,15 +2420,9 @@ zones = ['function']
             animation_seconds: 0.0,
         };
         let mut pure = CompiledSetup::compile(&doc).unwrap();
-        let sample = CpuSample::ready(2500).unwrap();
-        pure.set_cpu_sample(sample);
-        runtime
-            .preview
-            .setup
-            .as_mut()
-            .unwrap()
-            .set_cpu_sample(sample);
-        let actual = runtime.preview().unwrap();
+        let sample = MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(2500).unwrap());
+        pure.set_metric_snapshot(sample);
+        let actual = runtime.preview(sample).unwrap();
         assert_eq!(
             actual["rgb"],
             serde_json::json!(pure.render(&ctx, Duration::ZERO).as_bytes())
@@ -2738,7 +2744,10 @@ zones = ['function']
         let config = "effect='matrix'\n[signal]\nkind='command-pulse'\ncommand=['/missing-provider-must-not-run']\n".to_owned();
         let mut runtime = runtime(config, std::env::temp_dir());
         let before = runtime.saved.config.clone();
-        assert_eq!(runtime.preview().unwrap()["base_effect"], "matrix");
+        assert_eq!(
+            runtime.preview(MetricSnapshot::default()).unwrap()["base_effect"],
+            "matrix"
+        );
         assert_eq!(runtime.status().state, "paused");
         assert!(!runtime.saved.enabled);
         assert!(runtime.active.is_none());

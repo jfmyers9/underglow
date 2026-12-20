@@ -125,10 +125,9 @@ impl SignalProgram for SetupProgram {
                 }
             }
         }
-        if self.runtime.requirements().cpu_usage {
-            self.runtime.set_cpu_sample(self.sources.cpu.read().sample);
-        }
         self.observe(false);
+        let metrics = self.sources.metrics(self.runtime.requirements().metrics);
+        self.runtime.set_metric_snapshot(metrics);
         Ok(())
     }
 
@@ -186,8 +185,7 @@ impl SignalProgram for SetupProgram {
         self.elapsed = Duration::ZERO;
         self.runtime.reset_input();
         self.runtime.clear_conditions(Duration::ZERO);
-        self.runtime
-            .set_cpu_sample(underglow::meter::CpuSample::UNAVAILABLE);
+        self.runtime.set_metric_snapshot(Default::default());
         if let Some(mut analog) = self.analog.take() {
             analog.close()?;
         }

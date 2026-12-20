@@ -34,6 +34,7 @@ jobs:
       - run: cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo clippy --locked --manifest-path studio/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --lib layer_runtime::tests::metric
       - run: cargo test --locked --bin underglow cpu::tests
       - run: cargo test --locked --test setup_edits_cli --test matrix_pi studio_
       - run: cargo test --locked --test gradient_meter

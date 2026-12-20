@@ -8,9 +8,9 @@ use underglow::explanations::{
 use underglow::external::Registry;
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::KeyboardLayout;
-use underglow::meter::{CpuSample, Health};
+use underglow::meter::{Health, MetricSample, MetricSnapshot};
 use underglow::render::{Color, Frame, RenderContext};
-use underglow::setup::{BlendMode, Renderer, SetupDocument, Target};
+use underglow::setup::{BlendMode, Metric, Renderer, SetupDocument, Target};
 use underglow::setup_library::SetupLibrary;
 use underglow::setup_sharing::{Format, ImportPreview, export_document};
 
@@ -29,6 +29,10 @@ const RAMP: [[u8; 3]; 12] = [
     [246, 98, 90],
     [246, 79, 97],
 ];
+
+fn cpu(sample: MetricSample) -> MetricSnapshot {
+    MetricSnapshot::single(Metric::CpuUsage, sample)
+}
 
 fn fixture() -> SetupDocument {
     serde_json::from_str(FIXTURE).unwrap()
@@ -81,7 +85,7 @@ fn golden_frames_are_fixed_in_physical_order_and_transparent_elsewhere() {
                 (9999, 11),
                 (10000, 12),
             ] {
-                runtime.set_cpu_sample(CpuSample::ready(bp).unwrap());
+                runtime.set_metric_snapshot(cpu(MetricSample::ready(bp).unwrap()));
                 let mut expected = Frame::black();
                 for key in ctx.layout.keys() {
                     expected.set_coord(key.coord, Color::new(37, 49, 71).scale(brightness));
@@ -112,7 +116,7 @@ fn golden_frames_are_fixed_in_physical_order_and_transparent_elsewhere() {
 #[test]
 fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
     let mut runtime = CompiledSetup::compile(&with_background()).unwrap();
-    assert!(CpuSample::ready(10_001).is_err());
+    assert!(MetricSample::ready(10_001).is_err());
     with_context(255, |ctx| {
         let snapshot = Registry::default().snapshot();
         let context = ExplanationContext {
@@ -124,16 +128,16 @@ fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
         };
         let base = runtime.render(ctx, Duration::ZERO);
         for (sample, health) in [
-            (CpuSample::WARMING, Health::Warming),
-            (CpuSample::STALE, Health::Stale),
-            (CpuSample::UNAVAILABLE, Health::Unavailable),
+            (MetricSample::WARMING, Health::Warming),
+            (MetricSample::STALE, Health::Stale),
+            (MetricSample::UNAVAILABLE, Health::Unavailable),
         ] {
-            runtime.set_cpu_sample(CpuSample::ready(5000).unwrap());
+            runtime.set_metric_snapshot(cpu(MetricSample::ready(5000).unwrap()));
             let report = analyze_coverage(&runtime, &context);
             assert_eq!(report.layers[1].visible.len(), 6);
             assert_eq!(report.layers[0].obscured.len(), 6);
             assert_eq!(report.frame, runtime.render(ctx, Duration::ZERO));
-            runtime.set_cpu_sample(sample);
+            runtime.set_metric_snapshot(cpu(sample));
             let reading = runtime.inspect_layers(ctx)[1].meter.unwrap();
             assert_eq!(reading.health, health);
             assert_eq!(reading.value_bp, None);
@@ -142,7 +146,7 @@ fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
             assert_eq!(report.layers[1].status, CoverageStatus::InputUnavailable);
             assert_eq!(report.frame, base);
         }
-        runtime.set_cpu_sample(CpuSample::ready(0).unwrap());
+        runtime.set_metric_snapshot(cpu(MetricSample::ready(0).unwrap()));
         let reading = runtime.meter_reading("meter").unwrap();
         assert_eq!(reading.health, Health::Ready);
         assert_eq!(reading.value_bp, Some(0));
@@ -157,7 +161,7 @@ fn missing_input_clears_only_meter_and_is_distinct_from_zero() {
 fn disabling_the_last_meter_clears_its_observation_across_edits() {
     let mut doc = fixture();
     let mut runtime = CompiledSetup::compile(&doc).unwrap();
-    runtime.set_cpu_sample(CpuSample::ready(5000).unwrap());
+    runtime.set_metric_snapshot(cpu(MetricSample::ready(5000).unwrap()));
     let registry = Registry::default();
     for enabled in [false, true] {
         doc.layers[0].enabled = enabled;
@@ -167,7 +171,10 @@ fn disabling_the_last_meter_clears_its_observation_across_edits() {
             &registry.events_since(runtime.event_cursor()),
             Duration::ZERO,
         );
-        assert_eq!(runtime.requirements().cpu_usage, enabled);
+        assert_eq!(
+            runtime.requirements().metrics.contains(Metric::CpuUsage),
+            enabled
+        );
         let reading = runtime.meter_reading("meter").unwrap();
         assert_eq!(reading.health, Health::Unavailable);
         assert_eq!(reading.value_bp, None);
@@ -198,7 +205,7 @@ fn one_sample_can_drive_distinct_ranges_without_rounding_coverage_up() {
         (8999, 9998, 11),
         (9500, 10000, 12),
     ] {
-        runtime.set_cpu_sample(CpuSample::ready(raw).unwrap());
+        runtime.set_metric_snapshot(cpu(MetricSample::ready(raw).unwrap()));
         let reading = runtime.meter_reading("high-meter").unwrap();
         assert_eq!(reading.signal_id, "high");
         assert_eq!(reading.signal_name, "High load");
@@ -220,14 +227,14 @@ fn brightness_opacity_add_and_cap_run_once() {
     doc.layers[1].blend = BlendMode::Add;
     with_context(128, |ctx| {
         let mut runtime = CompiledSetup::compile(&doc).unwrap();
-        runtime.set_cpu_sample(CpuSample::ready(2500).unwrap());
+        runtime.set_metric_snapshot(cpu(MetricSample::ready(2500).unwrap()));
         let frame = runtime.render(ctx, Duration::ZERO);
         assert_eq!(frame.get(0, 2), Color::new(24, 51, 59));
         assert_eq!(frame.get(0, 5), Color::new(18, 24, 35));
         doc.layers[1].brightness = 255;
         doc.layers[1].opacity = 255;
         let mut runtime = CompiledSetup::compile(&doc).unwrap();
-        runtime.set_cpu_sample(CpuSample::ready(10000).unwrap());
+        runtime.set_metric_snapshot(cpu(MetricSample::ready(10000).unwrap()));
         assert_eq!(
             runtime.render(ctx, Duration::ZERO).get(0, 13),
             Color::new(128, 63, 83)
@@ -359,7 +366,7 @@ fn custom_targets_fill_in_physical_order_across_rows_and_matrix_gaps() {
         with_context(255, |ctx| {
             for bp in [0, 2500, 5000, 9999, 10000] {
                 let n = usize::from(bp) * keys.len() / 10000;
-                runtime.set_cpu_sample(CpuSample::ready(bp).unwrap());
+                runtime.set_metric_snapshot(cpu(MetricSample::ready(bp).unwrap()));
                 let frame = runtime.render(ctx, Duration::ZERO);
                 assert_eq!(runtime.meter_reading("meter").unwrap().lit_count, n);
                 let mut expected = Frame::black();
