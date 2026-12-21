@@ -12,7 +12,7 @@ export type Signal = {
 };
 export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
 export type CommandSignal = FieldSettings & {id:string;key:FieldKey};
-export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
+export type ApiSignal = FieldSettings & {offline?:boolean; example:boolean; id:string;key:FieldKey};
 export type ColorStop = { value_milli: number; color: RGB };
 export type Target = { kind: "whole" } | { kind: "selection"; keys: string[] };
 export type Visualization =

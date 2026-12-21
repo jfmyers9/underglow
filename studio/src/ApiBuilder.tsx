@@ -1,12 +1,12 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect, useRef, useState} from "react";
-import {cadence, count, destination, friendly, numeric, pathName, preset, splitQuery, validation,
+import {temperatureField,cadence, count, destination, friendly, numeric, pathName, preset, splitQuery, validation,
   type Form, type List, type Node, type Page, type Pair} from "./apiSources";
 import {ResponseBrowser} from "./ResponseBrowser";
 import "./apiSources.css";
 
 type Props = {
-  generation:string; fixtures:boolean; initial?:Form; list:List;
+  generation:string; wash?:boolean; fixtures:boolean; initial?:Form; list:List;
   saved:(result:List,examples:Record<string,number>)=>void; refresh:()=>void;
 };
 type Step="connection"|"testing"|"fields"|"review";
@@ -18,7 +18,7 @@ export function Credit() {
     {" · "}Noncommercial demo. Values rounded to thousandths.</p>;
 }
 
-export function ApiBuilder({generation,fixtures,initial,list,saved,refresh}:Props) {
+export function ApiBuilder({generation,wash,fixtures,initial,list,saved,refresh}:Props) {
   const [form,setForm]=useState<Form>(()=>initial??preset("weather"));
   const [step,setStep]=useState<Step>("connection");
   const [failure,fail]=useState("");
@@ -77,7 +77,7 @@ export function ApiBuilder({generation,fixtures,initial,list,saved,refresh}:Prop
         rows.push(...result.nodes);
         if(result.more){page++;continue;}
         setElapsed(result.elapsed_ms);truncate(result.truncated);setNodes(rows);
-        select(weather?rows.flatMap((n,i)=>n.selectable?[i]:[]):[]);
+        select(weather?rows.flatMap((n,i)=>n.selectable && (!wash || temperatureField({weather},n,n.unit??""))?[i]:[]):[]);
         setStep("fields");
         return;
       }
@@ -124,7 +124,7 @@ export function ApiBuilder({generation,fixtures,initial,list,saved,refresh}:Prop
       {step==="fields" && <>
         <div className="line api-success"><strong>{fixtures?"Example loaded":"HTTP 200"} · {elapsed} ms</strong><span>{host}</span></div>
         <div><h3>Choose numeric fields</h3>
-          <p>{weather?"Current conditions are selected. Precipitation covers 15 minutes.":"Pick numbers from the response. Text and other values cannot drive meters."}</p></div>
+          <p>{weather?wash?"Temperature is enough for a wash. Review the selected field below.":"Current conditions are selected. Precipitation covers 15 minutes.":"Pick numbers from the response. Text and other values cannot drive layers."}</p></div>
         <ResponseBrowser nodes={nodes} weather={weather} selected={selected} change={select} truncated={truncated}/>
       </>}
       {step==="review" && <>

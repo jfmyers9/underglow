@@ -43,7 +43,7 @@ fn rejection(reply: &serde_json::Value) -> String {
         Some(Conflict) => CONFLICT,
         Some(SourceChanged) => "Source settings changed. Review them again before continuing.",
         Some(SourceUnavailable) => {
-            "Review the sources used by enabled meters. Disable layers whose sources are unavailable."
+            "Review the sources used by enabled layers. Disable layers whose sources are unavailable."
         }
         Some(PauseRequired) => "The engine has not confirmed a clean pause. Pause lighting first.",
         Some(InvalidDocument) => "Check the setup and library size limits. Your draft is intact.",

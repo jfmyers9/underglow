@@ -68,6 +68,27 @@ AC power can report **Off**. If the system has no battery, the affected
 meters stay idle. You can still simulate them, save the setup and use CPU
 and RAM live. Choose **Return all to Live** before resuming lighting.
 
+## Light the whole keyboard with weather
+
+Choose **New setup → Temperature wash**. Select a saved Open-Meteo
+connection and **Create draft**. Studio shows the coordinates, unit,
+refresh interval and approval state. A connection used by the active
+setup is preselected when there is a single match.
+
+- **Try example** previews the Berlin recording at 4.8 °C without a request.
+  Choose **Link weather to save** to keep your edits and bind a saved field.
+- **Set up weather** opens the existing connection builder with temperature
+  preselected after testing. Save the field, review **Enable live updates**,
+  then choose **Create temperature wash**. A temperature-only source works.
+- Try the five stops or enter a temperature under **Simulate**. Choose
+  **Return all to Live**, review **Save setup**, then **Resume lighting**.
+  The engine keeps polling when Studio closes. While waiting for an
+  observation, the editor and engine show the next attempt when known.
+
+The wash needs a matching v6 engine. To return to Weather dashboard,
+pause lighting, open that setup from **Library**, select it and resume.
+The two setups can share a single weather connection and schedule.
+
 ## Create a color scale
 
 A color scale changes the color of every targeted key together. A gradient

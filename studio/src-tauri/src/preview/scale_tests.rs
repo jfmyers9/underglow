@@ -349,3 +349,42 @@ fn reset_unit_applies_to_all_scales_as_one_edit_and_leaves_the_meter_intact() {
         5
     );
 }
+
+#[test]
+fn unlinked_temperature_example_cannot_be_saved_even_as_a_copy() {
+    let mut editor = Editor::new().unwrap();
+    let view = edit(
+        &mut editor,
+        json!({"kind":"temperature-wash","connection_id":"example:berlin",
+        "field":{"field_id":"temperature_2m","unit":"°C","example":null}}),
+    )
+    .unwrap();
+    let origin: Origin = serde_json::from_value(
+        json!({"generation":"engine","id":"old","revision":"1","library_revision":"2"}),
+    )
+    .unwrap();
+    assert_eq!(view["api_signals"][0]["offline"], true);
+    assert_eq!(view["overrides"]["temperature"], 4800);
+    let before = view["layers"].clone();
+    for name in [None, Some("Example copy".into())] {
+        assert!(editor.draft.prepare_save(&origin, name).is_err());
+    }
+    let linked = edit(
+        &mut editor,
+        json!({"kind":"relink-field","id":"temperature",
+        "key":{"connection_id":"approved","field_id":"outdoor"}}),
+    )
+    .unwrap();
+    assert_eq!(linked["layers"], before);
+    assert_eq!(linked["api_signals"][0]["offline"], false);
+    assert!(editor.draft.live());
+    let (_, saved) = editor.draft.prepare_save(&origin, None).unwrap();
+    let serialized = serde_json::to_string(&saved).unwrap();
+    assert!(!serialized.contains("example:berlin") && !serialized.contains("4800"));
+    let undone = edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(undone["overrides"]["temperature"], 4800);
+    assert_eq!(
+        frame(&mut editor, 180)["rgb"],
+        json!(vec![[33, 151, 143]; 84])
+    );
+}

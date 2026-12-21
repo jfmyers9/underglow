@@ -161,6 +161,7 @@ impl Entry {
 
 pub(super) fn empty(key: &FieldKey) -> FieldReading {
     FieldReading {
+        weather: false,
         provider: Some(FieldProvider::Command),
         key: key.clone(),
         revision: "0".into(),

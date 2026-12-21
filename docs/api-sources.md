@@ -29,7 +29,28 @@ Opening **Sources** reads local settings and sends no HTTP requests.
 host and cadence before confirming. **Disable live updates** revokes that
 permission across all setups. Disable an unused source before deleting it.
 Enabling an unused source creates no demand. If a running setup already
-uses the connection, the affected meters respond to permission changes.
+uses the connection, the affected layers respond to permission changes.
+
+## Temperature wash
+
+Choose **New setup → Temperature wash** to use a saved weather connection.
+Studio matches the Open-Meteo preset, the exact path `current.temperature_2m`
+and the reported °C or °F unit. It displays the location and cadence before
+creating a new draft. **Set up weather** opens the builder with only
+temperature preselected after testing. Other fields are optional. A saved
+source also offers **Create temperature wash** in its details.
+
+The starter covers the entire 80HE. At −10, 0, 15, 25 and 35 °C it shows
+blue, cyan, green, amber and red. The corresponding Fahrenheit positions
+are 14, 32, 59, 77 and 95. Edit the stops to change this palette. A meter
+over the wash can share the connection and use its own range.
+
+**Try example** uses a local Berlin recording. **Link weather to save**
+keeps the draft and lets you replace the example with a saved field.
+A fresh response from an enabled source drives the preview. During a
+cooldown, **Waiting for weather** shows the estimated time to the next
+attempt. Checking the Engine view does not schedule any requests.
+Missing readings leave the layer transparent.
 
 ## Preview live API signals
 
@@ -75,12 +96,13 @@ request observations.
 1. Choose **Save setup** and review the connections. Save leaves lighting
    paused. **Save as a new copy** gives the setup a new identity. Copies
    share the same local connections and permissions. Keep the
-   [v4 backup](setup-format.md#studio-storage-and-rollback) for rollback.
+   [appropriate backup](setup-format.md#studio-storage-and-rollback) for rollback.
+   Any color scale requires v6.
 2. Open a saved visualization from **Library**. Opening it for inspection
    leaves the keyboard alone. Choose **Select setup** to switch the engine
    to an inactive library entry.
 3. Choose **Return all to Live** if any examples or simulations remain.
-   Enable the sources required by active meters. Choose **Resume lighting**
+   Enable the sources required by active layers. Choose **Resume lighting**
    and verify the setup, hosts, refresh intervals and brightness. If another
    client changes the setup, library or sources, reopen the review.
 4. The engine now polls and renders without Studio. A temporary outage

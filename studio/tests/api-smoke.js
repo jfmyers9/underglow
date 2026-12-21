@@ -5,7 +5,8 @@
   const finish = result => window.__TAURI_INTERNALS__.invoke("smoke_presented", {keys:[result]});
   async function wait(label, find) {
     stage = label;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const deadline = performance.now() + 7000;
+    while (performance.now() < deadline) {
       const value = find();
       if (value) return value;
       await new Promise(resolve => setTimeout(resolve, 40));

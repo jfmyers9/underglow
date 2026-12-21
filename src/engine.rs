@@ -779,7 +779,11 @@ struct Runtime {
     healthy_since: Instant,
 }
 impl Runtime {
-    fn studio_info(&self, generation: &str) -> Result<StudioInfo, Error> {
+    fn studio_info(
+        &self,
+        generation: &str,
+        live_api: &crate::api_sources::Live,
+    ) -> Result<StudioInfo, Error> {
         let mut features = vec![
             "gradient-meter".into(),
             control::COLOR_SCALE_FEATURE.into(),
@@ -806,6 +810,11 @@ impl Runtime {
             features.push("studio-resume".into());
         }
         Ok(StudioInfo {
+            weather_wait: self
+                .active
+                .as_ref()
+                .and(self.config.setup.as_ref())
+                .and_then(|doc| live_api.weather_wait(doc)),
             generation: generation.into(),
             setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
             command_revision: CommandStore::load(&self.dir)
@@ -2047,7 +2056,7 @@ pub fn run(
                             error
                         },
                     )?;
-                    studio = Some(runtime.studio_info(&generation)?);
+                    studio = Some(runtime.studio_info(&generation, &live_api)?);
                 } else {
                     runtime.action(request.action)?;
                 }

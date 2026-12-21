@@ -29,7 +29,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 type Props = {
   commandSample:(signal:Draft["command_signals"][number])=>ApiReading; commands:boolean;changed:()=>void;
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
-  api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean;
+  api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean; wash?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
   initial?: string; bind?: Layer; sample: (metric: Metric) => SourceReading;
   edit: (edit: Edit) => Promise<Draft | undefined>; close: () => void;
@@ -144,6 +144,14 @@ export function Sources(props: Props) {
         source && chosen ? <FieldDetail key={chosen.id} {...props} selected={chosen} source={source}
           back={()=>pick(undefined)} select={id=>{open();select(id);}}/> :
         source ? <ApiSourceDetail dirty={draft.dirty} configure={props.apiActivation}
+          wash={props.apiReadings && !props.bind?async field=>{
+            const next=await props.edit({kind:"temperature-wash",connection_id:source.id,field:{
+              field_id:field.id,unit:field.unit!,example:!source.enabled && example?.source===source.id?
+                example.values[JSON.stringify(field.path)]??null:null
+            }});
+            if(next)close();
+            return !!next;
+          }:undefined}
           dashboard={props.apiReadings && !props.bind?async fields=>{
             const next=await props.edit({kind:"weather-dashboard",connection_id:source.id,fields:fields.map(f=>({
               field_id:f.id,unit:f.unit!,example:!source.enabled && example?.source===source.id?
@@ -156,7 +164,7 @@ export function Sources(props: Props) {
           choose={props.apiReadings?pick:undefined} key={source.id+source.revision+reload} generation={generation} list={list} source={source}
           duplicate={create} refresh={()=>refresh(n=>n+1)}
           update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
-        <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
+        <ApiBuilder wash={props.wash && !copy} generation={generation} list={list} fixtures={fixtures} initial={copy}
           refresh={()=>refresh(n=>n+1)} saved={(next,values)=>{if(next.saved)setExample({source:next.saved,values});setList(next);open(next.saved??undefined);}}/>) :
       command ? <CommandSignalDetail key={command.id} {...props} signal={command} commandsList={commands}
         manage={()=>open("command:"+command.key.connection_id)} removed={()=>select(undefined)}/> :
@@ -303,7 +311,7 @@ function Repair({signal,linked,available,generation,edit}:{
 }) {
   const current=available.find(s=>s.id===signal.key.connection_id);
   const missing=!current?.field_ids?.includes(signal.key.field_id);
-  const [open,setOpen]=useState(false);
+  const [open,setOpen]=useState(!!signal.offline);
   const [id,setId]=useState("");
   const [fields,setFields]=useState<Saved[]>([]);
   const [field,setField]=useState("");
@@ -315,23 +323,25 @@ function Repair({signal,linked,available,generation,edit}:{
     let active=true;
     invoke<Details>("api_details",{generation,id:source.id}).then(details=>{
       if(!active)return;
-      if(details.revision===source.revision)setFields(details.fields);
+      if(details.revision===source.revision)setFields(signal.offline ?
+        details.fields.filter(f=>temperatureField(source,f,f.unit??"")) : details.fields);
       else report("This source changed. Reopen Sources to review it.");
     }).catch(e=>{if(active)report(String(e));});
     return ()=>{active=false;};
-  },[generation,source,open]);
+  },[generation,source,open,signal.offline]);
   const choice=fields.find(f=>f.id===field);
   return <div className="api-note">
-    {missing && <p className="invalid">Needs connection. Save a replacement source, then relink this signal.</p>}
+    {signal.offline?<p>Choose a saved Open-Meteo temperature field to keep your edits, or add a web API first.</p>:
+      missing && <p className="invalid">Needs connection. Save a replacement source, then relink this signal.</p>}
     <button className="link" onClick={()=>setOpen(!open)}>{open?"Cancel relink":"Relink field"}</button>
     {open && <>
       <label>Replacement source<select value={id} onChange={e=>{
         setId(e.target.value);setFields([]);setField("");report("");
       }}><option value="">Choose a source…</option>
-        {available.map(s=><option key={s.id} value={s.id}>{s.name} · {s.host}</option>)}</select></label>
+        {available.filter(s=>!signal.offline || s.weather).map(s=><option key={s.id} value={s.id}>{s.name} · {s.host}</option>)}</select></label>
       {source && <label>Replacement field<select value={field} onChange={e=>setField(e.target.value)}>
         <option value="">Choose a field…</option>
-        {fields.map(f=><option key={f.id} value={f.id} disabled={f.id===signal.key.field_id}>
+        {fields.map(f=><option key={f.id} value={f.id} disabled={id===signal.key.connection_id && f.id===signal.key.field_id}>
           {pathName(f.path)} {f.unit}</option>)}</select></label>}
       {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>l.visualization?.kind==="color-scale") ?
         <UnitReview from={signal.unit} to={choice.unit} layers={linked} disabled={pending} choose={async policy=>{

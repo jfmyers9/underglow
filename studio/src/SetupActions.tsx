@@ -56,6 +56,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const hasCommand=draft.command_signals.length>0;
   const needsCommand=draft.command_signals.some(s=>draft.layers.some(l=>l.enabled && layerSignal(l)===s.id));
   const hasApi=draft.api_signals.length>0;
+  const offline=draft.api_signals.some(s=>s.offline);
   const missingScale = draft.schema_version === 6 && !output?.colorScale;
   const compatible = !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
@@ -115,7 +116,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
         <button onClick={() => show("library")}>Library</button>
         {!compatible && <span className="action-hint">{missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
         {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
-        <button className="primary" disabled={!compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
+        <button className="primary" disabled={offline || !compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
         <span className={"lighting " + output.state} role="status" title={output.name}>

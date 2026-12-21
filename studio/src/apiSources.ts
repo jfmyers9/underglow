@@ -10,7 +10,7 @@ export type Node = Field & {
 };
 export type Source = {
   id: string; name: string; host: string; revision: string; interval_seconds: number;
-  enabled: boolean; field_count: number; field_ids:string[]; weather: boolean; references: string[];
+  used_by_active?:boolean; enabled: boolean; field_count: number; field_ids:string[]; weather: boolean; references: string[];
 };
 export type List = {
   store_revision: string; library_revision: string; sources: Source[]; saved: string | null;
@@ -92,9 +92,26 @@ export const numeric = (node:Node) => node.milli === null ? "" :
 const names: Record<string,string> = {
   temperature_2m:"Temperature", relative_humidity_2m:"Humidity", precipitation:"Precipitation",
 };
-export function temperatureField(source:Source|undefined, field:Field|undefined, unit:string) {
+export function temperatureField(source:Pick<Source,"weather">|undefined, field:Field|undefined, unit:string) {
   return !!source?.weather && (unit==="°C" || unit==="°F") && field?.unit===unit &&
     field.path.length===2 && field.path.every((p,i)=>"key" in p && p.key===["current","temperature_2m"][i]);
+}
+
+export type WeatherChoice = {source:Source; field:Details["fields"][number]; location:string};
+
+export function weatherChoice(source:Source, details:Details):WeatherChoice|undefined {
+  if (source.revision!==details.revision || !details.form.weather) return;
+  const field=details.fields.find(f=>temperatureField(source,f,f.unit??""));
+  if (!field || !source.field_ids.includes(field.id)) return;
+  const query=new Map(details.form.query);
+  const coords=[query.get("latitude"),query.get("longitude")];
+  const location=coords.every(Boolean)?coords.join(", "):source.host;
+  return {source,field,location};
+}
+
+export function preferredWeather(choices:WeatherChoice[]) {
+  const active=choices.filter(c=>c.source.used_by_active);
+  return (active.length===1 ? active[0] : choices.length===1 ? choices[0] : undefined)?.source.id;
 }
 
 export function friendly(n: Field) {

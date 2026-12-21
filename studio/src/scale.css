@@ -62,3 +62,10 @@
   .scale-reading { gap:4px; margin-top:7px }
   .editor .layer span { max-width:150px; overflow:hidden; text-overflow:ellipsis }
 }
+
+.wash-strip { display:block; height:11px; border-radius:6px; background:linear-gradient(90deg,#3264f5,#22d3ee 22%,#4ade80 56%,#f59e0b 78%,#f43f5e) }
+.starter .wash-strip { margin:5px 0 2px }
+.wash-options { display:grid; gap:11px }
+.editor .wash-source { display:grid; justify-content:stretch; gap:2px; text-align:left; padding:10px 13px }
+.wash-source[aria-pressed=true] { background:#342d49; color:#e6dcff; border-color:#9980d1 }
+.wash-options > .line { border-top:1px solid var(--line); padding-top:12px }

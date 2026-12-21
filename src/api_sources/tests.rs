@@ -439,3 +439,28 @@ fn transient_errors_recover_but_permanent_failures_clear_and_block() {
         assert_eq!(scheduler.error("demo").is_none(), recovered);
     }
 }
+
+#[test]
+fn weather_status_counts_down_without_extending_hardware_demand() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
+    let f = fake();
+    *f.failure.lock().unwrap() = Some(Error::Cooldown(120));
+    let start = Instant::now();
+    let mut s = Scheduler::new(f.clone(), start);
+    let source =
+        source_for(serde_json::from_str(include_str!("../../examples/api-weather.json")).unwrap());
+    s.configure(&source, start);
+    assert!(s.weather_wait("demo", start).is_none());
+    s.read("demo", start);
+    until(|| {
+        s.tick(start);
+        s.error("demo").is_some()
+    });
+    for second in 0..=5 {
+        let now = start + Duration::from_secs(second);
+        s.tick(now);
+        let delay = s.weather_wait("demo", now).and_then(|w| w.next_run_ms);
+        assert_eq!(delay, (second < 5).then_some((120 - second) * 1000));
+    }
+    assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+}

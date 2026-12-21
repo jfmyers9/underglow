@@ -109,6 +109,15 @@ impl Live {
             .retain(&Store::load(dir).unwrap_or_default());
     }
 
+    // Engine status must never renew a preview lease or initiate a request.
+    pub fn weather_wait(&self, doc: &SetupDocument) -> Option<underglow::control::WeatherWait> {
+        let now = Instant::now();
+        let scheduler = self.scheduler();
+        doc.required_fields(underglow::meter::FieldProvider::Api)
+            .filter_map(|field| scheduler.weather_wait(&field.connection_id, now))
+            .min_by_key(|wait| wait.next_run_ms)
+    }
+
     pub fn advance(&mut self, now: Instant) {
         self.scheduler().tick(now);
     }
@@ -124,6 +133,7 @@ impl Live {
         keys.iter()
             .map(|key| {
                 let mut reading = FieldReading {
+                    weather: false,
                     provider: None,
                     next_run_ms: None,
                     hardware: false,
@@ -141,6 +151,7 @@ impl Live {
                     return reading;
                 };
                 reading.revision = source.revision.to_string();
+                reading.weather = source.request.weather;
                 if !source.fields.iter().any(|f| f.field_id == key.field_id) {
                     return reading;
                 }

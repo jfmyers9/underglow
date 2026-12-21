@@ -318,6 +318,29 @@ all six rows of 17 positions should be teal (`#2FD7CB` at full brightness,
 columns per SDK row stay black and a half-full CPU meter covers only
 F1–F6 of the wash. Omit `--format` for a terminal preview.
 
+### Verify the Temperature wash starter
+
+Run `cargo test --locked --test studio_keyboard temperature_wash` with
+local socket access. The test creates an isolated library, saves a wash,
+restarts the engine and resumes with a capture-only RGB SDK. It compares
+the entire frame with the control preview, overlays a meter on the same
+reading, checks that only one poll ran and disables updates to verify
+that both layers clear.
+
+Use `--smoke-test wash` in the Studio simulator with a fresh temporary
+`WOOTING_STATE_DIR` and `WOOTING_DEV_SIMULATION=1` on both Studio and
+the paused development engine. Keep the window visible. This exercises
+the offline starter, Undo, a temperature-only source, relinking, update
+approval and saving. It uses the Berlin fixture and leaves lighting paused.
+
+For an opt-in hardware check, follow
+[Light the whole keyboard with weather](../studio/README.md#light-the-whole-keyboard-with-weather).
+Record the original setup and brightness first. With Studio closed, verify
+that the reading sequence advances after the scheduled interval. The color
+can stay the same when the temperature is unchanged. Check Escape, the
+function and number rows, modifiers, Space and arrows, then pause the wash
+and restore the original setup and lighting state.
+
 ### Test custom color stops and a meter overlay
 
 Follow [Create a color scale](../studio/README.md#create-a-color-scale).

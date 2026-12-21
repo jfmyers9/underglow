@@ -121,7 +121,7 @@ export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, co
   if(!draft)return [];
   const collect=(signals:CommandSignal[],provider:"command"|"api")=>{
     for(const s of signals){
-      if(override(draft,s.id)!==undefined) continue;
+      if(("offline" in s && s.offline) || override(draft,s.id)!==undefined) continue;
       if(focused===s.id || draft.layers.some(l=>l.enabled && layerSignal(l)===s.id))
         unique.set(JSON.stringify([provider,s.key.connection_id,s.key.field_id]),
           provider==="command"?{...s.key,provider}:s.key);
@@ -132,7 +132,15 @@ export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, co
   return [...unique.values()];
 }
 
+export function waitingForWeather(delay?: number|null) {
+  if (delay==null || delay<=0) return "Waiting for weather…";
+  const seconds = Math.ceil(delay/1000);
+  return "Waiting for weather · Next attempt in " + (seconds<60 ? seconds+" s" :
+    Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0"));
+}
+
 export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,enabled:boolean,fixture:boolean) {
+  if(signal.offline) return {status:"Berlin example · Link a weather field to go live",value:null};
   const f=fields.find(f=>(f.provider??f.key.provider??"api")==="api" && f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id);
   const reason:Record<string,string>={
     missing:"Needs connection", disabled:"Updates off · Enable in Sources", units:"Units changed · Retest source",
@@ -146,6 +154,11 @@ export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,
   const wait = enabled && engine === "connected" && f?.next_run_ms != null &&
     (f.reason === "cooldown" || f.reason === "retrying")
     ? " · Next attempt in " + Math.ceil(f.next_run_ms / 1000) + " s" : "";
+  if(enabled && engine==="connected" && f?.weather && f.health!=="ready" &&
+    (f.health==="warming" || f.health==="stale" || f.reason==="cooldown" || f.reason==="retrying")) {
+    const reason=f.health==="stale"?"Last reading expired · ":f.reason==="retrying"?"Request failed · ":"";
+    return {status:reason+waitingForWeather(f.next_run_ms),value:null};
+  }
   return {status:status + wait,value:enabled && engine==="connected" && f?.health==="ready"?f.value_milli:null};
 }
 export type ApiReading=ReturnType<typeof apiReading>;

@@ -225,7 +225,14 @@ pub struct ActiveSetup {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct WeatherWait {
+    pub next_run_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StudioInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_wait: Option<WeatherWait>,
     pub generation: String,
     pub setup_versions: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -28,6 +28,7 @@ enum Connection {
 
 #[derive(Serialize)]
 struct Details {
+    weather_wait: Option<control::WeatherWait>,
     live_metrics: Vec<Metric>,
     batch: bool,
     command_builder: bool,
@@ -88,6 +89,7 @@ impl From<Result<Discovery, ControlError>> for Connection {
                         can_resume: info.features.iter().any(|f| f == "studio-resume"),
                         live_metrics: info.live_metrics(),
                         batch: info.features.iter().any(|f| f == control::SAMPLES_FEATURE),
+                        weather_wait: info.weather_wait,
                         generation: info.generation,
                         setup_versions: info.setup_versions,
                         library_revision: info.library_revision.to_string(),
@@ -200,6 +202,7 @@ fn main() {
     let command_smoke = is_mode("command");
     let api_smoke = is_mode("api");
     let scale_smoke = is_mode("scale");
+    let wash_smoke = is_mode("wash");
     let pause_only = is_mode("dashboard-pause");
     tauri::Builder::default()
         .on_page_load(move |view, load| {
@@ -208,8 +211,8 @@ fn main() {
             {
                 return;
             }
-            if api_smoke || command_smoke || scale_smoke {
-                if command_smoke {
+            if api_smoke || command_smoke || scale_smoke || wash_smoke {
+                if command_smoke || wash_smoke || api_smoke {
                     let _ = view.window().show();
                     let _ = view.window().set_focus();
                     // Hidden WebKit windows can suspend JS timers entirely.
@@ -229,6 +232,8 @@ fn main() {
                     include_str!("../../tests/command-smoke.js")
                 } else if scale_smoke {
                     include_str!("../../tests/scale-smoke.js")
+                } else if wash_smoke {
+                    include_str!("../../tests/wash-smoke.js")
                 } else {
                     include_str!("../../tests/api-smoke.js")
                 })
@@ -248,6 +253,8 @@ fn main() {
             SmokeTest::Api
         } else if scale_smoke {
             SmokeTest::Scale
+        } else if wash_smoke {
+            SmokeTest::Wash
         } else if dashboard_flow {
             SmokeTest::DashboardFlow
         } else if is_mode("weather") {
@@ -324,6 +331,7 @@ mod tests {
                 last_error: None,
             },
             studio: Some(StudioInfo {
+                weather_wait: None,
                 generation: "test".into(),
                 features: vec![],
                 setup_versions: vec![1],

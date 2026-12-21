@@ -259,6 +259,24 @@ impl Scheduler {
             .ok()
     }
 
+    pub(super) fn weather_wait(
+        &self,
+        id: &str,
+        now: Instant,
+    ) -> Option<underglow::control::WeatherWait> {
+        let entry = self.entries.get(id)?;
+        if !entry.source.request.weather
+            || entry.blocked
+            || entry.demand.is_none()
+            || self.peek(id, now).is_some()
+        {
+            return None;
+        }
+        Some(underglow::control::WeatherWait {
+            next_run_ms: self.next_run_ms(id, now),
+        })
+    }
+
     pub fn error(&self, id: &str) -> Option<Error> {
         self.entries.get(id)?.error
     }

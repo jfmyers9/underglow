@@ -87,6 +87,10 @@ impl Library<'_> {
             .iter()
             .map(|s| {
                 Ok(Summary {
+                    used_by_active: self.active.is_some_and(|doc| {
+                        doc.fields_for(underglow::meter::FieldProvider::Api)
+                            .any(|field| field.connection_id == s.connection_id)
+                    }),
                     id: s.connection_id.clone(),
                     name: s.name.clone(),
                     host: s.request.host()?,

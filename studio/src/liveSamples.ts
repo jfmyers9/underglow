@@ -30,7 +30,7 @@ export function advance(metric: LiveMetric, previous: Reading | undefined,
 
 export type FieldKey = {connection_id:string; field_id:string; provider?:"command"|"api"};
 export type FieldReading = {
-  provider?:FieldKey["provider"]; next_run_ms?:number; hardware?:boolean; key:FieldKey; revision:string; sequence:string; health:Reading["health"];
+  weather?:boolean; provider?:FieldKey["provider"]; next_run_ms?:number; hardware?:boolean; key:FieldKey; revision:string; sequence:string; health:Reading["health"];
   age_ms:number|null; max_age_ms:number; value_milli:number|null; reason:string|null;
 };
 export const sameField = (a:FieldKey,b:FieldKey) =>

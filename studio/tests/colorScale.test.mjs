@@ -103,3 +103,37 @@ test("the temperature palette requires a verified weather path and matching unit
   assert.equal(temperatureField(source,{...field,path:[{key:"temperature_2m"}]},"°C"),false);
   assert.equal(temperatureField(source,undefined,"°C"),false);
 });
+
+import { weatherChoice, preferredWeather } from "../src/apiSources.ts";
+
+test("temperature starter matches one typed field, supports renamed sources and asks on ambiguity",()=>{
+  const source={id:"berlin",name:"Renamed",weather:true,revision:"3",field_ids:["outdoor"]};
+  const field={id:"outdoor",unit:"°F",path:[{key:"current"},{key:"temperature_2m"}]};
+  const details={revision:"3",form:{weather:true,query:[["longitude","13.41"],["latitude","52.52"]]},fields:[field]};
+  const first=weatherChoice(source,details);
+  assert.equal(first.location,"52.52, 13.41");
+  assert.equal(first.field,field);
+  assert.equal(preferredWeather([first]),"berlin");
+  const second=weatherChoice({...source,id:"other"},details);
+  assert.equal(preferredWeather([first,second]),undefined);
+  second.source.used_by_active=true;
+  assert.equal(preferredWeather([first,second]),"other");
+  first.source.used_by_active=true;
+  assert.equal(preferredWeather([first,second]),undefined);
+  for (const change of [{revision:"4"},{weather:false},{field_ids:[]}])
+    assert.equal(weatherChoice({...source,...change},details),undefined);
+  assert.equal(weatherChoice(source,{...details,fields:[{...field,unit:"K"}]}),undefined);
+});
+
+test("weather cooldown is distinct from missing data and never requests an offline sample",()=>{
+  const key={connection_id:"saved",field_id:"temp"};
+  const field={weather:true,key,health:"unavailable",reason:"cooldown",next_run_ms:61001};
+  const read=changes=>apiReading({key},[{...field,...changes}],"connected",true,false);
+  assert.equal(read({}).status,"Waiting for weather · Next attempt in 1:02");
+  assert.equal(read({}).value,null);
+  assert.equal(read({next_run_ms:null}).status,"Waiting for weather…");
+  assert.match(read({health:"stale"}).status,/expired/);
+  assert.match(read({reason:"disabled"}).status,/Updates off/);
+  assert.equal(read({health:"ready",value_milli:0,reason:"retrying"}).value,0);
+  assert.deepEqual(fieldDemand({api_signals:[{id:"demo",offline:true,key}],layers:[],overrides:{}},"demo"),[]);
+});

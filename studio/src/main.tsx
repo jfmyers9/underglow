@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { waitingForWeather } from "./signals";
 import { Editor } from "./Editor";
 import "./studio.css";
 import "./editor.css";
 import "./scale.css";
 
 type Details = {
+  weather_wait: {next_run_ms:number|null}|null;
   command_activation:boolean; command_fixtures:boolean; command_builder:boolean; api_sources: boolean; api_readings:boolean; api_activation:boolean; api_fixtures: boolean;
   live_metrics: string[];
   batch: boolean;
@@ -123,6 +125,7 @@ function Overview({ status }: { status: Status }) {
         <strong className="state">{state}</strong>
         <p>{status.has_error ? "The engine reported an error. Check CLI status for details."
           : state === "paused" ? "Resume a saved setup from the editor."
+          : studio?.weather_wait ? waitingForWeather(studio.weather_wait.next_run_ms)
           : state === "active" ? "The engine is driving the keyboard."
           : state === "retrying" ? "The engine is retrying the connection."
           : "Check engine diagnostics for details."}</p>

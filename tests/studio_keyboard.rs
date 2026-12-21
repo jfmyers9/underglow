@@ -705,3 +705,188 @@ fn studio_command_keyboard_requires_session_approval_and_runs_without_preview() 
     assert_eq!(call(Action::Status)["status"]["state"], "active");
     h.stop();
 }
+
+#[test]
+fn temperature_wash_reopens_and_drives_the_whole_keyboard_from_one_weather_poll() {
+    use serde_json::json;
+    use underglow::control::{self, Action, SaveMode, StudioBase, api};
+    let mut h = Harness::new();
+    let dir = h.dir.join("runtime");
+    let start = |h: &mut Harness| {
+        let mut command = h.command();
+        command
+            .env("CI", "1")
+            .env("UNDERGLOW_FIXTURE_BENCH", "healthy");
+        h.start_with(command, PROFILE);
+    };
+    start(&mut h);
+    let call = |action| control::request(&dir, action).unwrap();
+    let base = |rev| {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let active = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: active.id,
+            revision: active.revision,
+            library_revision: info.library_revision,
+            command_revision: None,
+            source_revision: Some(rev),
+        }
+    };
+    let mut definition: Value =
+        serde_json::from_str(include_str!("../examples/api-weather.json")).unwrap();
+    definition["fields"].as_array_mut().unwrap().truncate(1);
+    let path = h.dir.join("temperature.json");
+    fs::write(&path, definition.to_string()).unwrap();
+    let out = h
+        .command()
+        .args(["api-dev", "--state-dir"])
+        .arg(&dir)
+        .args([
+            "--fixture",
+            "tests/fixtures/open_meteo_current.json",
+            "test",
+        ])
+        .arg(path)
+        .args(["--send-to", "api.open-meteo.com", "--save-at", "0"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listing: Value = serde_json::from_str(
+        std::str::from_utf8(&out.stdout)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let source = &listing["sources"][0];
+    let id = source["connection_id"].as_str().unwrap();
+    let field = source["field_ids"][0].as_str().unwrap();
+    let mut doc: Value =
+        serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+    doc["signals"][0]["connection_id"] = json!(id);
+    doc["signals"][0]["field_id"] = json!(field);
+    let save = |rev| {
+        call(Action::StudioSave {
+            expected: base(rev),
+            mode: SaveMode::Create,
+            document: serde_json::from_value(doc.clone()).unwrap(),
+        })
+    };
+    let resume = |rev| {
+        call(Action::StudioResume {
+            expected: base(rev),
+        })
+    };
+    let original = fs::read(dir.join("state.json")).unwrap();
+    assert_eq!(save(0)["reason"], "source_changed");
+    let saved = save(1);
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(
+        fs::read(dir.join("state.before-color-scales.json")).unwrap(),
+        original
+    );
+    assert_eq!(resume(1)["reason"], "source_unavailable");
+    assert!(h.log().is_empty());
+    h.stop();
+    start(&mut h);
+    let reopened = call(Action::LibraryGet {
+        id: "temperature-wash".into(),
+    });
+    assert_eq!(reopened["library"]["document"]["layers"], doc["layers"]);
+    assert_eq!(reopened["library"]["document"]["signals"], doc["signals"]);
+    let toggle = |rev, enabled| {
+        let expected = base(rev);
+        let guard = api::Guard {
+            id: id.into(),
+            revision: rev.to_string(),
+            library_revision: expected.library_revision.to_string(),
+        };
+        let command = if enabled {
+            api::Command::Enable {
+                guard,
+                host: "api.open-meteo.com".into(),
+            }
+        } else {
+            api::Command::Disable { guard }
+        };
+        let reply = call(Action::Api {
+            generation: expected.generation,
+            command: Box::new(command),
+        });
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["api"]["sources"][0]["used_by_active"], true);
+    };
+    toggle(1, true);
+    assert_eq!(resume(1)["reason"], "source_changed");
+    let active = resume(2);
+    assert_eq!(active["status"]["state"], "active", "{active}");
+    // No Studio discovery, field leases or preview request until the SDK gets the frame.
+    let expected: Vec<u8> = (0..6 * 21)
+        .flat_map(|i| if i % 21 < 17 { [33, 151, 143] } else { [0; 3] })
+        .collect();
+    h.wait_frame(0, |rgb| rgb == expected);
+    let preview = call(Action::Preview);
+    assert_eq!(preview["preview"]["rgb"], json!(expected));
+    assert_eq!(
+        preview["preview"]["visualizations"]["weather-base"]["resolved_rgb"],
+        json!([47, 215, 203])
+    );
+    let reading = api::readings(
+        &dir,
+        &base(2).generation,
+        &[],
+        &[api::FieldKey {
+            connection_id: id.into(),
+            field_id: field.into(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(reading.fields[0].value_milli, Some(4800));
+    assert!(reading.fields[0].weather);
+    assert_eq!(reading.fields[0].sequence, "1");
+    assert!(
+        control::discover(&dir)
+            .unwrap()
+            .studio
+            .unwrap()
+            .weather_wait
+            .is_none()
+    );
+    let pause = call(Action::StudioPause { expected: base(2) });
+    assert_eq!(pause["status"]["state"], "paused");
+    let mut mixed = doc.clone();
+    mixed["id"] = json!("wash-meter");
+    let meter: Value = serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    let mut layer = meter["layers"][0].clone();
+    layer["renderer"]["signal_id"] = json!("temperature");
+    mixed["layers"].as_array_mut().unwrap().push(layer);
+    let saved = call(Action::StudioSave {
+        expected: base(2),
+        mode: SaveMode::Create,
+        document: serde_json::from_value(mixed).unwrap(),
+    });
+    assert_eq!(saved["ok"], true, "{saved}");
+    let count = h.frames().len();
+    assert_eq!(resume(2)["status"]["state"], "active");
+    let overlay = call(Action::Preview);
+    assert_eq!(overlay["preview"]["meters"]["meter"]["lit_count"], 3);
+    let pixels: Vec<u8> = serde_json::from_value(overlay["preview"]["rgb"].clone()).unwrap();
+    assert_ne!(pixels, expected);
+    h.wait_frame(count, |frame| frame == pixels);
+    toggle(2, false);
+    h.wait_frame(h.frames().len(), |frame| frame.iter().all(|v| *v == 0));
+    h.stop();
+    assert_eq!(
+        fs::read_to_string(h.dir.join("engine.log"))
+            .unwrap()
+            .matches("fixture-start")
+            .count(),
+        1
+    );
+}

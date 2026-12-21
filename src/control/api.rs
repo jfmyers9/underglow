@@ -92,6 +92,8 @@ pub enum Command {
 
 #[derive(Serialize, Deserialize)]
 pub struct Summary {
+    #[serde(default)]
+    pub used_by_active: bool,
     pub id: String,
     pub name: String,
     pub host: String,
@@ -155,6 +157,8 @@ pub struct FieldKey {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FieldReading {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weather: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<crate::meter::FieldProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

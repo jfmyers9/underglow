@@ -89,7 +89,7 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
   return <div className="monitor field-monitor" data-simulated={!live}>
     <div className="line"><div><b>{signal.name}</b><small>{"example" in signal?"Web API":"Command"}</small></div>
       <div className="modes" role="group" aria-label={signal.name+" input"}>
-        <button aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>Live</button>
+        <button disabled={"offline" in signal && !!signal.offline} aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>Live</button>
         <button aria-pressed={!live} onClick={()=>live && set(sample.value??Math.round((min+max)/2))}>Simulate</button>
       </div>
     </div>

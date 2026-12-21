@@ -16,6 +16,7 @@ use underglow::color_scale::ColorScale;
 use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
 
 const HISTORY: usize = 40;
+const BERLIN_EXAMPLE: &str = "example:berlin";
 pub type Stops = [[u8; 3]; 3];
 
 #[derive(Deserialize)]
@@ -308,6 +309,7 @@ impl From<&FieldSignal> for FieldSettings {
 }
 #[derive(Serialize)]
 struct FieldView {
+    offline: bool,
     example: bool,
     id: String,
     key: FieldKey,
@@ -442,6 +444,7 @@ impl Draft {
                 .doc
                 .fields_for(FieldProvider::Api)
                 .map(|s| FieldView {
+                    offline: s.connection_id == BERLIN_EXAMPLE,
                     example: self.examples.contains(&s.id),
                     id: s.id.clone(),
                     key: FieldKey {
@@ -524,11 +527,34 @@ impl Draft {
             Edit::AllLive => {
                 self.overrides.clear();
                 self.examples.clear();
+                self.restore_offline_example();
             }
             _ => return Ok(false),
         }
         self.generation += 1;
         Ok(true)
+    }
+
+    // Undo restores only the document. An unlinked starter has no live
+    // provider to refill its preview, so replay the bundled observation.
+    fn restore_offline_example(&mut self) {
+        for signal in self.doc.fields_for(FieldProvider::Api) {
+            if signal.connection_id != BERLIN_EXAMPLE || self.overrides.contains_key(&signal.id) {
+                continue;
+            }
+            let recording: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../tests/fixtures/open_meteo_current.json"
+            ))
+            .expect("bundled weather recording");
+            let value = Milli::parse_json(&recording["current"]["temperature_2m"].to_string())
+                .expect("bundled temperature")
+                .value;
+            self.examples.insert(signal.id.clone());
+            self.overrides.insert(
+                signal.id.clone(),
+                ReadingSample::Field(FieldSample::Ready(value)),
+            );
+        }
     }
 
     fn retain_compatible(&mut self, next: &SetupDocument) {
@@ -572,6 +598,12 @@ impl Draft {
         copy: Option<String>,
     ) -> Result<(SaveMode, SetupDocument), String> {
         let mut doc = self.doc.clone();
+        if doc
+            .fields_for(FieldProvider::Api)
+            .any(|s| s.connection_id == BERLIN_EXAMPLE)
+        {
+            return Err("Link the Berlin example to a saved weather field before saving.".into());
+        }
         let mode = if let Some(name) = copy {
             doc.id = blank().id;
             doc.name = name.trim().into();
@@ -819,6 +851,9 @@ impl Draft {
         }
         self.group = group;
         self.doc = doc;
+        if matches!(edit, Edit::Undo | Edit::TemperatureWash { .. }) {
+            self.restore_offline_example();
+        }
         self.generation += 1;
     }
 }

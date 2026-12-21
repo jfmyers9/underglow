@@ -1,18 +1,19 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState} from "react";
 import {Credit} from "./ApiBuilder";
-import {cadence, count, friendly, pathName, type Details, type Form, type List, type Source} from "./apiSources";
+import {weatherChoice,cadence, count, friendly, pathName, type Details, type Form, type List, type Source} from "./apiSources";
 
 type Props={
   choose?:(field:Details["fields"][number])=>void;
   inDraft:number;
+  wash?:(field:Details["fields"][number])=>Promise<boolean>;
   dashboard?:(fields:Details["fields"])=>Promise<boolean>;
   dirty:boolean;configure:boolean;
   source:Source; generation:string; list:List; duplicate:(form:Form)=>void;
   update:(list:List,deleted:boolean)=>void; refresh:()=>void;
 };
 
-export function ApiSourceDetail({dashboard,dirty,configure,choose,inDraft,source,generation,list,duplicate,update,refresh}:Props) {
+export function ApiSourceDetail({wash,dashboard,dirty,configure,choose,inDraft,source,generation,list,duplicate,update,refresh}:Props) {
   const [details,setDetails]=useState<Details>();
   const [error,fail]=useState("");
   const [confirm,setConfirm]=useState<"enable"|"delete">();
@@ -40,6 +41,7 @@ export function ApiSourceDetail({dashboard,dirty,configure,choose,inDraft,source
     } catch(e){fail(String(e));}
     finally {setBusy(false);setConfirm(undefined);}
   }
+  const temperature=details && weatherChoice(source,details);
   const weather=source.weather && details && dashboard?
     ["Temperature","Humidity","Precipitation"].flatMap(name=>details.fields.filter(f=>friendly(f)===name && f.unit)):[];
   return <div className="api-work">
@@ -52,6 +54,16 @@ export function ApiSourceDetail({dashboard,dirty,configure,choose,inDraft,source
       {error && <div className="line"><p className="invalid" role="alert">{error}</p>
         <button onClick={()=>{fail("");refresh();}}>Refresh</button></div>}
       {details && <>
+        {temperature && wash && <div className="api-note">
+          <h3>Temperature wash</h3>
+          <p>{temperature.location} · {temperature.field.unit} · Entire keyboard</p>
+          <p>{enabled?"Uses live weather.":"Updates are off. You can still simulate a reading."}
+            {dirty?" Replaces your unsaved draft. Undo restores it.":" Starts a new draft."}</p>
+          <button className="primary" disabled={busy || !!confirm} onClick={async()=>{
+            setBusy(true);
+            if(!await wash(temperature.field)){setBusy(false);fail("Could not create the temperature wash. Check your draft and retry.");}
+          }}>Create temperature wash</button>
+        </div>}
         {weather.length===3 && dashboard && <div className="api-note">
           <h3>Weather dashboard</h3>
           <p>Temperature on F1–F12, humidity on 1–0 and precipitation on the arrows.</p>
@@ -93,12 +105,12 @@ export function ApiSourceDetail({dashboard,dirty,configure,choose,inDraft,source
     </div>
     {confirm?<div className="api-confirm">
       <b>{confirm==="enable"?"Allow background requests?":"Delete "+name+"?"}</b>
-      <p>{confirm==="enable"?"When a live meter needs data, the engine can contact "+host+" every "+cadence(seconds)+", even with Studio closed. Up to "+Math.ceil(86400/seconds)+" scheduled requests per day, plus tests and retries. Disable updates here at any time.":
+      <p>{confirm==="enable"?"When a live layer needs data, the engine can contact "+host+" every "+cadence(seconds)+", even with Studio closed. Up to "+Math.ceil(86400/seconds)+" scheduled requests per day, plus tests and retries. Disable updates here at any time.":
         "This permanently removes the local connection and its selected fields."}</p>
       <div className="api-footer"><button disabled={busy} onClick={()=>setConfirm(undefined)}>Cancel</button>
         <button className="primary" disabled={busy} onClick={()=>change(confirm)}>{confirm==="enable"?"Allow live updates":"Delete permanently"}</button></div>
     </div>:<div className="api-footer">
-      <small>{enabled?"Requests run only while a meter needs data.":"Testing and saving do not start polling."}</small>
+      <small>{enabled?"Requests run only while a layer needs data.":"Testing and saving do not start polling."}</small>
       {enabled?<button disabled={busy} onClick={()=>change("disable")}>Disable live updates</button>:
         <button className="primary" disabled={busy||!details} onClick={()=>setConfirm("enable")}>Enable live updates</button>}
     </div>}

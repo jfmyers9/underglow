@@ -4,6 +4,7 @@ import { hex, ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft"
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
+import { TemperatureWash } from "./TemperatureWash";
 import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
 import { type ApiSignal, type CommandSignal } from "./draft";
@@ -13,12 +14,12 @@ import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
 type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
-type Modal = "new" | "sources" | "discard" | "load" | null;
+type Modal = "wash" | "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
   const [modal, setModal] = useState<Modal>(null);
-  const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean }>({});
+  const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean; wash?:boolean }>({});
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
   const visualization = layer?.visualization;
@@ -76,6 +77,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const offline=draft.api_signals.find(s=>s.offline);
   const idle = idleBatteryLayers(draft, samples);
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
     ". Idle until available · " + idle.map(l => l.name).join(", ") : "";
@@ -83,7 +85,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     const s=draft.api_signals.find(s=>layerSignal(l)===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
     const reading=readings.find(r=>r.provider!=="command" && r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
-    return reading && reading.health!=="warming" && reading.health!=="ready"?[l.name+" · "+apiSample(s).status]:[];
+    return reading && reading.health!=="warming" && reading.health!=="ready"?
+      [{id:s.id,label:l.name+" · "+apiSample(s).status}]:[];
   });
   const idleCommands=draft.layers.flatMap(l=>{
     const s=draft.command_signals.find(s=>layerSignal(l)===s.id);
@@ -109,11 +112,14 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <SetupActions repair={id=>sources(id)} draft={draft} edit={edit} active={active} output={output} engine={engine}
         changed={changed} batteryWarning={warning}/>
     </div>
-    {!!overrides.length && <div className="preview-banner">
+    {offline ? <div className="preview-banner">
+      <span>Berlin example · Preview only</span>
+      <button className="link" onClick={()=>sources(offline.id)}>Link weather to save</button>
+    </div> : !!overrides.length && <div className="preview-banner">
       <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} using example or simulated values</span>
       <button className="link" disabled={loading} onClick={() => edit({kind:"all-live"})}>Return all to Live</button>
     </div>}
-    {issue && modal !== "sources" && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
+    {issue && modal !== "sources" && modal !== "wash" && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
     {changed && <div className="banner">The engine changed. Your draft is intact.
       <button onClick={() => draft.dirty ? setModal("load") : edit({kind:"load"})}>Load active</button></div>}
     <div className="workspace" inert={loading}>
@@ -182,7 +188,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {idleCommands.map(c=><p className="context" key={c.key} role="status">
           {c.layer} · {c.status} <button className="link" onClick={()=>sources(c.id)}>Review signal</button>
         </p>)}
-        {!!idleApi.length && <p className="context" role="status">Idle API layers · {idleApi.join(" / ")}</p>}
+        {!!idleApi.length && <p className="context" role="status">Idle API layers · {idleApi.map(s=>s.label).join(" / ")} <button className="link"
+          onClick={()=>sources(idleApi.find(s=>s.id===field?.id)?.id??idleApi[0].id)}>Review in Sources</button></p>}
         {warning && <p className="context" role="status">{warning}</p>}
         {draft.layers.some(l => !l.visualization) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
@@ -253,6 +260,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             </span>;
           })}
         </button>
+        <button className="starter" onClick={()=>{setError("");setModal("wash");}}>
+          <b>Temperature wash</b><span className="wash-strip" aria-hidden="true"/>
+          <small>Color the entire keyboard with live weather or try Berlin offline.</small>
+        </button>
         {output?.apiSources && <button className="starter" onClick={()=>{setPicker({weather:true});setModal("sources");}}>
           <b>Weather dashboard</b><small>Connect Open-Meteo for temperature, humidity and precipitation. Review before replacing your draft.</small>
         </button>}
@@ -263,7 +274,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources key={generation} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "wash" && <TemperatureWash draft={draft} close={close} edit={edit} error={error}
+      generation={output?.apiSources && output.apiReadings ? generation : null}
+      setup={()=>{setPicker({weather:true,wash:true});setModal("sources");}}/>}
+    {modal === "sources" && <Sources key={generation} wash={picker.wash} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>
