@@ -63,18 +63,23 @@ pub enum ReadingSample {
 }
 
 impl ReadingSample {
-    pub(super) fn parts(self) -> (Health, Option<i64>) {
+    pub fn health(self) -> Health {
         match self {
-            Self::System(sample) => (sample.health(), sample.value_bp().map(i64::from)),
-            Self::Field(FieldSample::Ready(value)) => (Health::Ready, Some(value.get())),
-            Self::Field(FieldSample::Warming) => (Health::Warming, None),
-            Self::Field(FieldSample::Stale) => (Health::Stale, None),
-            Self::Field(FieldSample::Unavailable(_)) => (Health::Unavailable, None),
+            Self::System(sample) => sample.health(),
+            Self::Field(FieldSample::Ready(_)) => Health::Ready,
+            Self::Field(FieldSample::Warming) => Health::Warming,
+            Self::Field(FieldSample::Stale) => Health::Stale,
+            Self::Field(FieldSample::Unavailable(_)) => Health::Unavailable,
         }
     }
 
-    pub(crate) fn is_ready(self) -> bool {
-        self.parts().0 == Health::Ready
+    /// Raw thousandths of the displayed unit, independent of any meter range.
+    pub fn value_milli(self) -> Option<Milli> {
+        match self {
+            Self::System(sample) => sample.value_bp().map(Milli::from_basis_points),
+            Self::Field(FieldSample::Ready(value)) => Some(value),
+            Self::Field(_) => None,
+        }
     }
 }
 
@@ -233,7 +238,7 @@ impl Readings {
     }
 
     pub fn is_ready(&self, slot: SignalSlot) -> bool {
-        self.bindings[slot.0].sample(self).is_ready()
+        self.bindings[slot.0].sample(self).health() == Health::Ready
     }
 
     pub fn meter<'a>(

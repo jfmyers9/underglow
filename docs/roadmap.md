@@ -49,6 +49,10 @@ onboard profiles.
 
 ## Priorities and acceptance
 
+**Proposed Phase 10.** Start with a whole-keyboard temperature color scale
+that reuses a saved weather connection. Keep meters available as overlays.
+See the [visualization design and implementation plan](studio-phase-10-design.md).
+
 ### 1. Make the system dashboard easy to try and run
 
 Run the [first-use trial](studio-testing.md#first-use-trial) and lead with the

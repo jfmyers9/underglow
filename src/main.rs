@@ -65,6 +65,14 @@ enum Command {
     Engine(engine::EngineOptions),
     #[command(hide = true)]
     ApiDev(api_sources::Options),
+    /// Render the recorded Berlin temperature offline, without a keyboard.
+    #[command(hide = true)]
+    ColorScaleDev {
+        #[arg(long, value_enum, default_value_t = PreviewFormat::Ansi)]
+        format: PreviewFormat,
+        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
+        brightness: u8,
+    },
     /// Render one disk sample without a keyboard or persistent engine.
     #[command(hide = true)]
     DiskDev(command_sources::Options),
@@ -347,6 +355,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Engine(_)
         | Command::Mcp
         | Command::ApiDev(_)
+        | Command::ColorScaleDev { .. }
         | Command::DiskDev(_)
         | Command::SourceDev(_)
         | Command::Control(_)
@@ -371,6 +380,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::SourceDev(options) => command_sources::store::run(options)?,
         Command::DiskDev(options) => command_sources::run(options, interrupted)?,
         Command::ApiDev(options) => api_sources::run(options, &interrupted)?,
+        Command::ColorScaleDev { format, brightness } => {
+            api_sources::preview_color_scale(format, brightness)?
+        }
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
         Command::Control(options) => engine::control(options)?,
         Command::Mcp => unreachable!(),

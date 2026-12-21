@@ -298,6 +298,25 @@ compare those colors against the same reference frame, including the
 visible background. Custom units label values without converting them.
 For example, −3.5 °C is stored as −3500 thousandths and lights F1 only.
 
+### Replay the whole-keyboard temperature wash
+
+Run these commands from the repository root to preview the Rust color
+scale with the same Berlin recording. The preview reads the bundled
+temperature and unit offline. It leaves Studio, saved setups and keyboard
+lighting untouched.
+
+```sh
+cargo test --locked --test color_scale
+cargo run --locked --bin underglow -- color-scale-dev --format svg > target/temperature-wash.svg
+cargo run --locked --bin underglow -- color-scale-dev --format json --brightness 180
+```
+
+Open `target/temperature-wash.svg` to see the 80HE matrix. At 4.8 °C,
+all six rows of 17 positions should be teal (`#2FD7CB` at full brightness,
+`#21978F` at 180). The renderer tests also check that the four padding
+columns per SDK row stay black and a half-full CPU meter covers only
+F1–F6 of the wash. Omit `--format` for a terminal preview.
+
 ## Record a test result
 
 Mark each item pass, fail or untested. Include observed and expected values

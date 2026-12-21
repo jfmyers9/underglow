@@ -7,6 +7,7 @@ use super::{
     *,
 };
 use crate::ownership::Error as AppError;
+use crate::preview::{self, PreviewFormat};
 use clap::{Args, Subcommand};
 use std::{
     fs::File,
@@ -18,6 +19,58 @@ use std::{
     },
     time::Instant,
 };
+
+/// Replay only the bundled observation. Use the weather field and unit checks
+/// directly, without making a historical recording eligible for live polling.
+pub fn preview_color_scale(
+    format: PreviewFormat,
+    brightness: u8,
+) -> std::result::Result<(), AppError> {
+    use fields::Segment::Key;
+    use underglow::{
+        color_scale::{ColorScale, TemperatureUnit},
+        compositor::KeyMask,
+        layout::KeyboardLayout,
+        meter::{FieldSample, ReadingSample},
+    };
+
+    let draft: Draft = serde_json::from_str(include_str!("../../examples/api-weather.json"))?;
+    draft.validate()?;
+    let selection = draft
+        .fields
+        .iter()
+        .find(|field| {
+            matches!(field.path.as_slice(), [Key { key: group }, Key { key: name }]
+            if group == "current" && name == "temperature_2m")
+        })
+        .ok_or(Error::Definition)?;
+    let label = &selection.unit.as_ref().ok_or(Error::Definition)?.expected;
+    let unit = match label.as_str() {
+        "°C" => TemperatureUnit::Celsius,
+        "°F" => TemperatureUnit::Fahrenheit,
+        _ => return Err(Error::Definition.into()),
+    };
+    let observation = studio::fixture(&draft.request)?;
+    let sample = observation.sample(selection, true);
+    let FieldSample::Ready(value) = sample else {
+        return Err("recorded temperature missing or incompatible".into());
+    };
+    let info = preview::preview_device();
+    let layout = KeyboardLayout::for_device(&info);
+    let frame = ColorScale::temperature(unit).render(
+        ReadingSample::Field(sample),
+        &layout,
+        &KeyMask::Whole,
+        brightness,
+    );
+    let sign = if value.get() < 0 { "-" } else { "" };
+    let magnitude = value.get().unsigned_abs();
+    let decimal = format!("{sign}{}.{:03}", magnitude / 1000, magnitude % 1000);
+    let temperature = decimal.trim_end_matches('0').trim_end_matches('.');
+    eprintln!("Recorded Berlin temperature · {temperature} {label} · Open-Meteo");
+    preview::print_frames(&info, &layout, &[frame], format);
+    Ok(())
+}
 
 #[derive(Args, Debug)]
 pub struct Options {

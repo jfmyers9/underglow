@@ -4,6 +4,7 @@ pub mod automation;
 pub mod binding_repair;
 pub mod capability_manifest;
 pub mod catalog;
+pub mod color_scale;
 pub mod compositor;
 pub mod connection_registry;
 #[cfg(unix)]

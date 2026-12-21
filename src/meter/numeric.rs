@@ -15,6 +15,11 @@ pub struct ParsedMilli {
 impl Milli {
     pub const LIMIT: i64 = 1_000_000_000_000;
 
+    /// Basis points are hundredths of a percent. Even u16::MAX fits exactly.
+    pub(super) fn from_basis_points(bp: u16) -> Self {
+        Self(i64::from(bp) * 10)
+    }
+
     pub fn new(scaled: i64) -> Result<Self, &'static str> {
         if !(-Self::LIMIT..=Self::LIMIT).contains(&scaled) {
             return Err("measurement exceeds one billion units");

@@ -227,11 +227,12 @@ impl<'a> MeterReading<'a> {
         sample: ReadingSample,
         coordinates: &'a [MatrixCoord],
     ) -> Self {
-        let (health, raw) = sample.parts();
+        // Meter ranges and serialized readings retain their native precision.
         let (value_bp, value_milli) = match sample {
             ReadingSample::System(sample) => (sample.value_bp(), None),
-            ReadingSample::Field(_) => (None, raw),
+            ReadingSample::Field(_) => (None, sample.value_milli().map(Milli::get)),
         };
+        let raw = value_bp.map(i64::from).or(value_milli);
         let span = i128::from(signal.max) - i128::from(signal.min);
         let offset =
             raw.map(|v| i128::from(v.clamp(signal.min, signal.max)) - i128::from(signal.min));
@@ -240,7 +241,7 @@ impl<'a> MeterReading<'a> {
             signal_id: &signal.id,
             signal_name: &signal.name,
             provider: signal.provider,
-            health,
+            health: sample.health(),
             value_bp,
             value_milli,
             unit: signal.unit.as_deref(),

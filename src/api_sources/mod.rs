@@ -10,7 +10,7 @@ mod store;
 mod transport;
 
 use fields::{Document, Path};
-pub use harness::{Options, run};
+pub use harness::{Options, preview_color_scale, run};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
