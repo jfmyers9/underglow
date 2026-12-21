@@ -61,43 +61,50 @@ pub fn cases(brightness: u8) -> impl Iterator<Item = Case> {
             sample: samples[ROWS.iter().position(|&(_, m)| m == metric).unwrap()],
             ..Default::default()
         });
-        let mut expected = Frame::black();
-        for key in KeyboardLayout::for_device(&DeviceInfo::synthetic_80he()).keys() {
-            expected.set_coord(key.coord, Color::new(37, 49, 71).scale(brightness));
-        }
-        let ram = [
-            [56, 189, 248],
-            [65, 169, 246],
-            [75, 150, 244],
-            [84, 131, 243],
-            [94, 111, 241],
-            [106, 100, 241],
-            [122, 96, 243],
-            [137, 92, 244],
-            [152, 88, 245],
-            [168, 85, 247],
-        ];
-        let arrows = [
-            (4, 15, [239, 68, 68]),
-            (5, 14, [243, 128, 30]),
-            (5, 15, [174, 171, 38]),
-            (5, 16, [34, 197, 94]),
-        ];
-        for (i, &[r, g, b]) in RAMP.iter().take(counts[0]).enumerate() {
-            expected.set(0, i + 1, Color::new(r, g, b).scale(brightness));
-        }
-        for (i, &[r, g, b]) in ram.iter().take(counts[1]).enumerate() {
-            expected.set(1, i + 1, Color::new(r, g, b).scale(brightness));
-        }
-        for &(row, col, [r, g, b]) in arrows.iter().take(counts[2]) {
-            expected.set(row, col, Color::new(r, g, b).scale(brightness));
-        }
         Case {
             snapshot,
             counts,
-            expected,
+            expected: expected_frame(brightness, counts),
         }
     })
+}
+
+#[path = "weather.rs"]
+pub mod weather;
+
+pub fn expected_frame(brightness: u8, counts: [usize; 3]) -> Frame {
+    let mut expected = Frame::black();
+    for key in KeyboardLayout::for_device(&DeviceInfo::synthetic_80he()).keys() {
+        expected.set_coord(key.coord, Color::new(37, 49, 71).scale(brightness));
+    }
+    let ram = [
+        [56, 189, 248],
+        [65, 169, 246],
+        [75, 150, 244],
+        [84, 131, 243],
+        [94, 111, 241],
+        [106, 100, 241],
+        [122, 96, 243],
+        [137, 92, 244],
+        [152, 88, 245],
+        [168, 85, 247],
+    ];
+    let arrows = [
+        (4, 15, [239, 68, 68]),
+        (5, 14, [243, 128, 30]),
+        (5, 15, [174, 171, 38]),
+        (5, 16, [34, 197, 94]),
+    ];
+    for (i, &[r, g, b]) in RAMP.iter().take(counts[0]).enumerate() {
+        expected.set(0, i + 1, Color::new(r, g, b).scale(brightness));
+    }
+    for (i, &[r, g, b]) in ram.iter().take(counts[1]).enumerate() {
+        expected.set(1, i + 1, Color::new(r, g, b).scale(brightness));
+    }
+    for &(row, col, [r, g, b]) in arrows.iter().take(counts[2]) {
+        expected.set(row, col, Color::new(r, g, b).scale(brightness));
+    }
+    expected
 }
 
 pub const RAMP: [[u8; 3]; 12] = [

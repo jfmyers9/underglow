@@ -2,7 +2,13 @@
 use crate::key_targets::canonical_coord;
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame};
-use crate::setup::{Metric, MetricKind, SignalDefinition};
+use crate::setup::{Metric, MetricKind};
+
+mod numeric;
+mod readings;
+pub use numeric::{Milli, NumericRange, ParsedMilli};
+pub use readings::{FieldBatch, FieldSample, FieldSignal, ReadingKey, ReadingSample};
+pub(crate) use readings::{Readings, SignalSlot};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -201,6 +207,10 @@ pub struct MeterReading<'a> {
     pub signal_name: &'a str,
     pub health: Health,
     pub value_bp: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_milli: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<&'a str>,
     pub normalized_bp: Option<u16>,
     pub lit_count: usize,
     #[serde(skip)]
@@ -208,24 +218,30 @@ pub struct MeterReading<'a> {
 }
 
 impl<'a> MeterReading<'a> {
-    pub(crate) fn new(
-        signal: &'a SignalDefinition,
-        sample: MetricSample,
+    fn new(
+        signal: &'a readings::Binding,
+        sample: ReadingSample,
         coordinates: &'a [MatrixCoord],
     ) -> Self {
-        let span = u32::from(signal.max_bp - signal.min_bp);
-        let value = sample
-            .value_bp
-            .map(|raw| u32::from(raw.clamp(signal.min_bp, signal.max_bp) - signal.min_bp));
-        // Compute coverage from the exact fraction, never a rounded percentage.
+        let (health, raw) = sample.parts();
+        let (value_bp, value_milli) = match sample {
+            ReadingSample::System(sample) => (sample.value_bp(), None),
+            ReadingSample::Field(_) => (None, raw),
+        };
+        let span = i128::from(signal.max) - i128::from(signal.min);
+        let offset =
+            raw.map(|v| i128::from(v.clamp(signal.min, signal.max)) - i128::from(signal.min));
+        // Coverage uses the exact clamped fraction, never the display percentage.
         Self {
             signal_id: &signal.id,
             signal_name: &signal.name,
-            health: sample.health,
-            value_bp: sample.value_bp,
-            normalized_bp: value.map(|v| ((10_000 * v + span / 2) / span) as u16),
+            health,
+            value_bp,
+            value_milli,
+            unit: signal.unit.as_deref(),
+            normalized_bp: offset.map(|v| ((10_000 * v + span / 2) / span) as u16),
+            lit_count: offset.map_or(0, |v| (coordinates.len() as i128 * v / span) as usize),
             coordinates,
-            lit_count: value.map_or(0, |v| (coordinates.len() as u32 * v / span) as usize),
         }
     }
 

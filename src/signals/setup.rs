@@ -27,16 +27,28 @@ impl SetupProgram {
         sources: Option<SharedSources>,
         preview_fps: u32,
     ) -> Result<Self, String> {
-        Ok(Self {
-            runtime: CompiledSetup::compile(document)?,
-            sources: sources.unwrap_or_default(),
+        Ok(Self::from_runtime(
+            CompiledSetup::compile(document)?,
+            sources.unwrap_or_default(),
+            preview_fps,
+        ))
+    }
+
+    pub(crate) fn from_runtime(
+        runtime: CompiledSetup,
+        sources: SharedSources,
+        preview_fps: u32,
+    ) -> Self {
+        Self {
+            runtime,
+            sources,
             analog: None,
             started: None,
             previous: None,
             elapsed: Duration::ZERO,
             sources_available: false,
             preview_fps: preview_fps.max(1),
-        })
+        }
     }
 
     fn observe(&mut self, baseline: bool) {
@@ -127,7 +139,7 @@ impl SignalProgram for SetupProgram {
         }
         self.observe(false);
         let metrics = self.sources.metrics(self.runtime.requirements().metrics);
-        self.runtime.set_metric_snapshot(metrics);
+        self.sources.apply_readings(&mut self.runtime, metrics);
         Ok(())
     }
 

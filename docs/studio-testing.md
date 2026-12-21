@@ -121,6 +121,33 @@ device output. Get explicit approval before any physical activation.
 7. With lighting paused, select the original setup again. Verify the pilot
    settings are intact. Leave lighting paused unless you intend to resume.
 
+## Offline numeric signal tests
+
+Phase 8.1 accepts custom signals in memory. The existing setup formats and
+Studio sample protocol still carry system signals only. These tests need
+neither an API connection nor a keyboard.
+
+```sh
+cargo test --locked --lib meter::numeric
+cargo test --locked --test gradient_meter numeric::
+cargo test --locked --bin underglow studio_weather_
+cargo test --locked --manifest-path studio/src-tauri/Cargo.toml weather_host
+```
+
+The [Berlin fixture](../tests/fixtures/open_meteo_current.json) contains
+weather data by [Open-Meteo](https://open-meteo.com/), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It retains the
+current readings and units from the [forecast response](https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m,relative_humidity_2m,precipitation&timezone=UTC)
+for 52.52° N, 13.41° E at 2026-12-21 02:45 UTC. Other metadata was removed.
+Additional boundary cases are synthetic.
+
+The recorded 4.8 °C lights F1–F4 on a −10 to 30 °C scale, 95% humidity
+lights 1–9, and 0 mm leaves the arrows transparent. A simultaneous 50%
+CPU reading lights A and S. The renderer, control preview and Studio host
+compare those colors against the same reference frame, including the
+visible background. Custom units label values without converting them.
+For example, −3.5 °C is stored as −3500 thousandths and lights F1 only.
+
 ## Record a test result
 
 Mark each item pass, fail or untested. Include observed and expected values

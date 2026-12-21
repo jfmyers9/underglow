@@ -9,7 +9,10 @@ use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
-use crate::meter::{MeterReading, MetricSample, MetricSet, MetricSnapshot};
+use crate::meter::{
+    FieldBatch, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot, ReadingSample,
+    Readings, SignalSlot,
+};
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
@@ -34,8 +37,7 @@ enum Simulation {
 struct CompiledLayer {
     transition: FrameTransition,
     definition: Layer,
-    signal: Option<crate::setup::SignalDefinition>,
-    preview_sample: Option<MetricSample>,
+    signal: Option<SignalSlot>,
     coordinates: Vec<MatrixCoord>,
     zones: Vec<Zone>,
     simulation: Simulation,
@@ -64,7 +66,7 @@ pub struct CompiledSetup {
     conditions: AutomationRuntime,
     requirements: Requirements,
     input_available: bool,
-    metrics: MetricSnapshot,
+    readings: Readings,
 }
 
 /// Cached evaluator evidence, including appearances that lost internal priority.
@@ -152,7 +154,7 @@ impl CompiledSetup {
                 }));
                 LayerInspection {
                     definition,
-                    meter: layer.meter(&self.metrics),
+                    meter: layer.meter(&self.readings),
                     covers: false,
                     target_mask: layer.target_mask(ctx),
                     conditions,
@@ -163,7 +165,17 @@ impl CompiledSetup {
 
     /// Validates all data and resource conflicts before any live acquisition.
     pub fn compile(document: &SetupDocument) -> Result<Self, String> {
-        document.validate()?;
+        Self::compile_with_fields(document, &[])
+    }
+
+    /// Supply additional numeric definitions in memory, without extending
+    /// persisted setup versions or granting access to a connection.
+    pub fn compile_with_fields(
+        document: &SetupDocument,
+        fields: &[FieldSignal],
+    ) -> Result<Self, String> {
+        document.validate_with_fields(fields)?;
+        let mut readings = Readings::default();
         let mut requirements = Requirements::default();
         let mut analog_count = 0;
         let mut conditions = AutomationConfig::default();
@@ -175,21 +187,11 @@ impl CompiledSetup {
         let mut layers = Vec::new();
         for definition in &document.layers {
             let signal = match &definition.renderer {
-                Renderer::GradientMeter { signal_id, .. } => Some(
-                    document
-                        .signals
-                        .iter()
-                        .find(|s| s.id == *signal_id)
-                        .expect("validated signal")
-                        .clone(),
-                ),
+                Renderer::GradientMeter { signal_id, .. } => {
+                    Some(readings.bind(signal_id, &mut requirements.metrics, document, fields))
+                }
                 _ => None,
             };
-            if definition.enabled
-                && let Some(signal) = &signal
-            {
-                requirements.metrics.insert(signal.metric);
-            }
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -246,7 +248,6 @@ impl CompiledSetup {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
                 signal,
-                preview_sample: None,
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -267,29 +268,44 @@ impl CompiledSetup {
             conditions: AutomationRuntime::new(conditions)?.configured_event_durations(),
             requirements,
             input_available: true,
-            metrics: MetricSnapshot::default(),
+            readings,
         })
     }
 
     /// Install after observing the current tick. Replace the whole frame so
     /// omitted metrics cannot keep a previous value.
     pub fn set_metric_snapshot(&mut self, metrics: MetricSnapshot) {
-        self.metrics = metrics;
+        self.set_readings(metrics, |_| None);
     }
 
-    /// Replace private preview inputs by signal ID. All linked meters see the
-    /// same raw value, while other signals keep using the provider snapshot.
+    /// Read each demanded connection cache once. This callback must not do I/O.
+    pub fn set_readings(
+        &mut self,
+        metrics: MetricSnapshot,
+        read: impl FnMut(&str) -> Option<FieldBatch>,
+    ) {
+        self.readings.capture(metrics, read);
+    }
+
     pub fn set_preview_samples(&mut self, mut lookup: impl FnMut(&str) -> Option<MetricSample>) {
-        for layer in &mut self.layers {
-            layer.preview_sample = layer.signal.as_ref().and_then(|signal| lookup(&signal.id));
-        }
+        self.set_preview_readings(|id| lookup(id).map(ReadingSample::System));
+    }
+
+    /// Replace private preview inputs by signal ID before normalization.
+    pub fn set_preview_readings(&mut self, lookup: impl FnMut(&str) -> Option<ReadingSample>) {
+        self.readings.set_preview(lookup);
+    }
+
+    /// Sequence and receipt age shared by all fields in the captured batch.
+    pub fn field_publication(&self, connection_id: &str) -> Option<(u64, Duration)> {
+        self.readings.publication(connection_id)
     }
 
     pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
         self.layers
             .iter()
             .find(|layer| layer.definition.id == layer_id)?
-            .meter(&self.metrics)
+            .meter(&self.readings)
     }
 
     pub fn requirements(&self) -> Requirements {
@@ -360,9 +376,11 @@ impl CompiledSetup {
             }
         }
         candidate.input_available = self.input_available;
-        candidate.metrics = self
-            .metrics
-            .retained(self.requirements.metrics, candidate.requirements.metrics);
+        candidate.readings.retain_from(
+            &self.readings,
+            self.requirements.metrics,
+            candidate.requirements.metrics,
+        );
         *self = candidate;
     }
 
@@ -390,7 +408,7 @@ impl CompiledSetup {
         if now < self.conditions.observed_at() {
             return;
         }
-        self.metrics.advance(now - self.conditions.observed_at());
+        self.readings.advance(now - self.conditions.observed_at());
         self.conditions.observe(snapshot, events, now);
         for layer in &mut self.layers {
             layer.variant_conditions.observe(snapshot, events, now);
@@ -537,7 +555,7 @@ impl CompiledSetup {
                 ctx,
                 appearance.elapsed.unwrap_or(elapsed),
                 &mask,
-                layer.meter(&self.metrics),
+                layer.meter(&self.readings),
             );
             layer
                 .transition
@@ -561,7 +579,7 @@ impl CompiledSetup {
             .layers
             .iter()
             .find(|layer| layer.definition.id == layer_id)?;
-        if !layer.has_sample(&self.metrics) {
+        if !layer.has_sample(&self.readings) {
             return None;
         }
         let (appearance, simulation) = layer.appearance(&self.conditions)?;
@@ -645,7 +663,7 @@ impl CompiledSetup {
             .enumerate()
             .filter_map(|(index, layer)| {
                 let (appearance, simulation) = layer.appearance(&self.conditions)?;
-                if !layer.has_sample(&self.metrics)
+                if !layer.has_sample(&self.readings)
                     || (!self.input_available && !matches!(simulation, Simulation::None))
                 {
                     return None;
@@ -669,7 +687,7 @@ impl CompiledSetup {
                                 ctx,
                                 appearance.elapsed.unwrap_or(elapsed),
                                 &mask,
-                                layer.meter(&self.metrics),
+                                layer.meter(&self.readings),
                             )
                         }),
                     mask,
@@ -682,25 +700,13 @@ impl CompiledSetup {
 }
 
 impl CompiledLayer {
-    fn sample(&self, metrics: &MetricSnapshot, metric: crate::setup::Metric) -> MetricSample {
-        self.preview_sample
-            .unwrap_or_else(|| metrics.get(metric).sample)
+    fn has_sample(&self, readings: &Readings) -> bool {
+        self.signal.is_none_or(|slot| readings.is_ready(slot))
     }
 
-    fn has_sample(&self, metrics: &MetricSnapshot) -> bool {
+    fn meter<'a>(&'a self, readings: &'a Readings) -> Option<MeterReading<'a>> {
         self.signal
-            .as_ref()
-            .is_none_or(|signal| self.sample(metrics, signal.metric).is_ready())
-    }
-
-    fn meter(&self, metrics: &MetricSnapshot) -> Option<MeterReading<'_>> {
-        self.signal.as_ref().map(|signal| {
-            MeterReading::new(
-                signal,
-                self.sample(metrics, signal.metric),
-                &self.coordinates,
-            )
-        })
+            .map(|slot| readings.meter(slot, &self.coordinates))
     }
 
     fn input_appearance(&self, id: &str) -> bool {

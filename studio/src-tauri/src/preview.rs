@@ -141,6 +141,16 @@ impl Editor {
         values: Values,
         brightness: u8,
     ) -> Result<PreviewFrame, String> {
+        self.frame_with_fields(generation, values, brightness, |_| None)
+    }
+
+    fn frame_with_fields(
+        &mut self,
+        generation: String,
+        values: Values,
+        brightness: u8,
+        read: impl FnMut(&str) -> Option<underglow::meter::FieldBatch>,
+    ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
         let cpu = values.cpu.map(MetricSample::ready).transpose()?;
         let memory = values.memory.map(MetricSample::ready).transpose()?;
@@ -162,7 +172,7 @@ impl Editor {
                 ..Default::default()
             }
         });
-        self.runtime.set_metric_snapshot(snapshot);
+        self.runtime.set_readings(snapshot, read);
         let elapsed = self.start.elapsed();
         let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
         self.previous = elapsed;
@@ -456,6 +466,36 @@ mod tests {
                 255,
             )
             .unwrap()
+    }
+
+    #[test]
+    fn weather_host_matches_reference_pixels_with_cpu() {
+        use dashboard::weather;
+        let mut editor = Editor::new().unwrap();
+        let (doc, fields) = weather::mixed();
+        editor.install(CompiledSetup::compile_with_fields(&doc, &fields).unwrap());
+        editor.draft.doc = doc;
+        for case in weather::cases(128) {
+            let frame = editor
+                .frame_with_fields(
+                    editor.draft.view().generation,
+                    Values {
+                        cpu: Some(5000),
+                        ..Default::default()
+                    },
+                    128,
+                    |id| case.provider.read(id),
+                )
+                .unwrap();
+            assert_eq!(case.provider.reads(), 1);
+            for (id, count) in weather::IDS.into_iter().zip(case.counts) {
+                assert_eq!(frame.meters[id].lit, count);
+            }
+            for ((name, coord), rgb) in editor.keys.iter().zip(frame.rgb) {
+                let c = case.expected.get_coord(*coord);
+                assert_eq!(rgb, [c.red, c.green, c.blue], "{name}");
+            }
+        }
     }
 
     #[test]

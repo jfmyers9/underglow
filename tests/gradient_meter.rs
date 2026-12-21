@@ -510,3 +510,280 @@ fn schema_depends_on_every_definition_even_without_active_consumers() {
     assert_eq!(doc.minimum_schema_version(), 1);
     assert!(doc.validate().is_err());
 }
+
+mod numeric {
+    use super::dashboard::weather::{self, Provider};
+    use super::*;
+    use std::sync::Arc;
+    use underglow::meter::{FieldSample, Milli, NumericRange, ReadingSample, UnavailableReason};
+
+    fn ready(value: i64) -> FieldSample {
+        FieldSample::Ready(Milli::new(value).unwrap())
+    }
+
+    fn range(min: i64, max: i64) -> NumericRange {
+        NumericRange::new(Milli::new(min).unwrap(), Milli::new(max).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn weather_and_cpu_match_every_cell_including_gaps_and_lower_layers() {
+        let (doc, fields) = weather::mixed();
+        let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
+        for brightness in [128, 255] {
+            with_context(brightness, |ctx| {
+                runtime.validate_device(ctx.info).unwrap();
+                for case in weather::cases(brightness) {
+                    runtime.set_readings(cpu(MetricSample::ready(5000).unwrap()), |id| {
+                        case.provider.read(id)
+                    });
+                    assert_eq!(
+                        runtime.render(ctx, Duration::ZERO).as_bytes(),
+                        case.expected.as_bytes()
+                    );
+                    // Inspect raw per-layer alpha before compositing, including
+                    // matrix gaps, Escape and the key to the right of F12.
+                    let layers = runtime.composition(ctx, Duration::ZERO);
+                    let [temperature, humidity, rain] = case.counts;
+                    let arrows = [(4, 15), (5, 14), (5, 15), (5, 16)];
+                    for row in 0..underglow::render::MAX_ROWS {
+                        for col in 0..underglow::render::MAX_COLUMNS {
+                            let covered = [
+                                row == 0 && (1..=temperature).contains(&col),
+                                row == 1 && (1..=humidity).contains(&col),
+                                arrows[..rain].contains(&(row, col)),
+                            ];
+                            for (layer, lit) in layers[1..4].iter().zip(covered) {
+                                assert_eq!(
+                                    layer.frame.alpha(row, col),
+                                    if lit { 255 } else { 0 },
+                                    "({row},{col})"
+                                );
+                            }
+                        }
+                    }
+                    for (field, count) in fields.iter().zip(case.counts) {
+                        let reading = runtime.meter_reading(&field.id).unwrap();
+                        let FieldSample::Ready(raw) = case.provider.batch.fields[&field.field_id]
+                        else {
+                            unreachable!()
+                        };
+                        assert_eq!(reading.health, Health::Ready);
+                        assert_eq!(reading.value_milli, Some(raw.get()));
+                        assert_eq!(reading.unit, Some(field.unit.as_str()));
+                        assert_eq!(reading.value_bp, None);
+                        assert_eq!(reading.lit_count, count);
+                        if raw.get() == 99999 {
+                            assert_eq!(reading.normalized_bp, Some(10000));
+                            assert_eq!(reading.lit_count, 9);
+                        }
+                    }
+                    assert_eq!(case.provider.reads(), 1);
+                    assert_eq!(
+                        json!(runtime.meter_reading("cpu").unwrap()),
+                        json!({
+                            "signal_id":"load", "signal_name":"CPU usage", "health":"ready",
+                            "value_bp":5000, "normalized_bp":5000, "lit_count":2
+                        })
+                    );
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn one_receipt_supports_two_ranges_and_simulation_by_signal() {
+        let (mut doc, mut fields) = weather::mixed();
+        let mut second = fields[0].clone();
+        second.id = "warm".into();
+        second.range = range(0, 40000);
+        fields.push(second);
+        let mut duplicate = doc.layers[1].clone();
+        duplicate.id = "copy".into();
+        doc.layers.push(duplicate.clone());
+        duplicate.id = "warm".into();
+        let Renderer::GradientMeter { signal_id, .. } = &mut duplicate.renderer else {
+            unreachable!()
+        };
+        *signal_id = "warm".into();
+        doc.layers.push(duplicate);
+        let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
+        let provider = Provider::new([10000, 0, 0]);
+        runtime.set_readings(Default::default(), |id| provider.read(id));
+        let check = |rt: &CompiledSetup, expected| {
+            for id in ["temperature", "copy"] {
+                assert_eq!(rt.meter_reading(id).unwrap().normalized_bp, Some(expected));
+            }
+            assert_eq!(rt.meter_reading("warm").unwrap().normalized_bp, Some(2500));
+        };
+        check(&runtime, 5000);
+        let mut lookups = 0;
+        runtime.set_preview_readings(|id| {
+            (id == "temperature").then(|| {
+                lookups += 1;
+                ReadingSample::Field(ready(-5000))
+            })
+        });
+        assert_eq!(lookups, 1);
+        check(&runtime, 1250);
+        runtime.set_preview_readings(|_| None);
+        check(&runtime, 5000);
+        assert_eq!(provider.reads(), 1);
+    }
+
+    #[test]
+    fn new_publications_replace_missing_or_invalid_siblings_and_expire_together() {
+        let (doc, fields) = weather::mixed();
+        let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
+        let mut provider = Provider::new([10000, 95000, 500]);
+        runtime.set_readings(Default::default(), |id| provider.read(id));
+        provider.batch.sequence += 1;
+        provider.batch.age = Duration::from_secs(899);
+        let data = Arc::make_mut(&mut provider.batch.fields);
+        data.remove("relative_humidity_2m");
+        data.insert("temperature_2m".into(), ready(0));
+        runtime.set_readings(Default::default(), |id| provider.read(id));
+        assert_eq!(
+            runtime.field_publication("berlin"),
+            Some((2, Duration::from_secs(899)))
+        );
+        let temp = runtime.meter_reading("temperature").unwrap();
+        assert_eq!(
+            (temp.value_milli, temp.normalized_bp),
+            (Some(0), Some(2500))
+        );
+        assert_eq!(
+            runtime.meter_reading("humidity").unwrap().health,
+            Health::Unavailable
+        );
+        assert_eq!(runtime.meter_reading("rain").unwrap().lit_count, 1);
+        let registry = Registry::default();
+        runtime.observe(
+            &registry.snapshot(),
+            &registry.events_since(0),
+            Duration::from_secs(1),
+        );
+        for id in ["temperature", "rain"] {
+            let reading = runtime.meter_reading(id).unwrap();
+            assert_eq!(reading.health, Health::Stale);
+            assert_eq!(reading.value_milli, None);
+            assert_eq!(reading.lit_count, 0);
+        }
+        provider.batch.sequence += 1;
+        provider.batch.age = Duration::ZERO;
+        let data = Arc::make_mut(&mut provider.batch.fields);
+        data.insert("relative_humidity_2m".into(), ready(0));
+        data.insert(
+            "precipitation".into(),
+            FieldSample::Unavailable(UnavailableReason::IncompatibleUnits),
+        );
+        runtime.set_readings(Default::default(), |id| provider.read(id));
+        assert_eq!(
+            runtime.meter_reading("humidity").unwrap().health,
+            Health::Ready
+        );
+        assert_eq!(
+            runtime.meter_reading("rain").unwrap().health,
+            Health::Unavailable
+        );
+        runtime.set_readings(Default::default(), |_| None);
+        assert_eq!(runtime.field_publication("berlin"), None);
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().health,
+            Health::Unavailable
+        );
+    }
+
+    #[test]
+    fn demand_and_reconfiguration_follow_connection_and_field_identity() {
+        let (mut doc, mut fields) = weather::mixed();
+        let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
+        let berlin = Provider::new([10000, 95000, 0]);
+        let oslo = Provider::new([-5000, 40000, 1000]);
+        runtime.set_readings(Default::default(), |id| berlin.read(id));
+        let registry = Registry::default();
+        let install = |runtime: &mut CompiledSetup, doc: &SetupDocument, fields: &[_]| {
+            runtime.reconfigure(
+                CompiledSetup::compile_with_fields(doc, fields).unwrap(),
+                &registry.snapshot(),
+                &registry.events_since(0),
+                Duration::ZERO,
+            );
+        };
+        fields[0].connection_id = "oslo".into();
+        fields[1].field_id = "temperature_2m".into();
+        fields[1].unit = "°C".into();
+        fields[2].field_id = "other".into();
+        install(&mut runtime, &doc, &fields);
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().value_milli,
+            None
+        );
+        assert_eq!(
+            runtime.meter_reading("humidity").unwrap().value_milli,
+            Some(10000)
+        );
+        assert_eq!(runtime.meter_reading("rain").unwrap().value_milli, None);
+        runtime.set_readings(Default::default(), |id| match id {
+            "berlin" => berlin.read(id),
+            "oslo" => Some(oslo.batch.clone()),
+            _ => unreachable!(),
+        });
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().value_milli,
+            Some(-5000)
+        );
+        assert_eq!(
+            runtime.meter_reading("humidity").unwrap().value_milli,
+            Some(10000)
+        );
+        for layer in &mut doc.layers[1..4] {
+            layer.enabled = false;
+        }
+        install(&mut runtime, &doc, &fields);
+        runtime.set_readings(Default::default(), |_| panic!("disabled field requested"));
+        doc.layers[1].enabled = true;
+        install(&mut runtime, &doc, &fields);
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().health,
+            Health::Unavailable
+        );
+    }
+
+    #[test]
+    fn custom_units_and_extreme_bounds_stay_in_memory_and_share_validation_limits() {
+        let (doc, mut fields) = weather::mixed();
+        assert!(CompiledSetup::compile(&doc).is_err());
+        fields[0].unit = "m/s".into();
+        fields[0].range = range(-Milli::LIMIT, Milli::LIMIT);
+        let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
+        for (value, count) in [
+            (-Milli::LIMIT, 0),
+            (-1, 5),
+            (0, 6),
+            (Milli::LIMIT - 1, 11),
+            (Milli::LIMIT, 12),
+        ] {
+            let provider = Provider::new([value, 0, 0]);
+            runtime.set_readings(Default::default(), |id| provider.read(id));
+            let reading = runtime.meter_reading("temperature").unwrap();
+            assert_eq!(reading.unit, Some("m/s"));
+            assert_eq!(reading.value_milli, Some(value));
+            assert_eq!(reading.lit_count, count);
+        }
+        let mut extra = fields[0].clone();
+        extra.id = "load".into();
+        fields.push(extra);
+        assert!(CompiledSetup::compile_with_fields(&doc, &fields).is_err());
+        fields.last_mut().unwrap().id = "extra".into();
+        fields.last_mut().unwrap().unit = "bad\nunit".into();
+        assert!(CompiledSetup::compile_with_fields(&doc, &fields).is_err());
+        fields.pop();
+        for i in 3..16 {
+            let mut extra = fields[0].clone();
+            extra.id = format!("extra-{i}");
+            fields.push(extra);
+        }
+        assert!(CompiledSetup::compile_with_fields(&doc, &fields[..15]).is_ok());
+        assert!(CompiledSetup::compile_with_fields(&doc, &fields).is_err());
+    }
+}

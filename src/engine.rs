@@ -684,9 +684,7 @@ impl LivePreview {
             "conditional_keys": conditional_keys,
             "base_effect": if self.setup.is_some() { "setup".to_string() } else { effect.to_string() },
         });
-        if let (Some(setup), Some(document)) = (&self.setup, &config.setup)
-            && !document.signals.is_empty()
-        {
+        if let (Some(setup), Some(document)) = (&self.setup, &config.setup) {
             let meters: std::collections::BTreeMap<_, _> = document
                 .layers
                 .iter()
@@ -696,7 +694,9 @@ impl LivePreview {
                         .map(|reading| (&layer.id, reading))
                 })
                 .collect();
-            preview["meters"] = serde_json::json!(meters);
+            if !meters.is_empty() || !document.signals.is_empty() {
+                preview["meters"] = serde_json::json!(meters);
+            }
         }
         preview
     }
@@ -1116,7 +1116,7 @@ impl Runtime {
             .observe(self.preview.automation.event_cursor())?;
         self.preview.observe(&observation);
         if let Some(setup) = &mut self.preview.setup {
-            setup.set_metric_snapshot(metrics);
+            self.sources.apply_readings(setup, metrics);
         }
         Ok(self.preview.frame(&self.config, observation.now))
     }
@@ -1938,6 +1938,67 @@ mod tests {
     use super::*;
     use clap::Parser;
     use underglow::setup_edits::LayerEdit;
+
+    #[test]
+    fn studio_weather_live_ticks_use_the_cache_and_release_readings_on_shutdown() {
+        use crate::signals::{SignalProgram, setup::SetupProgram};
+        use dashboard::weather;
+        use std::sync::{Arc, atomic::AtomicBool};
+
+        let (mut doc, fields) = weather::mixed();
+        doc.layers.pop(); // Only the three field layers need a provider.
+        doc.signals.clear();
+        doc.schema_version = doc.minimum_schema_version();
+        let mut sources = crate::ingress::SharedSources::default();
+        let provider = Arc::new(weather::Provider::new([-3500, 50000, 500]));
+        let cache = provider.clone();
+        sources.field_reader = Some(Arc::new(move |id| cache.read(id)));
+        let mut program = SetupProgram::from_runtime(
+            CompiledSetup::compile_with_fields(&doc, &fields).unwrap(),
+            sources,
+            30,
+        );
+        program.initialize().unwrap();
+        assert_eq!(provider.reads(), 0);
+        for tick in 1..=2 {
+            program.tick(&AtomicBool::new(false)).unwrap();
+            let runtime = program.setup_runtime().unwrap();
+            for (id, count) in weather::IDS.into_iter().zip([1, 5, 1]) {
+                assert_eq!(runtime.meter_reading(id).unwrap().lit_count, count);
+            }
+            assert_eq!(provider.reads(), tick);
+        }
+        program.shutdown(false).unwrap();
+        let runtime = program.setup_runtime().unwrap();
+        assert_eq!(runtime.field_publication("berlin"), None);
+        assert!(runtime.selected_appearance("temperature").is_none());
+    }
+
+    #[test]
+    fn studio_weather_control_preview_matches_reference_frames() {
+        use dashboard::weather;
+        use underglow::meter::MetricSample;
+        let (doc, fields) = weather::mixed();
+        let mut engine = runtime(
+            include_str!("../examples/layers-profile.toml").into(),
+            PathBuf::from("/unused"),
+        );
+        engine.preview.setup = Some(CompiledSetup::compile_with_fields(&doc, &fields).unwrap());
+        engine.config.setup = Some(doc);
+        for case in weather::cases(engine.config.brightness) {
+            let provider = std::sync::Arc::new(case.provider);
+            let cache = provider.clone();
+            engine.sources.field_reader = Some(std::sync::Arc::new(move |id| cache.read(id)));
+            let cpu = MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(5000).unwrap());
+            let preview = engine.preview(cpu).unwrap();
+            assert_eq!(preview["rgb"], serde_json::json!(case.expected.as_bytes()));
+            assert_eq!(provider.reads(), 1);
+            for (id, count) in weather::IDS.into_iter().zip(case.counts) {
+                assert_eq!(preview["meters"][id]["lit_count"], count);
+            }
+        }
+        assert!(engine.active.is_none() && !engine.saved.enabled);
+    }
 
     #[test]
     fn studio_dashboard_control_preview_matches_reference_frames() {

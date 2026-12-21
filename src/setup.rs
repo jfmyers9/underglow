@@ -424,6 +424,15 @@ impl SetupDocument {
     /// Disabled layers are validated too, so enabling one cannot reveal broken
     /// references or ignored settings later.
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_with_fields(&[])
+    }
+
+    // Extra definitions are available only to the in-memory compiler. A
+    // v1–v3 document with dangling references still fails normal validation.
+    pub(crate) fn validate_with_fields(
+        &self,
+        fields: &[crate::meter::FieldSignal],
+    ) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
                 "unsupported setup schema_version {}; expected 1, 2 or 3",
@@ -437,7 +446,7 @@ impl SetupDocument {
                 self.schema_version
             ));
         }
-        if self.signals.len() > MAX_SIGNALS {
+        if self.signals.len() + fields.len() > MAX_SIGNALS {
             return Err("at most 16 signals are supported".into());
         }
         let mut signals = BTreeSet::new();
@@ -460,6 +469,26 @@ impl SetupDocument {
             if signal.min_bp >= signal.max_bp || signal.max_bp > Metric::FULL_RANGE.1 {
                 return Err(format!(
                     "signals[{index}] requires 0 <= min_bp < max_bp <= 10000"
+                ));
+            }
+        }
+        for (index, field) in fields.iter().enumerate() {
+            if !token(&field.id)
+                || !signals.insert(&field.id)
+                || !label(&field.name)
+                || !token(&field.connection_id)
+                || !token(&field.field_id)
+            {
+                return Err(format!(
+                    "fields[{index}] requires valid identifiers, a unique signal ID and a display name"
+                ));
+            }
+            if field.unit.len() > 32
+                || field.unit.trim() != field.unit
+                || field.unit.chars().any(char::is_control)
+            {
+                return Err(format!(
+                    "fields[{index}] unit must be a short display label"
                 ));
             }
         }

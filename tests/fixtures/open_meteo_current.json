@@ -1,0 +1,10 @@
+{
+  "current_units": {
+    "time": "iso8601", "interval": "seconds",
+    "temperature_2m": "°C", "relative_humidity_2m": "%", "precipitation": "mm"
+  },
+  "current": {
+    "time": "2026-12-21T02:45", "interval": 900,
+    "temperature_2m": 4.8, "relative_humidity_2m": 95, "precipitation": 0.00
+  }
+}
