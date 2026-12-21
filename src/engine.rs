@@ -252,6 +252,8 @@ struct Status {
 #[derive(Serialize)]
 struct Response {
     ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    api: Option<control::api::Reply>,
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<StudioReason>,
@@ -744,12 +746,16 @@ impl Runtime {
             "gradient-meter".into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
+            control::api::FEATURE.into(),
             "setup-show".into(),
             "library-list".into(),
             "preview".into(),
             "studio-save".into(),
             "studio-pause".into(),
         ];
+        if crate::api_sources::simulation() {
+            features.push(control::api::FIXTURES.into());
+        }
         if !crate::sdk::hardware_disabled() {
             features.push("studio-resume".into());
         }
@@ -1290,6 +1296,7 @@ impl Runtime {
     }
     fn action(&mut self, action: Action) -> ProgramResult {
         match action {
+            Action::Api { .. } => return Err("API commands require a generation check".into()),
             Action::StudioSave { .. }
             | Action::StudioPause { .. }
             | Action::StudioResume { .. } => {
@@ -1634,9 +1641,11 @@ pub fn run(
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     );
+    let mut api_builder = crate::api_sources::Builder::default();
     let mut stop = false;
     while !stop && !interrupted.load(Ordering::SeqCst) {
         // Expiry and ingress stay live while lighting is paused, without touching SDKs.
+        api_builder.advance(Instant::now());
         runtime.sources.expire()?;
         ingress.poll()?;
         // Bounded work per loop prevents a flood of local requests starving frames.
@@ -1646,6 +1655,8 @@ pub fn run(
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error.into()),
             };
+            let mut api_request = false;
+            let mut api = None;
             let mut studio = None;
             let mut reason = None;
             let mut sample = None;
@@ -1671,6 +1682,23 @@ pub fn run(
                 if request.schema_version != control::SCHEMA_VERSION {
                     reason = Some(StudioReason::Incompatible);
                     return Err("unsupported protocol version".into());
+                }
+                if let Action::Api {
+                    generation: expected,
+                    command,
+                } = request.action
+                {
+                    api_request = true;
+                    if expected != generation {
+                        return Err("The engine restarted. Reopen Sources.".into());
+                    }
+                    api = Some(api_builder.handle(
+                        &runtime.dir,
+                        runtime.config.setup.as_ref(),
+                        runtime.library()?,
+                        *command,
+                    )?);
+                    return Ok(());
                 }
                 connection_request = matches!(
                     request.action,
@@ -1788,12 +1816,14 @@ pub fn run(
                 Ok(())
             })();
             let response = Response {
+                api,
                 ok: result.is_ok(),
                 reason,
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
                 sample,
-                connectors: if studio.is_some()
+                connectors: if api_request
+                    || studio.is_some()
                     || reason.is_some()
                     || (batch.is_some() && preview.is_none())
                 {

@@ -5,6 +5,15 @@
     "main"
   ],
   "permissions": [
+    "allow-api-list",
+    "allow-api-details",
+    "allow-api-test-start",
+    "allow-api-test-result",
+    "allow-api-test-cancel",
+    "allow-api-save",
+    "allow-api-enable",
+    "allow-api-disable",
+    "allow-api-delete",
     "allow-engine-status",
     "allow-live-samples",
     "allow-smoke-presented",

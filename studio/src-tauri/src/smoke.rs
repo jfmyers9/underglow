@@ -8,6 +8,7 @@ use underglow::setup::Metric;
 
 pub enum SmokeTest {
     Off,
+    Api,
     Live,
     Dashboard(Mutex<Probe>),
 }
@@ -64,6 +65,16 @@ pub fn smoke_presented(
     charging: Option<u16>,
     level: Option<u16>,
 ) -> Result<(), ()> {
+    if matches!(smoke.inner(), SmokeTest::Api) {
+        if keys == ["passed"] {
+            println!("Studio API builder passed");
+            app.exit(0);
+        } else {
+            eprintln!("Studio API builder failed at {keys:?}");
+            app.exit(1);
+        }
+        return Ok(());
+    }
     let SmokeTest::Dashboard(probe) = smoke.inner() else {
         return Err(());
     };

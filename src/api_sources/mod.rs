@@ -1,5 +1,7 @@
 //! Engine-owned public HTTPS sources. The webview never receives a network client.
 mod fields;
+mod studio;
+pub(crate) use studio::{Builder, simulation};
 mod harness;
 mod scheduler;
 mod store;
@@ -43,6 +45,12 @@ enum Error {
     Cooldown(u64),
     #[error("No HTTP worker is available")]
     Busy,
+    #[error("This test expired or changed. Test the connection again.")]
+    Expired,
+    #[error("Remove this source from all setups before deleting it.")]
+    Referenced,
+    #[error("Simulation supports the weather and sensor examples only.")]
+    Fixture,
     #[error("Request cancelled")]
     Cancelled,
 }

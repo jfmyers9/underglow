@@ -144,7 +144,8 @@ def exercise(folder, examples, home, env, previous_bin):
     def webview(*args):
         app = subprocess.run([folder / 'underglow-studio', '--smoke-test', *args], cwd=home,
                              env=env, capture_output=True, text=True, timeout=40)
-        marker = ('20 dashboard masks passed' if args else 'CPU and RAM active')
+        marker = {('api',): 'Studio API builder passed', ('dashboard',): '20 dashboard masks passed',
+                  (): 'CPU and RAM active'}[args]
         check(app.returncode == 0 and marker in app.stdout,
               'WebView did not complete: ' + app.stderr + app.stdout)
         print(app.stdout.strip())
@@ -217,6 +218,9 @@ def exercise(folder, examples, home, env, previous_bin):
                     check_live_samples(control)
                     before = current.read_bytes()
                     webview('dashboard')
+                    webview('api')
+                    check(not json.loads((state / 'api-sources.json').read_text())['sources'],
+                          'source removal did not persist')
                     check(current.read_bytes() == before, 'probe changed saved state')
                 elif step == 'v2':
                     verify_saved(cpu)

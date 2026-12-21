@@ -1,0 +1,82 @@
+.editor dialog:has(.sources[data-api=true]) { width:min(950px,95vw) }
+.sources[data-api=true] { grid-template-columns:minmax(205px,29%) minmax(0,1fr); height:min(698px,calc(92vh - 66px)) }
+.editor .source-list .add-api { border:1px dashed #725d9f; background:#292338; color:#d9caff; justify-content:center; padding:10px }
+.sources > .api-work { display:flex; flex-direction:column; min-width:0; min-height:0; padding:0; overflow:hidden; overflow-wrap:anywhere }
+.source-list button span { min-width:0; overflow-wrap:anywhere }
+.api-heading h2 { min-width:0 }
+.api-confirm { max-height:65%; overflow:auto }
+.api-heading { padding:19px 25px 12px }
+.api-heading h2 { font-size:19px; margin:0; letter-spacing:-.3px; color:var(--ink) }
+.api-heading p { margin-top:5px }
+.api-heading ol { display:flex; list-style:none; gap:24px; margin:12px 0 0; padding:0 }
+.api-heading li { color:var(--muted); display:flex; align-items:center; gap:7px; font-size:12px; font-weight:550 }
+.api-heading li span { border:1px solid #494654; border-radius:50%; display:grid; place-items:center; width:21px; height:21px; font-size:11px }
+.api-heading li[aria-current] { color:#d5c4ff }
+.api-heading li[aria-current] span { color:#211939; background:var(--accent); border-color:var(--accent) }
+.api-heading li[data-done=true] span { border-color:#316352; color:#86e6c3 }
+.api-content { flex:1; display:flex; flex-direction:column; gap:14px; padding:6px 25px 20px; overflow-y:auto; scrollbar-width:thin }
+.api-content > * { flex:none }
+.api-content h3 { font-size:15px; margin:0 0 3px; color:var(--ink) }
+.api-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:11px 15px }
+.api-content label { display:grid; gap:5px; font-size:12px; color:#cfccdb }
+.api-content :is(input,select) { font-size:13px }
+.api-presets { display:flex; border:1px solid #34333f; background:#15151d; border-radius:10px; padding:4px; gap:3px }
+.editor .api-presets button { flex:1; color:var(--muted); border:1px solid transparent; background:transparent; padding:7px 6px }
+.editor .api-presets button[aria-pressed=true] { color:#e3d8ff; border-color:#60507f; background:#352c4d; font-weight:600 }
+.api-note,.api-confirm { padding:12px 15px; border:1px solid #473d62; background:#292539; border-radius:10px }
+.api-note .line span { font-size:12px; color:#cbb6ff }
+.api-note p,.api-confirm p { margin-top:4px }
+.api-credit a { color:var(--accent) }
+.api-params,.api-browser { display:grid; gap:10px }
+.api-params > div:not(.line) { display:grid; grid-template-columns:1fr 1.4fr auto; gap:8px }
+.api-destination { border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:grid; gap:3px 8px; grid-template-columns:auto 1fr; background:#16161d }
+.editor .api-destination b { font-size:11px; letter-spacing:.4px; color:#8ee7cc; background:#163a35; border-radius:5px; padding:2px 7px }
+.api-destination small { grid-column:1/-1 }
+.api-footer { display:flex; padding:13px 25px; justify-content:space-between; align-items:center; border-top:1px solid var(--line); gap:10px }
+.api-footer button { flex-shrink:0; max-width:100%; overflow-wrap:anywhere }
+.api-footer button:only-child { margin-left:auto }
+.api-confirm { margin:0 23px 16px }
+.api-confirm .api-footer { padding:10px 0 0; border:0 }
+.api-loading { margin:auto; text-align:center; padding:25px 0 }
+.api-loading i { display:inline-block; width:32px; height:32px; border:3px solid #48405b; border-top-color:var(--accent); border-radius:100%; animation:api-wait 1s linear infinite; margin-bottom:12px }
+@keyframes api-wait {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce) { .api-loading i {animation:none} }
+.editor .api-success,.api-status { color:#87e7c7; font-size:12px; padding:8px 12px; background:#182f2c; border-radius:8px }
+.api-status { padding:5px 9px; white-space:nowrap }
+.api-status[data-on=false] { color:#d0cedb; background:#33313e }
+.editor .api-demo { color:#ffcd87; padding:7px 12px; background:#3b3025; border-radius:7px }
+.api-browser .line { font-size:12px }
+.api-browser .line span { margin-right:auto }
+.api-card,.api-tree,.api-request { border:1px solid #383743; border-radius:11px; background:#17171e; overflow:hidden }
+.api-request { padding:10px 13px; font-size:12px }
+.api-request summary { cursor:pointer; color:#cfbdff }
+.api-request p,.api-request .line { margin-top:6px }
+.api-request .line span:last-child { color:var(--ink); text-align:right }
+.api-tree p { padding:18px }
+.api-value,.editor .api-row { display:flex; align-items:center; gap:10px; padding:10px 13px; width:100%; min-height:38px; font-size:13px }
+.api-value + .api-value,.editor .api-row + .api-row { border-top:1px solid var(--line) }
+.api-row > :is(span,strong),.api-value span { min-width:0; overflow-wrap:anywhere }
+.editor button.api-row { border-radius:0; border:none; justify-content:flex-start; text-align:left; background:#22212b }
+.editor button.api-row:disabled { opacity:1; cursor:default }
+.editor button.api-row:focus-visible { outline-offset:-3px }
+.api-row > :is(small,output),.api-value output { margin-left:auto; text-align:right; flex:none }
+.api-row output,.api-value output { font-variant-numeric:tabular-nums; color:#85e6c1; font-weight:550 }
+.api-row input { margin:0; accent-color:#c0aaff; width:15px; height:15px; flex:none }
+.api-row[data-available=true] { cursor:pointer }
+.api-row[data-available=true]:hover,.api-row[data-selected=true] { background:#302943 }
+.api-row[data-available=false] span,.api-row[data-available=false] output { color:#a4a2b4 }
+@media (max-height:800px),(max-width:810px) {
+  .api-heading { padding:11px 15px 9px }
+  .api-heading ol { margin-top:7px; gap:13px }
+  .api-content { padding:4px 15px 15px; gap:10px }
+  .api-footer { padding:10px 15px }
+  .api-confirm { margin:0 12px 10px }
+  .api-note { padding:9px 12px }
+}
+@media (max-width:730px) {
+  .sources[data-api=true] { grid-template-columns:30% minmax(0,1fr) }
+  .api-footer,.api-heading .line,.api-browser .line,.api-value,.editor .api-row { flex-wrap:wrap; gap:6px }
+  .api-heading li { font-size:11px; gap:4px }
+  .api-footer button { font-size:12px }
+  .api-grid { gap:8px }
+}

@@ -1,9 +1,38 @@
-# Public API sources in Phase 8.2
+# Public API sources
 
-Use the engine's `api-dev` command from a checkout. It exercises the same
-compiled meters as Studio without acquiring the keyboard or starting a
-background service. The visual connection builder is planned for Phase 8.3.
-Only public, unauthenticated HTTPS GET requests are supported.
+## Connect a source in Studio
+
+Use matching builds of Studio and the engine. Lighting can stay paused.
+Opening **Sources** reads local settings and sends no HTTP requests.
+
+1. Choose **Sources → + Add web API**. For **Weather**, name the location,
+   review the Berlin coordinates or enter your own, and choose units and
+   a refresh interval. **New setup → Weather source** opens the same form
+   without replacing your draft.
+2. For **Custom API**, enter a public HTTPS URL that returns JSON. A pasted
+   query becomes editable rows. The request uses GET. Keep credentials out
+   of the URL, path and parameters. Request settings are stored locally.
+3. Check the host and choose **Send one request**. **Cancel test** discards
+   the result but cannot recall an already sent request. In the development
+   simulator, **Test with example data** uses fixed weather or sensor data
+   offline. Changing the location does not change the sample.
+4. Search field names or expand objects and arrays. Select up to 32 numbers.
+   Weather preselects temperature, humidity and 15-minute precipitation when
+   available. Text values are hidden. Array positions start at zero and can
+   refer to different records if the provider changes the order.
+5. Review the fields and choose **Save source** within five minutes of
+   starting the test. Editing the request or closing the builder discards
+   the test. Studio saves the settings and selected paths with updates off.
+   Reopen **Sources** to inspect them or choose **Duplicate and edit**.
+
+**Enable live updates** grants permission for future live use. Review the
+host and cadence before confirming. **Disable live updates** revokes that
+permission. Disable an unused source before deleting it. These actions
+leave the current setup and keyboard alone. Phase 8.3 does not yet link API
+fields to Studio meters. Enabling a source alone creates no demand to poll.
+
+The engine's `api-dev` command below exercises compiled meters from a
+checkout without acquiring the keyboard or starting a background service.
 
 ## Try the offline example
 

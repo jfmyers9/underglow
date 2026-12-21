@@ -4,6 +4,7 @@ import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
+  apiSources: boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
 };

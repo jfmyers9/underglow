@@ -16,7 +16,7 @@ type Modal = "new" | "sources" | "discard" | "load" | null;
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
   const [modal, setModal] = useState<Modal>(null);
-  const [picker, setPicker] = useState<{ initial?: string; bind?: boolean }>({});
+  const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean }>({});
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
   const meter = layer?.meter;
@@ -163,6 +163,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             </span>;
           })}
         </button>
+        {output?.apiSources && <button className="starter" onClick={()=>{setPicker({weather:true});setModal("sources");}}>
+          <b>Weather source</b><small>Connect Open-Meteo and choose fields. Keeps your current setup.</small>
+        </button>}
         <button className="starter" onClick={() => {close(); void edit({kind:"new"});}}>
           <b>Blank setup</b><small>Choose your own signals, keys and gradients.</small>
         </button>
@@ -170,7 +173,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "sources" && <Sources key={generation} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

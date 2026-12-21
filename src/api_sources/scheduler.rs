@@ -14,13 +14,13 @@ use underglow::meter::FieldBatch;
 
 const LEASE: Duration = Duration::from_secs(5);
 
-struct Job<T> {
+pub(super) struct Job<T> {
     rx: mpsc::Receiver<Result<T>>,
     cancelled: Arc<AtomicBool>,
     started: Instant,
 }
 impl<T: Send + 'static> Job<T> {
-    fn start(
+    pub(super) fn start(
         now: Instant,
         task: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
@@ -44,7 +44,7 @@ impl<T: Send + 'static> Job<T> {
             started: now,
         })
     }
-    fn result(&self, now: Instant) -> Option<Result<T>> {
+    pub(super) fn result(&self, now: Instant) -> Option<Result<T>> {
         if now.saturating_duration_since(self.started) >= DEADLINE {
             return Some(Err(Error::Timeout));
         }

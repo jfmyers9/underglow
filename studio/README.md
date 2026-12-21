@@ -25,6 +25,18 @@ app's setup adoption flow before saving in Studio.
 For a hardware-disabled trial, run `make studio-demo`. It stores changes in
 a temporary library that is deleted when the demo closes.
 
+## Connect weather or another public API
+
+Choose **Sources → + Add web API**. Try the Berlin weather preset or paste
+a public HTTPS URL into **Custom API**. Review the destination, send one
+request, then search the response and select numeric fields to save.
+The [connection guide](../docs/api-sources.md) covers permissions and limits.
+Saving leaves updates off and keeps your draft intact. Linking API fields
+to meters is planned for Phase 8.4.
+
+In `make studio-demo`, use **Weather** or **Sensor example** to exercise
+the builder offline. The demo deletes its saved sources on exit.
+
 ## Try the system dashboard
 
 Choose **New setup → System dashboard**. The starter shows live readings
@@ -225,7 +237,9 @@ setups while paused and verifies both private migration snapshots. It opens
 the packaged WebView with live CPU and RAM, then reopens a dashboard with
 a charging indicator. It checks the real engine readings before cycling
 20 deterministic WebView frames through charging, off, missing status and
-no battery. Only the isolated `--smoke-test dashboard` host substitutes
+no battery. The API smoke check uses the compact window to test weather
+and sensor selection, saving, permission changes and deletion offline.
+Only the isolated `--smoke-test dashboard` host substitutes
 readings. No test value is sent to the engine. The reported timing runs
 from host receipt to a DOM check after two animation callbacks. Compare
 p95 to 250 ms and record the maximum separately.

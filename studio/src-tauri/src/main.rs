@@ -1,3 +1,4 @@
+mod api;
 mod draft;
 mod operations;
 mod preview;
@@ -28,6 +29,8 @@ enum Connection {
 struct Details {
     live_metrics: Vec<Metric>,
     batch: bool,
+    api_sources: bool,
+    api_fixtures: bool,
     can_save: bool,
     can_resume: bool,
     generation: String,
@@ -54,6 +57,8 @@ impl From<Result<Discovery, ControlError>> for Connection {
                 protocol: status.schema_version,
                 studio: studio.map(|info| {
                     Box::new(Details {
+                        api_sources: info.features.iter().any(|f| f == control::api::FEATURE),
+                        api_fixtures: info.features.iter().any(|f| f == control::api::FIXTURES),
                         can_save: info.features.iter().any(|f| f == "studio-save"),
                         can_resume: info.features.iter().any(|f| f == "studio-resume"),
                         live_metrics: info.live_metrics(),
@@ -127,9 +132,24 @@ fn main() {
         eprintln!("Smoke testing requires an isolated simulation engine.");
         std::process::exit(2);
     }
+    let api_smoke = smoke && std::env::args_os().nth(2).is_some_and(|arg| arg == "api");
     tauri::Builder::default()
+        .on_page_load(move |view, load| {
+            if api_smoke
+                && view.label() == "main"
+                && matches!(load.event(), tauri::webview::PageLoadEvent::Finished)
+            {
+                view.window()
+                    .set_size(tauri::LogicalSize::new(600., 525.))
+                    .expect("test compact layout");
+                view.eval(include_str!("../../tests/api-smoke.js"))
+                    .expect("load simulation check");
+            }
+        })
         .manage(if !smoke {
             SmokeTest::Off
+        } else if api_smoke {
+            SmokeTest::Api
         } else if std::env::args_os()
             .nth(2)
             .is_some_and(|arg| arg == "dashboard")
@@ -141,7 +161,17 @@ fn main() {
         .manage(std::sync::Mutex::new(
             preview::Editor::new().expect("initialize editor"),
         ))
+        .manage(api::Tests::default())
         .invoke_handler(tauri::generate_handler![
+            api::api_list,
+            api::api_details,
+            api::api_test_start,
+            api::api_test_result,
+            api::api_test_cancel,
+            api::api_save,
+            api::api_enable,
+            api::api_disable,
+            api::api_delete,
             engine_status,
             live_samples,
             smoke::smoke_presented,

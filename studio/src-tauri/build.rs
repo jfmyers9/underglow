@@ -1,5 +1,14 @@
 fn main() {
     let app = tauri_build::AppManifest::new().commands(&[
+        "api_list",
+        "api_details",
+        "api_test_start",
+        "api_test_result",
+        "api_test_cancel",
+        "api_save",
+        "api_enable",
+        "api_disable",
+        "api_delete",
         "engine_status",
         "live_samples",
         "smoke_presented",

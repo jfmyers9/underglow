@@ -5,12 +5,8 @@ use serde_json::value::RawValue;
 use std::{collections::BTreeMap, time::SystemTime};
 use underglow::meter::{FieldSample, Milli, ParsedMilli, UnavailableReason};
 
-#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Segment {
-    Key { key: String },
-    Index { index: usize },
-}
+use underglow::control::api::Node;
+pub use underglow::control::api::Segment;
 pub type Path = Vec<Segment>;
 
 pub fn sensitive(name: &str) -> bool {
@@ -282,23 +278,57 @@ impl Document {
         Ok(Publication { ttl, values })
     }
 
-    // Only an explicit local test can request this view. Omit all string values
-    // and sensitive subtrees. The eventual UI can paginate these bounded rows.
     pub fn preview(&self) -> serde_json::Value {
-        let mut rows = vec![];
-        let mut budget = 128 * 1024 - 256;
-        let complete = self.visit(&mut vec![], &mut rows, &mut budget);
-        serde_json::json!({"nodes":rows,"truncated":!complete})
+        let tree = self.browser(false, 100);
+        serde_json::json!({"nodes":tree.nodes,"truncated":tree.truncated})
     }
-    fn visit(
-        &self,
-        path: &mut Path,
-        rows: &mut Vec<serde_json::Value>,
-        budget: &mut usize,
-    ) -> bool {
-        if !valid_path(path) {
-            return true;
+
+    // Construct the bounded display tree on the worker. Drop the response
+    // before publishing. Only known weather unit labels may leave a string node.
+    pub(super) fn browser(&self, weather: bool, limit: usize) -> Tree {
+        let mut tree = Tree {
+            nodes: vec![],
+            truncated: false,
+        };
+        let mut budget = 128 * 1024 - 2048;
+        self.visit(&mut vec![], &mut |node, path| {
+            let mut row = node.row(path);
+            if weather && row.selectable {
+                row.unit = self.weather_unit(path);
+                row.selectable = row.unit.is_some();
+            }
+            let bytes = serde_json::to_vec(&row).expect("serializable row").len() + 1;
+            if budget < bytes || tree.nodes.len() >= limit {
+                tree.truncated = true;
+                return false;
+            }
+            budget -= bytes;
+            tree.nodes.push(row);
+            true
+        });
+        tree
+    }
+
+    fn weather_unit(&self, path: &Path) -> Option<String> {
+        let [Segment::Key { key: group }, Segment::Key { key: name }] = path.as_slice() else {
+            return None;
+        };
+        if group != "current" {
+            return None;
         }
+        let Self::Text(unit) = self.at(&[key("current_units"), key(name)])? else {
+            return None;
+        };
+        match (name.as_str(), unit.as_str()) {
+            ("temperature_2m", "°C" | "°F") | ("relative_humidity_2m", "%") => Some(unit.clone()),
+            ("precipitation", "mm" | "inch") if self.integer(&current("interval")) == Some(900) => {
+                Some(unit.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn row(&self, path: &Path) -> Node {
         let kind = match self {
             Self::Object(_) => "object",
             Self::Array(_) => "array",
@@ -308,20 +338,31 @@ impl Document {
             Self::Number(None) => "out-of-range",
             Self::Number(Some(_)) => "number",
         };
-        let mut row = serde_json::json!({"path":path,"kind":kind});
-        if let Self::Number(Some(n)) = self {
-            row["milli"] = n.value.get().into();
-            row["rounded"] = n.rounded.into();
+        let (milli, rounded) = if let Self::Number(Some(n)) = self {
+            (Some(n.value.get()), n.rounded)
+        } else {
+            (None, false)
+        };
+        Node {
+            path: path.clone(),
+            kind: kind.into(),
+            milli,
+            rounded,
+            selectable: milli.is_some(),
+            unit: None,
         }
-        let bytes = row.to_string().len() + 1;
-        if *budget < bytes || rows.len() == 100 {
+    }
+
+    fn visit(&self, path: &mut Path, visit: &mut impl FnMut(&Self, &Path) -> bool) -> bool {
+        if !valid_path(path) {
+            return true;
+        }
+        if !visit(self, path) {
             return false;
         }
-        *budget -= bytes;
-        rows.push(row);
         let mut child = |part, node: &Document| {
             path.push(part);
-            let complete = node.visit(path, rows, budget);
+            let complete = node.visit(path, visit);
             path.pop();
             complete
         };
@@ -339,4 +380,26 @@ impl Document {
 pub struct Publication {
     pub ttl: Duration,
     pub values: BTreeMap<String, FieldSample>,
+}
+
+pub(super) struct Tree {
+    pub nodes: Vec<Node>,
+    pub truncated: bool,
+}
+impl Tree {
+    pub fn select(&self, index: usize) -> Result<Selection> {
+        let row = self
+            .nodes
+            .get(index)
+            .filter(|n| n.selectable)
+            .ok_or(Error::Definition)?;
+        let unit = row.unit.as_ref().map(|expected| Unit {
+            path: vec![key("current_units"), row.path[1].clone()],
+            expected: expected.clone(),
+        });
+        Ok(Selection {
+            path: row.path.clone(),
+            unit,
+        })
+    }
 }

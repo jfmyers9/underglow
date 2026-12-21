@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ApiBuilder } from "./ApiBuilder";
+import { ApiSourceDetail } from "./ApiSourceDetail";
+import { count, type Form, type List } from "./apiSources";
 import { Dialog } from "./Dialog";
 import type { Draft, Edit, Key, Layer, Signal } from "./draft";
 import { fieldKey, RangeFields, SignalFields } from "./Inspector";
@@ -23,6 +27,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
+  api:boolean; fixtures:boolean; weather?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
   initial?: string; bind?: Layer; sample: (metric: Metric) => SourceReading;
   edit: (edit: Edit) => Promise<Draft | undefined>; close: () => void;
@@ -32,33 +37,66 @@ export function Sources(props: Props) {
   const { draft, initial, sample, close } = props;
   const [id, select] = useState(initial);
   const [metric, choose] = useState<Metric>("cpu.usage");
+  const [page, open] = useState<string | undefined>(props.weather ? "new" : undefined);
+  const [copy, setCopy] = useState<Form>();
+  const [list, setList] = useState<List>();
+  const [problem, report] = useState("");
+  const [reload, refresh] = useState(0);
+  const { api, fixtures, generation } = props;
+  useEffect(() => {
+    if (!api || !generation) return;
+    let mounted = true;
+    report("");
+    invoke<List>("api_list", {generation}).then(data => {
+      if (!mounted) return;
+      setList(data);
+      if (page && page !== "new" && !data.sources.some(s => s.id === page)) open(undefined);
+    }).catch(e => {if (mounted) report(String(e));});
+    return () => {mounted = false;};
+  }, [api, generation, reload]);
+  const source = list?.sources.find(s => s.id === page);
+  function create(form?:Form) { setCopy(form); open("new"); }
   const signal = draft.signals.find(s => s.id === id);
   const active = signal?.metric ?? metric;
   return <Dialog title="Sources" close={close}>
-    <div className="sources">
+    <div className="sources" data-api={!!page}>
       <div className="source-list">
         <div className="label">System readings</div>
         {metrics.map(m => {
           const reading = sample(m);
-          return <button key={m} aria-pressed={!signal && metric === m} title={descriptions[m]}
-            onClick={() => {select(undefined); choose(m);}}>
+          return <button key={m} aria-pressed={!page && !signal && metric === m} title={descriptions[m]}
+            onClick={() => {open(undefined); select(undefined); choose(m);}}>
             <span>{labels[m]}<small>{reading.status}</small></span>
             <output>{display(m, reading.value)}</output>
           </button>;
         })}
+        <div className="label">Web APIs</div>
+        {api && generation ? <>
+          <button className="add-api" aria-pressed={page==="new"} onClick={()=>create()}>+ Add web API</button>
+          {list?.sources.map(s=><button key={s.id} aria-pressed={s.id===page} onClick={()=>open(s.id)}>
+            <span>{s.name}<small>{count(s.field_count)} · {s.enabled?"Enabled":"Updates off"}</small></span>
+          </button>)}
+          {problem && <p className="invalid" role="alert">{problem} <button className="link" onClick={()=>refresh(n=>n+1)}>Retry</button></p>}
+        </> : <p>{generation?"Update the engine to connect web APIs.":"Connect to the engine to add a web API."}</p>}
         <div className="label">Your signals · {draft.signals.length}</div>
         {!draft.signals.length && <p>Choose a reading above to create your first signal.</p>}
         {draft.signals.map(s => {
           const bp = override(draft, s.id);
-          return <button key={s.id} aria-pressed={signal?.id === s.id} onClick={() => select(s.id)}>
+          return <button key={s.id} aria-pressed={!page && signal?.id === s.id} onClick={() => {open(undefined);select(s.id);}}>
             <span>{s.name}<small>{s.name !== labels[s.metric] && labels[s.metric] + " · "}{signalRange(s)}</small></span>
             {bp !== undefined && <em>Simulated</em>}
           </button>;
         })}
         {!!Object.keys(draft.overrides).length && <button className="link restore" onClick={() => props.edit({kind:"all-live"})}>Return all to Live</button>}
       </div>
+      {page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
+        source ? <ApiSourceDetail key={source.id+source.revision+reload} generation={generation} list={list} source={source}
+          duplicate={create} refresh={()=>refresh(n=>n+1)}
+          update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
+        <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
+          refresh={()=>refresh(n=>n+1)} saved={next=>{setList(next);open(next.saved??undefined);}}/>) :
       <SourceDetail key={signal?.id ?? "new " + active} {...props}
-        metric={active} signal={signal} select={select}/>
+        metric={active} signal={signal} select={select}/>}
     </div>
   </Dialog>;
 }

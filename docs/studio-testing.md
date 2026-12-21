@@ -121,6 +121,20 @@ device output. Get explicit approval before any physical activation.
 7. With lighting paused, select the original setup again. Verify the pilot
    settings are intact. Leave lighting paused unless you intend to resume.
 
+## API connection builder
+
+Run `make studio-demo`, then **Sources → + Add web API**. Test weather with
+example data. Search for humidity and clear the search. Verify that all
+three selections persist. Edit the connection, test again, review and save.
+Close and reopen Sources. Check that the source starts with updates off,
+enable it, then disable it and delete it. The original draft should be intact.
+
+Repeat with **Sensor example**. Expand `sensors`, choose index 1 and select
+the literal key `speed.m/s`. Expect approximately −3.501. The packaged API
+smoke check exercises both examples in the minimum window size.
+For an optional real request, follow the [connection guide](api-sources.md)
+outside simulation.
+
 ## Offline numeric signal tests
 
 The [Phase 8.2 harness](api-sources.md) can save API definitions locally
@@ -129,6 +143,8 @@ These checks need neither a network connection nor a keyboard.
 
 ```sh
 cargo test --locked --test api_sources
+cargo test --locked --test setup_edits_cli studio_api_sessions
+npm --prefix studio test
 cargo test --locked --bin underglow -- api_sources:: studio_direct_v4
 cargo test --locked --lib meter::numeric
 cargo test --locked --test gradient_meter numeric::

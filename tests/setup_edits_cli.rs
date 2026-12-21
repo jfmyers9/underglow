@@ -897,3 +897,123 @@ fn studio_batches_live_dashboard_in_the_same_frame_without_persisting_samples() 
     assert_eq!(h.show()["document"], save["setup"]["document"]);
     h.stop();
 }
+
+#[test]
+fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
+    use underglow::control::{self, Action, api::*};
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    assert!(info.features.iter().any(|s| s == FEATURE));
+    assert!(info.features.iter().any(|s| s == FIXTURES));
+    let before = h.disk();
+    let file = dir.join("api-sources.json");
+    let call = |command| {
+        control::request(
+            &dir,
+            Action::Api {
+                generation: info.generation.clone(),
+                command: Box::new(command),
+            },
+        )
+        .unwrap()
+    };
+    let initial = call(Command::List);
+    assert_eq!(initial["api"]["sources"], json!([]));
+    let start = |revision, host: &str| Command::TestStart {
+        session: Session {
+            editor: "editor-a".into(),
+            revision,
+        },
+        form: Form {
+            name: "Wind sensor".into(),
+            endpoint: "https://example.org/readings".into(),
+            query: vec![("region".into(), "private-location".into())],
+            interval_seconds: 60,
+            weather: false,
+        },
+        host: host.into(),
+    };
+    assert_eq!(call(start(1, "wrong.org"))["ok"], false);
+    let started = call(start(2, "example.org"));
+    let ticket: Ticket = serde_json::from_value(started["api"]["ticket"].clone()).unwrap();
+    let result = |ticket| call(Command::TestResult { ticket, page: 0 });
+    let mut foreign = ticket.clone();
+    foreign.session.revision += 1;
+    assert_eq!(result(foreign)["ok"], false);
+    let mut foreign = ticket.clone();
+    foreign.session.editor = "other".into();
+    assert_eq!(result(foreign)["ok"], false);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let page = loop {
+        let reply = result(ticket.clone());
+        assert_eq!(reply["ok"], true, "{reply}");
+        if reply["api"]["kind"] == "page" {
+            break reply;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(!file.exists());
+    let i = page["api"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|n| n["milli"] == -3501)
+        .unwrap();
+    let save = |selected| {
+        call(Command::Save {
+            ticket: ticket.clone(),
+            selected,
+            store_revision: "0".into(),
+        })
+    };
+    for bad in [vec![], vec![0], vec![i, i], vec![10000]] {
+        assert_eq!(save(bad)["ok"], false);
+    }
+    let saved = save(vec![i]);
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(save(vec![i])["api"]["saved"], saved["api"]["saved"]);
+    assert!(!saved.to_string().contains("private-location"));
+    let id = saved["api"]["saved"].as_str().unwrap().to_owned();
+    assert_eq!(saved["api"]["sources"][0]["enabled"], false);
+    assert!(!fs::read_to_string(&file).unwrap().contains("-3501"));
+    let details = call(Command::Details { id: id.clone() });
+    assert_eq!(details["api"]["fields"][0]["path"][1]["index"], 1);
+    let guard = |r: u64| Guard {
+        id: id.clone(),
+        revision: r.to_string(),
+        library_revision: info.library_revision.to_string(),
+    };
+    let enable = |host: &str| {
+        call(Command::Enable {
+            guard: guard(1),
+            host: host.into(),
+        })
+    };
+    assert_eq!(enable("other.org")["ok"], false);
+    assert_eq!(enable("example.org")["api"]["sources"][0]["enabled"], true);
+    assert_eq!(call(Command::Disable { guard: guard(1) })["ok"], false);
+    let delete = |r| {
+        call(Command::Delete {
+            guard: guard(r),
+            store_revision: r.to_string(),
+        })
+    };
+    assert_eq!(delete(2)["ok"], false);
+    assert_eq!(call(Command::Disable { guard: guard(2) })["ok"], true);
+    assert_eq!(delete(3)["ok"], true);
+    assert_eq!(
+        call(Command::TestCancel {
+            ticket: ticket.clone()
+        })["ok"],
+        true
+    );
+    assert_eq!(result(ticket)["ok"], false);
+    assert_eq!(h.disk(), before);
+    assert!(!dir.join("api-cooldowns.json").exists());
+    h.stop();
+    h.start();
+    assert_eq!(call(Command::List)["ok"], false);
+    h.stop();
+}

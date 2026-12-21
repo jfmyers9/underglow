@@ -42,7 +42,7 @@ impl Default for Store {
     }
 }
 
-fn id(prefix: &str) -> Result<String> {
+pub(super) fn id(prefix: &str) -> Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::Store)?;
     Ok(format!("{prefix}-{:032x}", u128::from_be_bytes(bytes)))
@@ -178,6 +178,24 @@ impl Store {
         draft: Draft,
         example: &Document,
     ) -> Result<String> {
+        if draft.fields.iter().any(|f| {
+            !matches!(
+                example.sample(f, draft.request.weather),
+                underglow::meter::FieldSample::Ready(_)
+            )
+        }) {
+            return Err(Error::Definition);
+        }
+        self.create_selected(dir, expected, draft)
+    }
+
+    /// The builder supplies only selections from its retained, validated test tree.
+    pub(super) fn create_selected(
+        &mut self,
+        dir: &FsPath,
+        expected: u64,
+        draft: Draft,
+    ) -> Result<String> {
         if let Some(id) = self.prior_create(&draft)? {
             return Ok(id);
         }
@@ -207,18 +225,19 @@ impl Store {
             approved_revision: None,
         };
         source.validate()?;
-        if source.fields.iter().any(|f| {
-            !matches!(
-                example.sample(&f.selection, source.request.weather),
-                underglow::meter::FieldSample::Ready(_)
-            )
-        }) {
-            return Err(Error::Definition);
-        }
         let mut next = self.clone();
         next.sources.push(source);
         self.commit(dir, next)?;
         Ok(connection_id)
+    }
+
+    pub(super) fn delete(&mut self, dir: &FsPath, id: &str, expected: u64) -> Result<()> {
+        if self.get(id)?.revision != expected {
+            return Err(Error::Conflict);
+        }
+        let mut next = self.clone();
+        next.sources.retain(|s| s.connection_id != id);
+        self.commit(dir, next)
     }
 
     pub fn edit(&mut self, dir: &FsPath, id: &str, expected: u64, edit: Edit) -> Result<()> {
