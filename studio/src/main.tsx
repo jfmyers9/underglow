@@ -6,7 +6,8 @@ import "./studio.css";
 import "./editor.css";
 
 type Details = {
-  live_cpu: boolean;
+  live_metrics: string[];
+  batch: boolean;
   can_save: boolean;
   can_resume: boolean;
   generation: string;
@@ -133,6 +134,7 @@ function Overview({ status }: { status: Status }) {
       <dl>
         <div><dt>Protocol</dt><dd>v{status.protocol}</dd></div>
         {studio && <>
+          <div><dt>Live metrics</dt><dd>{studio.live_metrics.join(", ") || "Unavailable"}</dd></div>
           <div><dt>Setup versions</dt><dd>{studio.setup_versions.map(v => "v" + v).join(", ")}</dd></div>
           <div><dt>Library revision</dt><dd>{studio.library_revision}</dd></div>
           <div><dt>Engine generation</dt><dd>{studio.generation}</dd></div>
@@ -163,6 +165,7 @@ function App() {
           output={connected ? {
             state: connection.state, error: connection.has_error, brightness: connection.brightness,
             setupVersions: connection.studio?.setup_versions ?? [],
+            liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
             name: connection.studio?.active_setup?.name,
           } : null}
@@ -170,7 +173,7 @@ function App() {
             generation: connection.studio.generation, library_revision: connection.studio.library_revision,
             id: connection.studio.active_setup.id, revision: connection.studio.active_setup.revision,
           } : null}
-          generation={connected && connection.studio?.live_cpu ? connection.studio.generation : null}
+          generation={connected && connection.studio?.live_metrics.length ? connection.studio.generation : null}
           engine={connection.kind}/>
       </div>
       <div hidden={preview}>

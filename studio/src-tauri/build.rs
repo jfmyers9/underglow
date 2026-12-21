@@ -1,7 +1,7 @@
 fn main() {
     let app = tauri_build::AppManifest::new().commands(&[
         "engine_status",
-        "cpu_sample",
+        "live_samples",
         "open_editor",
         "edit_draft",
         "load_active",

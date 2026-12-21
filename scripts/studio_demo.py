@@ -22,8 +22,8 @@ def main():
                     if engine.poll() is not None or time.monotonic() >= deadline:
                         raise SystemExit("Demo engine did not start")
                     time.sleep(0.05)
-                # Use the same v2 document as the private Studio preview.
-                with open("examples/cpu-meter.json", "rb") as fixture:
+                # Use the same v3 document as the private Studio preview.
+                with open("examples/cpu-memory.json", "rb") as fixture:
                     subprocess.run(
                         [cli, "control", "setup", "replace", "--expected-revision", "0"],
                         stdin=fixture, stdout=subprocess.DEVNULL, env=env, check=True,

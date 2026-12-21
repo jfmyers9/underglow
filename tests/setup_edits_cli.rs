@@ -735,10 +735,12 @@ fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
     let active = h.show();
     assert_eq!(active["document"]["schema_version"], 3);
     let preview = h.call(&["preview"], None, true);
-    for key in ["ram-row", "battery-arrows"] {
-        assert_eq!(preview["preview"]["meters"][key]["health"], "unavailable");
-        assert!(preview["preview"]["meters"][key]["value_bp"].is_null());
-    }
+    assert_eq!(preview["preview"]["meters"]["ram-row"]["health"], "warming");
+    assert_eq!(
+        preview["preview"]["meters"]["battery-arrows"]["health"],
+        "unavailable"
+    );
+    assert!(preview["samples"]["battery.level"]["value_bp"].is_null());
     assert_eq!(fs::read(&backup).unwrap(), v2);
     h.stop();
     h.start();
@@ -753,5 +755,110 @@ fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
         1
     );
     assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
+    h.stop();
+}
+
+#[test]
+fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_samples() {
+    use underglow::control::{self, Action};
+    use underglow::setup::Metric::{BatteryLevel, CpuUsage, MemoryUsage};
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    assert!(info.features.iter().any(|f| f == "studio-samples-v1"));
+    assert_eq!(info.live_metrics(), [CpuUsage, MemoryUsage]);
+    let metrics = [MemoryUsage, CpuUsage];
+    let before = h.disk();
+    for bad in [
+        vec![],
+        vec![CpuUsage, CpuUsage],
+        vec![MemoryUsage, BatteryLevel],
+        vec![MemoryUsage; 5],
+    ] {
+        let response = control::request(&dir, Action::StudioSamples { metrics: bad }).unwrap();
+        assert_eq!(response["ok"], false);
+        assert!(response.get("samples").is_none());
+    }
+    assert_eq!(h.disk(), before);
+    let active = info.active_setup.unwrap();
+    let save = control::request(
+        &dir,
+        Action::StudioSave {
+            expected: control::StudioBase {
+                generation: info.generation.clone(),
+                id: active.id,
+                revision: active.revision,
+                library_revision: info.library_revision,
+            },
+            mode: control::SaveMode::Create,
+            document: serde_json::from_str(include_str!("../examples/cpu-memory.json")).unwrap(),
+        },
+    )
+    .unwrap();
+    assert_eq!(save["ok"], true, "{save}");
+    let saved = h.disk();
+    let first = h.call(&["studio-samples", "memory.usage", "cpu.usage"], None, true);
+    assert_eq!(first["generation"], info.generation);
+    assert_eq!(first["samples"].as_object().unwrap().len(), 2);
+    assert_eq!(first["samples"]["cpu.usage"]["health"], "warming");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no matching live CPU and memory readings"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let batch = control::studio_samples(&dir, &metrics).unwrap();
+        assert_eq!(batch.generation, info.generation);
+        if metrics.iter().any(|m| batch.samples[m].value_bp.is_none()) {
+            continue;
+        }
+        let reply = control::request(&dir, Action::Preview).unwrap();
+        assert_eq!(reply["generation"], info.generation);
+        if metrics.iter().any(|m| {
+            reply["samples"][json!(m).as_str().unwrap()]["sequence"] != batch.samples[m].sequence
+        }) {
+            continue;
+        }
+        for (metric, id, start, count) in [
+            (CpuUsage, "cpu-row", 2, 12),
+            (MemoryUsage, "ram-row", 22, 10),
+        ] {
+            let reading = &batch.samples[&metric];
+            let value = reading.value_bp.unwrap();
+            let key = json!(metric);
+            let observed = &reply["samples"][key.as_str().unwrap()];
+            assert_eq!(observed["value_bp"], value);
+            assert_eq!(observed["health"], "ready");
+            if metric == CpuUsage {
+                assert_eq!(reply["sample"]["value_bp"], value);
+            }
+            let meter = &reply["preview"]["meters"][id];
+            assert_eq!(meter["value_bp"], value);
+            let lit = usize::from(value) * count / 10000;
+            assert_eq!(meter["lit_count"], lit);
+            let rgb = reply["preview"]["rgb"].as_array().unwrap();
+            for i in 0..count {
+                let offset = (start + i) * 3;
+                assert_eq!(
+                    rgb[offset..offset + 3].iter().any(|c| c != 0),
+                    i < lit,
+                    "{metric:?} key {i}"
+                );
+            }
+        }
+        break;
+    }
+    let single = control::studio_samples(&dir, &[MemoryUsage]).unwrap();
+    assert_eq!(single.samples.len(), 1);
+    assert!(single.samples[&MemoryUsage].value_bp.is_some());
+    assert_eq!(h.disk(), saved);
+    h.stop();
+    h.start();
+    assert_ne!(
+        control::studio_samples(&dir, &metrics).unwrap().generation,
+        info.generation
+    );
+    assert_eq!(h.show()["document"], save["setup"]["document"]);
     h.stop();
 }

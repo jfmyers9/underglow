@@ -1,10 +1,11 @@
 //! Schema-1 control protocol shared by the CLI, engine and desktop host.
 use crate::connection_registry::ConnectionRegistry;
-use crate::meter::Health;
+use crate::meter::{Health, MetricSet, MetricSnapshot};
 use crate::setup::{Metric, SetupDocument};
 use crate::setup_edits::LayerEdit;
 use crate::setup_library::LibraryMutation;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,33 @@ pub enum StudioSampleMetric {
     CpuUsage,
 }
 
+pub const SAMPLES_FEATURE: &str = "studio-samples-v1";
+pub const LIVE_METRICS: &[Metric] = &[Metric::CpuUsage, Metric::MemoryUsage];
+
+/// Validate the entire request before renewing demand for any provider.
+pub fn requested_metrics(metrics: &[Metric]) -> Result<MetricSet, &'static str> {
+    if metrics.is_empty() || metrics.len() > Metric::ALL.len() {
+        return Err("request one to four metrics");
+    }
+    let mut required = MetricSet::default();
+    for &metric in metrics {
+        if required.contains(metric) {
+            return Err("duplicate metric");
+        }
+        if !LIVE_METRICS.contains(&metric) {
+            return Err("unsupported live metric");
+        }
+        required.insert(metric);
+    }
+    Ok(required)
+}
+
+fn parse_metrics<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Metric>, D::Error> {
+    let metrics = Vec::<Metric>::deserialize(input)?;
+    requested_metrics(&metrics).map_err(serde::de::Error::custom)?;
+    Ok(metrics)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
@@ -62,6 +90,10 @@ pub enum Action {
     },
     StudioSample {
         metric: StudioSampleMetric,
+    },
+    StudioSamples {
+        #[serde(deserialize_with = "parse_metrics")]
+        metrics: Vec<Metric>,
     },
     LibraryList,
     LibraryGet {
@@ -160,9 +192,29 @@ pub struct ActiveSetup {
 pub struct StudioInfo {
     pub generation: String,
     pub setup_versions: Vec<u32>,
+    #[serde(default)]
+    pub supported_metrics: Vec<Metric>,
     pub features: Vec<String>,
     pub active_setup: Option<ActiveSetup>,
     pub library_revision: u64,
+}
+
+impl StudioInfo {
+    /// Older engines understand the scalar CPU action only. A supported setup
+    /// schema alone does not mean the engine can produce a given reading.
+    pub fn live_metrics(&self) -> Vec<Metric> {
+        if self.features.iter().any(|f| f == SAMPLES_FEATURE) {
+            self.supported_metrics
+                .iter()
+                .copied()
+                .filter(|metric| LIVE_METRICS.contains(metric))
+                .collect()
+        } else if self.features.iter().any(|f| f == "studio-sample") {
+            vec![Metric::CpuUsage]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 /// A single observation of whole-machine CPU usage. The sequence is a
@@ -186,6 +238,95 @@ impl CpuObservation {
             {
                 self.health = Health::Stale;
                 self.value_bp = None;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub sequence: String,
+    pub age_ms: Option<u64>,
+    pub health: Health,
+    pub value_bp: Option<u16>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SampleBatch {
+    pub generation: String,
+    pub samples: BTreeMap<Metric, Observation>,
+}
+
+impl SampleBatch {
+    pub fn from_snapshot(generation: &str, required: MetricSet, snapshot: &MetricSnapshot) -> Self {
+        let samples = Metric::ALL
+            .iter()
+            .copied()
+            .filter(|&metric| required.contains(metric))
+            .map(|metric| {
+                let reading = snapshot.get(metric);
+                (
+                    metric,
+                    Observation {
+                        sequence: reading.sequence.to_string(),
+                        age_ms: reading.age.map(|age| age.as_millis() as u64),
+                        health: reading.sample.health(),
+                        value_bp: reading.sample.value_bp(),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            generation: generation.to_owned(),
+            samples,
+        }
+    }
+
+    pub fn from_cpu(cpu: CpuObservation) -> Self {
+        Self {
+            generation: cpu.generation,
+            samples: BTreeMap::from([(
+                Metric::CpuUsage,
+                Observation {
+                    sequence: cpu.sequence,
+                    age_ms: cpu.age_ms,
+                    health: cpu.health,
+                    value_bp: cpu.value_bp,
+                },
+            )]),
+        }
+    }
+
+    fn validate(&self, requested: &[Metric]) -> Result<(), ControlError> {
+        if self.generation.is_empty() || self.samples.len() != requested.len() {
+            return Err(ControlError::Invalid);
+        }
+        for metric in requested {
+            let sample = self.samples.get(metric).ok_or(ControlError::Invalid)?;
+            if sample.sequence.parse::<u64>().is_err()
+                || match sample.health {
+                    Health::Ready => {
+                        sample.age_ms.is_none() || !matches!(sample.value_bp, Some(0..=10_000))
+                    }
+                    _ => sample.value_bp.is_some(),
+                }
+            {
+                return Err(ControlError::Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn advance(&mut self, elapsed: Duration) {
+        for (metric, sample) in &mut self.samples {
+            if let Some(age) = &mut sample.age_ms {
+                *age = age.saturating_add(elapsed.as_millis() as u64);
+                if sample.health == Health::Ready && Duration::from_millis(*age) >= metric.max_age()
+                {
+                    sample.health = Health::Stale;
+                    sample.value_bp = None;
+                }
             }
         }
     }
@@ -229,7 +370,10 @@ pub enum ControlError {
 
 /// Preserve the full response (including rejected operations) for CLI output.
 pub fn request(dir: &Path, action: Action) -> Result<serde_json::Value, ControlError> {
-    let timeout = if matches!(action, Action::StudioInfo | Action::StudioSample { .. }) {
+    let timeout = if matches!(
+        action,
+        Action::StudioInfo | Action::StudioSample { .. } | Action::StudioSamples { .. }
+    ) {
         2
     } else {
         30
@@ -262,6 +406,25 @@ fn read_reply(stream: impl Read) -> Result<serde_json::Value, ControlError> {
         return Err(ControlError::Invalid);
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn studio_samples(dir: &Path, metrics: &[Metric]) -> Result<SampleBatch, ControlError> {
+    requested_metrics(metrics).map_err(|_| ControlError::Invalid)?;
+    let reply = request(
+        dir,
+        Action::StudioSamples {
+            metrics: metrics.to_vec(),
+        },
+    )?;
+    if reply["status"]["schema_version"] != SCHEMA_VERSION {
+        return Err(ControlError::Incompatible);
+    }
+    if reply["ok"] != true {
+        return Err(ControlError::Rejected);
+    }
+    let batch: SampleBatch = serde_json::from_value(reply)?;
+    batch.validate(metrics)?;
+    Ok(batch)
 }
 
 pub fn cpu_sample(dir: &Path) -> Result<CpuObservation, ControlError> {
@@ -319,6 +482,40 @@ fn parse_discovery(mut reply: serde_json::Value) -> Result<Discovery, ControlErr
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn batch_is_read_only_and_expires_each_metric_independently() {
+        for request in [
+            json!({"schema_version":1,"action":"studio-samples","metrics":["cpu.usage"],"value_bp":0}),
+            json!({"schema_version":1,"action":"studio-samples","metrics":["unknown"]}),
+            json!({"schema_version":1,"action":"studio-samples","metrics":[]}),
+            json!({"schema_version":1,"action":"studio-samples","metrics":["memory.usage","memory.usage"]}),
+            json!({"schema_version":1,"action":"studio-samples","metrics":["cpu.usage"],"samples":{}}),
+        ] {
+            assert!(serde_json::from_value::<Request>(request).is_err());
+        }
+        let mut batch: SampleBatch = serde_json::from_value(json!({
+            "generation":"g", "samples":{
+                "cpu.usage":{"sequence":"9","age_ms":2900,"health":"ready","value_bp":0},
+                "memory.usage":{"sequence":"2","age_ms":2900,"health":"ready","value_bp":5555}
+            }
+        }))
+        .unwrap();
+        assert!(batch.validate(LIVE_METRICS).is_ok());
+        assert!(batch.validate(&[Metric::CpuUsage]).is_err());
+        batch.advance(Duration::from_millis(100));
+        assert_eq!(batch.samples[&Metric::CpuUsage].health, Health::Stale);
+        assert_eq!(batch.samples[&Metric::MemoryUsage].value_bp, Some(5555));
+        batch.advance(Duration::from_secs(3));
+        assert_eq!(batch.samples[&Metric::MemoryUsage].health, Health::Stale);
+        assert_eq!(batch.samples[&Metric::MemoryUsage].value_bp, None);
+        batch
+            .samples
+            .get_mut(&Metric::MemoryUsage)
+            .unwrap()
+            .value_bp = Some(1);
+        assert!(batch.validate(LIVE_METRICS).is_err());
+    }
 
     #[test]
     fn slow_ipc_expires_ready_data_and_samples_cannot_carry_injected_values() {

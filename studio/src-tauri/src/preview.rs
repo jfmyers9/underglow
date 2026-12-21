@@ -10,7 +10,7 @@ use underglow::external::Registry;
 use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::{KeyboardLayout, MatrixCoord};
-use underglow::meter::{MetricSample, MetricSnapshot};
+use underglow::meter::{MetricObservation, MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
 use underglow::setup::{Metric, SetupDocument};
 
@@ -108,16 +108,26 @@ impl Editor {
     fn frame(
         &mut self,
         generation: String,
-        value_bp: Option<u16>,
+        cpu_bp: Option<u16>,
+        memory_bp: Option<u16>,
         brightness: u8,
     ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
-        let sample = value_bp
-            .map(MetricSample::ready)
-            .transpose()?
+        let cpu = cpu_bp.map(MetricSample::ready).transpose()?;
+        let memory = memory_bp.map(MetricSample::ready).transpose()?;
+        let snapshot = MetricSnapshot::capture(self.runtime.requirements().metrics, |metric| {
+            let sample = match metric {
+                Metric::CpuUsage => cpu,
+                Metric::MemoryUsage => memory,
+                Metric::BatteryLevel | Metric::BatteryCharging => None,
+            }
             .unwrap_or(MetricSample::UNAVAILABLE);
-        self.runtime
-            .set_metric_snapshot(MetricSnapshot::single(Metric::CpuUsage, sample));
+            MetricObservation {
+                sample,
+                ..Default::default()
+            }
+        });
+        self.runtime.set_metric_snapshot(snapshot);
         let elapsed = self.start.elapsed();
         let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
         self.previous = elapsed;
@@ -273,26 +283,42 @@ pub fn edit_draft(
         .edit(&generation, edit, group)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Values {
+    cpu: Option<u16>,
+    memory: Option<u16>,
+}
+
 #[tauri::command]
 pub fn preview_frame(
     app: tauri::AppHandle,
     smoke: tauri::State<'_, crate::SmokeTest>,
     editor: State<'_>,
     generation: String,
-    value_bp: Option<u16>,
+    values: Values,
     brightness: u8,
     channel: Channel<PreviewFrame>,
 ) -> Result<(), String> {
-    let frame = editor
-        .lock()
-        .map_err(|_| "Editor unavailable.")?
-        .frame(generation, value_bp, brightness)?;
-    // The package smoke check must exercise the bundled WebView and IPC.
-    // No special WebView permissions or synthetic success on window creation.
-    let live_meter = value_bp.is_some() && !frame.meters.is_empty();
+    let (frame, required) = {
+        let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+        let frame = editor.frame(generation, values.cpu, values.memory, brightness)?;
+        (frame, editor.runtime.requirements().metrics)
+    };
+    // Require a real reading for every enabled meter in the smoke fixture.
+    // CPU-only fixtures also exercise the fallback for older engines.
+    let complete = smoke.0
+        && required != Default::default()
+        && frame
+            .meters
+            .values()
+            .all(|meter| meter.active && meter.normalized.is_some());
     channel.send(frame).map_err(|_| "Preview channel closed.")?;
-    if live_meter && smoke.0 {
+    if complete {
         println!("Studio smoke: live meter frame sent");
+        if required.contains(Metric::CpuUsage) && required.contains(Metric::MemoryUsage) {
+            println!("Studio smoke: CPU and RAM active");
+        }
         app.exit(0);
     }
     Ok(())
@@ -328,12 +354,18 @@ mod tests {
         editor.install(compile(&doc, &editor.info).unwrap());
         editor.draft.replace(origin.clone(), doc.clone());
         let frame = editor
-            .frame(editor.draft.view().generation, Some(5000), 255)
+            .frame(editor.draft.view().generation, Some(5000), None, 255)
             .unwrap();
         assert_eq!(frame.meters["cpu-row"].lit, 6);
         assert_eq!(frame.meters["ram-row"].normalized, None);
         assert_eq!(frame.meters["battery-arrows"].normalized, None);
-        apply(&mut editor, Edit::Add { signal: None });
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: None,
+                metric: None,
+            },
+        );
         let (_, copy) = editor
             .draft
             .prepare_save(&origin, Some("Copy".into()))
@@ -363,14 +395,54 @@ mod tests {
     }
 
     #[test]
+    fn adding_ram_uses_number_row_and_keeps_simulated_cpu_separate() {
+        let mut editor = Editor::new().unwrap();
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: None,
+                metric: None,
+            },
+        );
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: None,
+                metric: Some(Metric::MemoryUsage),
+            },
+        );
+        assert_eq!(editor.draft.doc.schema_version, 3);
+        let frame = editor
+            .frame("2".into(), Some(2500), Some(6000), 255)
+            .unwrap();
+        assert_eq!(frame.meters["meter-1"].lit, 3);
+        assert_eq!(frame.meters["meter-2"].lit, 6);
+        let index = |name: &str| editor.keys.iter().position(|(s, _)| s == name).unwrap();
+        assert_eq!(frame.rgb[index("1")], [56, 189, 248]);
+        assert_eq!(frame.rgb[index("7")], [0; 3]);
+        let frame = editor.frame("2".into(), None, Some(6000), 255).unwrap();
+        assert!(!frame.meters["meter-1"].active);
+        assert_eq!(frame.meters["meter-2"].lit, 6);
+        assert!(editor.frame("2".into(), None, Some(10001), 255).is_err());
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.schema_version, 2);
+    }
+
+    #[test]
     fn blank_to_custom_meter_renders_the_host_layout_and_undoes_whole_edits() {
         let mut editor = Editor::new().unwrap();
         let blank = editor.draft.doc.clone();
-        apply(&mut editor, Edit::Add { signal: None });
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: None,
+                metric: None,
+            },
+        );
         let original = editor.draft.doc.clone();
         assert_eq!(original.signals.len(), 1);
         assert_eq!(original.layers.len(), 1);
-        let frame = editor.frame("1".into(), Some(5000), 255).unwrap();
+        let frame = editor.frame("1".into(), Some(5000), None, 255).unwrap();
         let index = |name: &str| editor.keys.iter().position(|(s, _)| s == name).unwrap();
         assert_eq!(frame.meters["meter-1"].lit, 6);
         assert_eq!(frame.rgb[index("F1")], [45, 212, 191]);
@@ -392,17 +464,17 @@ mod tests {
             }),
         );
         apply(&mut editor, meter(Change::Brightness { brightness: 128 }));
-        let full = editor.frame("4".into(), Some(10000), 255).unwrap();
+        let full = editor.frame("4".into(), Some(10000), None, 255).unwrap();
         assert_eq!(full.rgb[arrow], [128, 0, 0]);
         assert_ne!(full.rgb[space], [0; 3]);
         assert_ne!(full.rgb[a], [0; 3]);
         assert_eq!(full.rgb.iter().filter(|rgb| **rgb != [0; 3]).count(), 3);
         assert_eq!(
-            editor.frame("4".into(), None, 255).unwrap().rgb,
+            editor.frame("4".into(), None, None, 255).unwrap().rgb,
             vec![[0; 3]; editor.keys.len()]
         );
-        assert!(editor.frame("4".into(), Some(10001), 255).is_err());
-        assert!(editor.frame("1".into(), Some(5000), 255).is_err());
+        assert!(editor.frame("4".into(), Some(10001), None, 255).is_err());
+        assert!(editor.frame("1".into(), Some(5000), None, 255).is_err());
         for _ in 0..3 {
             apply(&mut editor, Edit::Undo);
         }
@@ -414,12 +486,19 @@ mod tests {
     #[test]
     fn shared_signals_remain_linked_and_rejected_edits_preserve_the_frame_and_history() {
         let mut editor = Editor::new().unwrap();
-        apply(&mut editor, Edit::Add { signal: None });
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: None,
+                metric: None,
+            },
+        );
         let id = editor.draft.doc.signals[0].id.clone();
         apply(
             &mut editor,
             Edit::Add {
                 signal: Some(id.clone()),
+                metric: None,
             },
         );
         let update = |max_bp| Edit::Signal {
@@ -444,7 +523,7 @@ mod tests {
             assert!(editor.edit("3", edit, None).is_err());
             assert_eq!(editor.draft.doc, before);
         }
-        let frame = editor.frame("3".into(), Some(3750), 255).unwrap();
+        let frame = editor.frame("3".into(), Some(3750), None, 255).unwrap();
         assert_eq!(frame.meters.len(), 2);
         for value in frame.meters.values() {
             assert_eq!(value.lit, 3);

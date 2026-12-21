@@ -2738,6 +2738,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "eframe",
+ "libc",
  "libloading",
  "serde",
  "serde_json",

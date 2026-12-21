@@ -627,3 +627,38 @@ fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause
     assert_eq!(inspected().id, "layer-demo");
     h.stop();
 }
+
+#[test]
+fn studio_live_cpu_and_ram_match_the_fake_keyboard_without_a_studio_client() {
+    let mut h = Harness::new();
+    let doc: underglow::setup::SetupDocument =
+        serde_json::from_str(include_str!("../examples/cpu-memory.json")).unwrap();
+    let profile = h.dir.join("cpu-memory.toml");
+    fs::write(
+        &profile,
+        toml::to_string(&std::collections::BTreeMap::from([("setup", doc)])).unwrap(),
+    )
+    .unwrap();
+    h.start(profile.to_str().unwrap());
+    assert!(h.log().is_empty());
+    h.cli(&["control", "resume"]);
+    // The active renderer alone has to keep both workers running.
+    std::thread::sleep(Duration::from_millis(1500));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let result = h.cli(&["control", "preview"]);
+        let samples = &result["samples"];
+        if samples["cpu.usage"]["health"] == "ready" && samples["memory.usage"]["health"] == "ready"
+        {
+            let expected: Vec<u8> =
+                serde_json::from_value(result["preview"]["rgb"].clone()).unwrap();
+            h.wait_frame(0, |frame| frame == expected);
+            break;
+        }
+        assert!(Instant::now() < deadline, "no live frame: {samples}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    h.cli(&["control", "pause"]);
+    assert_eq!(h.log().lines().last(), Some("close"));
+    h.stop();
+}

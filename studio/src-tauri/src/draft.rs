@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::time::{SystemTime, UNIX_EPOCH};
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
-use underglow::setup::{Layer, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, Target};
+use underglow::setup::{
+    Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, Target,
+};
 
 const HISTORY: usize = 40;
 pub type Stops = [[u8; 3]; 3];
@@ -19,6 +21,7 @@ pub enum Edit {
     },
     Add {
         signal: Option<String>,
+        metric: Option<Metric>,
     },
     Signal {
         id: String,
@@ -310,7 +313,7 @@ impl Draft {
             }
             Edit::Discard => return Ok(self.base.clone()),
             Edit::Rename { name } => doc.name = name.trim().into(),
-            Edit::Add { signal } => add_meter(&mut doc, signal.as_deref())?,
+            Edit::Add { signal, metric } => add_meter(&mut doc, signal.as_deref(), *metric)?,
             Edit::Signal {
                 id,
                 name,
@@ -370,14 +373,39 @@ fn fresh(prefix: &str, mut taken: impl FnMut(&str) -> bool) -> (String, usize) {
         .unwrap()
 }
 
-fn add_meter(doc: &mut SetupDocument, shared: Option<&str>) -> Result<(), String> {
+fn add_meter(
+    doc: &mut SetupDocument,
+    shared: Option<&str>,
+    metric: Option<Metric>,
+) -> Result<(), String> {
+    let metric = match (shared, metric) {
+        (Some(_), Some(_)) => return Err("Choose a signal or a metric.".into()),
+        (Some(id), None) => {
+            doc.signals
+                .iter()
+                .find(|signal| signal.id == id)
+                .ok_or("Signal no longer exists.")?
+                .metric
+        }
+        (None, metric) => metric.unwrap_or(Metric::CpuUsage),
+    };
     let mut template: SetupDocument =
-        serde_json::from_str(include_str!("../../../examples/cpu-meter.json"))
-            .map_err(|_| "CPU template is invalid.")?;
-    let mut layer = template.layers.remove(0);
+        serde_json::from_str(include_str!("../../../examples/cpu-memory.json"))
+            .map_err(|_| "Meter template is invalid.")?;
+    let index = template
+        .signals
+        .iter()
+        .position(|s| s.metric == metric)
+        .ok_or("This source is unavailable.")?;
+    let mut signal = template.signals.remove(index);
+    let mut layer = template.layers.into_iter().find(|layer| {
+        matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == &signal.id)
+    }).ok_or("Missing meter template.")?;
     let (id, index) = fresh("meter", |id| doc.layers.iter().any(|l| l.id == id));
     layer.id = id;
-    layer.name = if index == 1 {
+    layer.name = if metric == Metric::MemoryUsage {
+        "RAM usage".into()
+    } else if index == 1 {
         "Gradient meter".into()
     } else {
         format!("Gradient meter {index}")
@@ -385,11 +413,15 @@ fn add_meter(doc: &mut SetupDocument, shared: Option<&str>) -> Result<(), String
     let signal = if let Some(id) = shared {
         id.to_owned()
     } else {
-        let mut signal = template.signals.remove(0);
-        let (id, index) = fresh("cpu", |id| doc.signals.iter().any(|s| s.id == id));
+        let prefix = if metric == Metric::MemoryUsage {
+            "ram"
+        } else {
+            "cpu"
+        };
+        let (id, index) = fresh(prefix, |id| doc.signals.iter().any(|s| s.id == id));
         signal.id.clone_from(&id);
         if index != 1 || doc.signals.iter().any(|s| s.name == signal.name) {
-            signal.name = format!("CPU usage {}", index.max(doc.signals.len() + 1));
+            signal.name = format!("{} {}", signal.name, index.max(doc.signals.len() + 1));
         }
         doc.signals.push(signal);
         id
@@ -509,7 +541,10 @@ mod tests {
         };
         let mut draft = Draft::new();
         draft.replace(origin, doc.clone());
-        let add = Edit::Add { signal: None };
+        let add = Edit::Add {
+            signal: None,
+            metric: None,
+        };
         let next = draft.candidate(&add).unwrap();
         next.validate().unwrap();
         assert_eq!(next.layers[..doc.layers.len()], doc.layers);

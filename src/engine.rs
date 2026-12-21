@@ -72,6 +72,11 @@ enum ControlCommand {
         #[arg(value_enum, default_value = "cpu.usage")]
         metric: control::StudioSampleMetric,
     },
+    /// Read a batch of live system metrics (cpu.usage, memory.usage).
+    StudioSamples {
+        #[arg(required = true, num_args = 1..=4, value_parser = parse_metric)]
+        metrics: Vec<Metric>,
+    },
     /// Saved declarative compositions, independent of machine connections.
     Library {
         #[command(subcommand)]
@@ -255,6 +260,8 @@ struct Response {
     studio: Option<StudioInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sample: Option<control::CpuObservation>,
+    #[serde(flatten)]
+    batch: Option<control::SampleBatch>,
     connectors: Vec<crate::managed_connectors::Health>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostics: Option<serde_json::Value>,
@@ -364,6 +371,10 @@ fn validate(text: &str) -> Result<AppConfig, Error> {
     let _ = crate::build_config_signal(&config)?;
     Ok(config)
 }
+fn parse_metric(value: &str) -> Result<Metric, String> {
+    serde_json::from_value(serde_json::Value::String(value.into())).map_err(|e| e.to_string())
+}
+
 fn preset_values() -> clap::builder::PossibleValuesParser {
     clap::builder::PossibleValuesParser::new(underglow::catalog::presets().map(|v| v.id))
 }
@@ -714,6 +725,7 @@ impl Runtime {
         let mut features = vec![
             "gradient-meter".into(),
             "studio-sample".into(),
+            control::SAMPLES_FEATURE.into(),
             "setup-show".into(),
             "library-list".into(),
             "preview".into(),
@@ -726,6 +738,7 @@ impl Runtime {
         Ok(StudioInfo {
             generation: generation.into(),
             setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
+            supported_metrics: control::LIVE_METRICS.to_vec(),
             features,
             active_setup: self.config.setup.as_ref().map(|setup| ActiveSetup {
                 id: setup.id.clone(),
@@ -1262,6 +1275,7 @@ impl Runtime {
             Action::Status
             | Action::StudioInfo
             | Action::StudioSample { .. }
+            | Action::StudioSamples { .. }
             | Action::Diagnostics
             | Action::Preview
             | Action::Connectors
@@ -1601,6 +1615,7 @@ pub fn run(
             let mut studio = None;
             let mut reason = None;
             let mut sample = None;
+            let mut batch = None;
             let mut diagnostics = None;
             let mut preview = None;
             let mut setup = None;
@@ -1653,9 +1668,26 @@ pub fn run(
                             .unwrap_or_default();
                         let metrics = runtime.sources.metrics(required);
                         preview = Some(runtime.preview(metrics)?);
+                        if required != Default::default() {
+                            batch = Some(control::SampleBatch::from_snapshot(
+                                &generation,
+                                required,
+                                &metrics,
+                            ));
+                        }
                         required
                             .contains(Metric::CpuUsage)
                             .then(|| metrics.get(Metric::CpuUsage))
+                    }
+                    Action::StudioSamples { metrics } => {
+                        let required = control::requested_metrics(metrics)?;
+                        let snapshot = runtime.sources.metrics(required);
+                        batch = Some(control::SampleBatch::from_snapshot(
+                            &generation,
+                            required,
+                            &snapshot,
+                        ));
+                        None
                     }
                     Action::StudioSample {
                         metric: control::StudioSampleMetric::CpuUsage,
@@ -1727,7 +1759,10 @@ pub fn run(
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
                 sample,
-                connectors: if studio.is_some() || reason.is_some() {
+                connectors: if studio.is_some()
+                    || reason.is_some()
+                    || (batch.is_some() && preview.is_none())
+                {
                     vec![]
                 } else {
                     runtime
@@ -1737,6 +1772,7 @@ pub fn run(
                         .unwrap_or_default()
                 },
                 studio,
+                batch,
                 diagnostics,
                 preview,
                 setup,
@@ -1792,6 +1828,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
             ControlCommand::StudioResume { expected } => Action::StudioResume { expected },
             ControlCommand::StudioPause { expected } => Action::StudioPause { expected },
             ControlCommand::StudioSample { metric } => Action::StudioSample { metric },
+            ControlCommand::StudioSamples { metrics } => Action::StudioSamples { metrics },
             ControlCommand::Library { command } => match command {
                 LibraryCommand::List => Action::LibraryList,
                 LibraryCommand::Get { id } => Action::LibraryGet { id },

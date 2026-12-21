@@ -2,7 +2,7 @@
 
 Studio is a Tauri desktop editor for the Underglow engine. **Editor** works
 on a private draft. **Engine** shows the selected setup and actual keyboard
-output state. The engine owns the library, the CPU sampler and the keyboard.
+output state. The engine owns the library, CPU and RAM sampling and the keyboard.
 
 ## Run from the repository root
 
@@ -25,11 +25,11 @@ app's setup adoption flow before saving in Studio.
 For a hardware-disabled trial, run `make studio-demo`. It stores changes in
 a temporary library that is deleted when the demo closes.
 
-## Make a CPU meter
+## Make a CPU and RAM dashboard
 
 Open **New setup** for a blank draft and edit its name in the toolbar. The
-demo opens a copy of the [CPU meter](../examples/cpu-meter.json). **Simulate**
-also works offline.
+demo opens [CPU and RAM](../examples/cpu-memory.json) with two live meters.
+CPU simulation also works offline.
 
 1. Choose **Sources** or **Add layer**, then **System → CPU usage → Use in Studio**.
    This creates a named signal and a gradient meter above the other layers.
@@ -44,6 +44,10 @@ also works offline.
    **Preview brightness** limits the whole preview.
 5. Choose **Live** to use whole-machine CPU usage. The first measurement
    takes about a second. An expired reading clears only the CPU contribution.
+6. In **Sources**, choose **Add RAM meter**. The blue-to-violet meter uses
+   the number row from 1 through 0. The editor shows the percentage of physical
+   RAM in use. CPU simulation leaves RAM live. Return CPU to **Live** before
+   resuming on a physical keyboard.
 
 **Sources → Add meter** next to an existing signal reuses its name and range.
 Each layer keeps its own colors, target and brightness. Change the linked
@@ -89,15 +93,16 @@ before using an older engine.
 
 ## Try a temporary engine
 
-The demo installs the CPU meter setup in a fresh engine with a temporary
+The demo installs the CPU and RAM setup in a fresh engine with a temporary
 state directory and `WOOTING_DEV_SIMULATION=1`. It starts paused and cannot
 load either keyboard SDK. Closing the demo stops only its own child engine
 and deletes the temporary state.
 
 Copy the printed demo CLI command into another terminal. Keep the printed
-`WOOTING_STATE_DIR` prefix and replace `studio-info` with `studio-sample cpu.usage`
-to inspect the current observation, or `preview` to see it alongside the
-engine's rendered pixels. Compare results with the same generation and sequence.
+`WOOTING_STATE_DIR` prefix and replace `studio-info` with
+`studio-samples cpu.usage memory.usage` to inspect both observations, or
+`preview` to see them alongside the engine's rendered pixels. Match the
+engine generation and each metric's sequence when comparing responses.
 Use `settings --brightness 134` to check the **Engine** view updates independently
 of preview brightness.
 
@@ -115,19 +120,26 @@ window checks every two seconds, drops stale readings on failure and reconnects
 automatically. A pre-Studio engine can supply basic status with an upgrade
 notice. A protocol mismatch requires matching client and engine builds.
 
-While **Live** is visible, the host's read-only `cpu_sample` command requests
-the latest observation twice per second. All clients and enabled meter layers
-share one engine worker. A paused engine stops measuring five seconds after
-the last request. Studio drops readings after three seconds and clears them
-when the engine restarts.
+The read-only `live_samples` host command polls at most twice a second
+while the editor is visible. RAM is requested only while its source card is
+visible or an enabled RAM meter needs it. The engine reads CPU every second
+and RAM every two seconds. Each worker parks five seconds after demand ends.
+Studio expires CPU at three seconds and RAM at six. Switching CPU simulation
+on or off leaves live RAM meters connected.
+
+New engines advertise `studio-samples-v1` and `supported_metrics` through
+`studio-info`. Older engines still support CPU through `studio-sample`.
+Studio checks live support before pausing to save. The library and setup CLI
+can preserve battery definitions, but live battery sampling is pending.
 
 ## Verify
 
 ```sh
+npm --prefix studio test
 npm --prefix studio run build
 cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
-cargo test --locked --bin underglow cpu::tests
+cargo test --locked --bin underglow -- cpu::tests memory::tests monitor::tests
 cargo test --locked --test gradient_meter
 cargo test --locked --test setup_edits_cli --test matrix_pi studio_
 ```

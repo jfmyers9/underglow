@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLiveCpu } from "./useLiveCpu";
+import { useLiveSamples } from "./useLiveSamples";
 import { ramp, useDraft, useFrame, sameOrigin, type Origin, type Signal } from "./draft";
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
@@ -38,7 +38,21 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const [live, setLive] = useState(true);
   const [simulated, setSimulated] = useState(5000);
   const [brightness, setBrightness] = useState(255);
-  const sample = useLiveCpu(visible && live ? generation : null);
+  const hasMemory = !!output?.liveMetrics.includes("memory.usage");
+  const memoryEnabled = !!draft?.layers.some(l => l.enabled && l.meter &&
+    draft.signals.some(s => s.id === l.meter?.signal && s.metric === "memory.usage"));
+  const samples = useLiveSamples(visible ? generation : null, !!output?.batch,
+    live && !!output?.liveMetrics.includes("cpu.usage"), hasMemory && (memoryEnabled || modal === "sources"));
+  const sample = samples["cpu.usage"];
+  const ram = samples["memory.usage"];
+  const memoryBp = ram?.value_bp ?? null;
+  const ramPercent = memoryBp === null ? "—" : (memoryBp / 100).toFixed(2) + "%";
+  const ramMessage = !output ? "Connect to the engine to read RAM."
+    : !hasMemory ? "Update the engine for live RAM usage."
+    : !ram || ram.health === "warming" ? "Reading physical memory…"
+    : ram.health === "stale" ? "Waiting for fresh memory data…"
+    : ram.health === "unavailable" ? "RAM usage unavailable. Retrying…"
+    : "Sample age " + ((ram.age_ms ?? 0) / 1000).toFixed(1) + " s";
   const valueBp = live ? sample?.value_bp ?? null : simulated;
   const message = !generation
     ? engine === "connected" || engine === "incompatible" ? "Update the engine for live CPU usage."
@@ -49,7 +63,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     : sample.health === "unavailable" ? "CPU usage unavailable. Retrying…"
     : "Sample age " + ((sample.age_ms ?? 0) / 1000).toFixed(1) + " s";
   const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
-    valueBp, brightness, live ? generation ?? "offline" : "simulation");
+    valueBp, memoryEnabled ? memoryBp : null, brightness, (generation ?? "offline") + (live ? ":live" : ":simulation"));
   const layer = draft?.layers.find(l => l.id === selected);
   const meter = layer?.meter;
   const signal = draft?.signals.find(s => s.id === meter?.signal);
@@ -77,9 +91,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="Signal name"]')?.focus());
     } else sources();
   }
-  function add(signal: string | null) {
+  function add(signal: string | null, metric?: "memory.usage") {
     close();
-    void edit({ kind:"add", signal });
+    void edit({ kind:"add", signal, metric });
   }
   const issue = error || (failed ? "Could not render this frame." : "");
   return <div className="editor">
@@ -126,12 +140,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <p className="privacy">Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard.</p>
       </aside>
       <div className="canvas">
-        {draft.schema_version === 3 && <p className="context">This build saves memory and battery signals. Their meters stay idle until live sampling is available.</p>}
+        {draft.signals.some(s => s.metric.startsWith("battery.")) && <p className="context">Battery meters stay idle until battery sampling is available.</p>}
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
-            <span className="count">{meter && reading && valueBp !== null
+            <span className="count">{meter && reading && reading.normalized !== null
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
                 reading.lit + " / " + meter.keys.length + " keys filled" : "Preview"}</span>
           </div>
@@ -163,6 +177,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
                   <button key={bp} aria-pressed={bp===simulated} onClick={() => setSimulated(bp)}>{bp/100}%</button>)}</div>
               </div>}
           </div>
+          {memoryEnabled && <div className="line scaled">
+            <span>System RAM usage · {ramMessage}</span>
+            <output aria-label="RAM usage">{ramPercent}</output>
+          </div>}
           {signal?.metric === "cpu.usage" && <div className="line scaled">
             <span>{signal.name} · normalized</span>
             <b>{reading?.normalized == null ? "—" : reading.normalized / 100 + "%"}</b>
@@ -186,6 +204,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <p>{live ? message : "Simulated input · switch to Live for real CPU usage"}</p>
         <p>Create a signal spanning 0–100% and a gradient meter on F1–F12.</p>
         <button className="primary" onClick={() => add(null)}>Use in Studio</button>
+      </div>
+      <div className="source memory">
+        <div className="label">System</div>
+        <div className="line"><h2>RAM usage</h2><output>{ramPercent}</output></div>
+        <p>{ramMessage}</p>
+        <p>Show physical memory in use on the number row, from 1 through 0. Swap is excluded.</p>
+        <button className="primary" disabled={!hasMemory} onClick={() => add(null, "memory.usage")}>Add RAM meter</button>
       </div>
       {!!draft.signals.length && <><h3>Reuse a signal</h3>
         {draft.signals.map(s => {

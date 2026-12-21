@@ -88,6 +88,12 @@ pub fn save(
             doc.schema_version
         ));
     }
+    let supported = info.live_metrics();
+    if doc.signals.iter().any(|s| !supported.contains(&s.metric)) {
+        return Err(
+            "This engine cannot sample every signal in the setup. Lighting is unchanged.".into(),
+        );
+    }
     if Origin::from_info(info)? != expected {
         return Err(CONFLICT.into());
     }
@@ -272,7 +278,7 @@ mod tests {
                     continue;
                 }
                 let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"paused","brightness":255},
-                    "studio":{"generation":"test","setup_versions":[1,2],"features":["studio-save"],
+                    "studio":{"generation":"test","setup_versions":[1,2],"features":["studio-save","studio-sample"],
                     "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":if committed {4} else {3}},"library_revision":if committed {9} else {8}},
                     "setup":{"document":acknowledged,"revision":4}});
                 writeln!(stream, "{reply}").unwrap();

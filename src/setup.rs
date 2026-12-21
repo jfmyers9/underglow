@@ -78,7 +78,7 @@ pub enum SignalSource {
 
 /// Stable setup identifiers. Membership here describes storage, independent of
 /// whether the running engine or the current machine can supply a reading.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Metric {
     #[serde(rename = "cpu.usage")]
     CpuUsage,

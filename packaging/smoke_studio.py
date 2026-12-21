@@ -66,7 +66,7 @@ def exercise(folder, examples, home, env):
         if step == 'reopen':
             env['WOOTING_DEV_SIMULATION'] = '1'
         if step == 'rollback':
-            (state / 'state.json').rename(state / 'preserved-v2.json')
+            (state / 'state.json').rename(state / 'preserved-v3.json')
             shutil.copy2(state / 'state.before-signals.json', state / 'state.json')
         with subprocess.Popen([cli, 'engine', '--paused'], env=env, cwd=home) as engine:
             try:
@@ -85,7 +85,7 @@ def exercise(folder, examples, home, env):
                     saved = control('studio-save', '--generation', info['generation'], '--id', active['id'],
                                     '--revision', str(active['revision']), '--library-revision',
                                     str(info['library_revision']), '--mode', 'create',
-                                    data=(examples / 'cpu-meter.json').read_text())['setup']['document']
+                                    data=(examples / 'cpu-memory.json').read_text())['setup']['document']
                     check((state / 'state.before-signals.json').read_bytes() == before, 'bad v1 backup')
                 elif step == 'reopen':
                     check(control('setup', 'show')['setup']['document'] == saved, 'setup lost after restart')
@@ -93,8 +93,8 @@ def exercise(folder, examples, home, env):
                           'library differs from active setup')
                     app = subprocess.run([folder / 'underglow-studio', '--smoke-test'], cwd=home, env=env,
                                          capture_output=True, text=True, timeout=40)
-                    check(app.returncode == 0 and 'Studio smoke: live meter frame sent' in app.stdout,
-                          'WebView did not request a live meter frame: ' + app.stderr)
+                    check(app.returncode == 0 and 'Studio smoke: CPU and RAM active' in app.stdout,
+                          'WebView did not deliver a live CPU and RAM frame: ' + app.stderr)
                     control('studio-info')
                 else:
                     check(control('setup', 'show')['setup']['document'] == original, 'rollback lost original setup')

@@ -4,6 +4,7 @@ mod preview;
 
 use serde::Serialize;
 use underglow::control::{self, ControlError, Discovery};
+use underglow::setup::Metric;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -23,7 +24,8 @@ enum Connection {
 
 #[derive(Serialize)]
 struct Details {
-    live_cpu: bool,
+    live_metrics: Vec<Metric>,
+    batch: bool,
     can_save: bool,
     can_resume: bool,
     generation: String,
@@ -52,7 +54,8 @@ impl From<Result<Discovery, ControlError>> for Connection {
                     Box::new(Details {
                         can_save: info.features.iter().any(|f| f == "studio-save"),
                         can_resume: info.features.iter().any(|f| f == "studio-resume"),
-                        live_cpu: info.features.iter().any(|f| f == "studio-sample"),
+                        live_metrics: info.live_metrics(),
+                        batch: info.features.iter().any(|f| f == control::SAMPLES_FEATURE),
                         generation: info.generation,
                         setup_versions: info.setup_versions,
                         library_revision: info.library_revision.to_string(),
@@ -82,19 +85,28 @@ async fn engine_status() -> Connection {
     .unwrap_or(Connection::Failed)
 }
 
-// Reading the CPU source is independent of the private renderer. Never
-// accept a sample, a socket path, or an arbitrary metric from the window.
+// Only a bounded, typed list of metric IDs crosses into the engine.
 #[tauri::command]
-async fn cpu_sample() -> Result<control::CpuObservation, ()> {
+async fn live_samples(metrics: Vec<Metric>, legacy: bool) -> Result<control::SampleBatch, ()> {
+    control::requested_metrics(&metrics).map_err(|_| ())?;
     let start = std::time::Instant::now();
-    let mut sample = tauri::async_runtime::spawn_blocking(|| {
+    let mut batch = tauri::async_runtime::spawn_blocking(move || {
         let dir = control::state_dir().map_err(|_| ())?;
-        control::cpu_sample(&dir).map_err(|_| ())
+        if legacy {
+            if metrics != [Metric::CpuUsage] {
+                return Err(());
+            }
+            control::cpu_sample(&dir)
+                .map(control::SampleBatch::from_cpu)
+                .map_err(|_| ())
+        } else {
+            control::studio_samples(&dir, &metrics).map_err(|_| ())
+        }
     })
     .await
     .map_err(|_| ())??;
-    sample.advance(start.elapsed());
-    Ok(sample)
+    batch.advance(start.elapsed());
+    Ok(batch)
 }
 
 struct SmokeTest(bool);
@@ -117,7 +129,7 @@ fn main() {
         ))
         .invoke_handler(tauri::generate_handler![
             engine_status,
-            cpu_sample,
+            live_samples,
             preview::open_editor,
             preview::edit_draft,
             preview::load_active,
@@ -151,6 +163,7 @@ mod tests {
                 generation: "test".into(),
                 features: vec![],
                 setup_versions: vec![1],
+                supported_metrics: vec![],
                 library_revision: u64::MAX,
                 active_setup: Some(ActiveSetup {
                     id: "setup".into(),

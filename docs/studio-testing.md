@@ -27,8 +27,8 @@ Going directly from v1 to v3 creates both. Later upgrades may create
 timestamped copies. A backup failure blocks the save. See the
 [setup version and rollback guide](setup-format.md#studio-storage-and-rollback).
 
-In Phase 7.2 the engine stores memory and battery definitions. Their meters
-remain idle during testing. CPU continues to support live and simulated input.
+Use matching Studio and engine builds for live RAM. The CPU meter still
+works with older CPU-only engines. Battery signals remain unavailable.
 
 ## Install on macOS
 
@@ -76,6 +76,9 @@ desktop user and leave system permissions unchanged during simulation.
 2. Create a new setup, add **System → CPU usage**, and target F1 through
    F12. In Simulate, check 0%, 25%, 50%, 75%, 99.99% and 100% light
    0, 3, 6, 9, 11 and 12 keys. Check keyboard navigation and resize the window.
+   Choose **Sources → Add RAM meter**. Check that the number row follows
+   physical RAM usage while you simulate CPU. Compare both readings in Live
+   mode with `"$BIN/underglow" control studio-samples cpu.usage memory.usage`.
 3. **Save setup**, reopen from **Library**, then restart Studio. Confirm the
    same name, gradient, signal range and targets. Check **Live** against
    `"$BIN/underglow" control preview`. Saving leaves lighting paused.
@@ -83,7 +86,7 @@ desktop user and leave system permissions unchanged during simulation.
    survives, a stale save is blocked and you can load active or save a copy.
    Check the companion can read the meter without dropping it.
 5. Only with explicit hardware opt-in, choose **Live → Resume lighting**.
-   Verify idle and changing CPU load, F1–F12 placement, the gradient and
+   Verify changing CPU load on F1–F12, RAM on 1–0, both gradients and
    unaffected keys. Check a missing keyboard, retry, unplug and reconnect.
    Quit Studio and verify the lighting continues. Reopen Studio and pause,
    or use `"$BIN/underglow" control pause`. Verify Wootility regains control.

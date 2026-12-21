@@ -1,4 +1,5 @@
 //! Hardware-independent, bounded local fact publishing. This endpoint cannot control lighting.
+use crate::monitor::Monitor;
 use crate::ownership::{self, Error};
 use clap::{Args, Subcommand};
 use serde::Deserialize;
@@ -29,7 +30,8 @@ struct SourceState {
 #[derive(Clone)]
 pub(crate) struct SharedSources {
     external: Arc<Mutex<SourceState>>,
-    pub(crate) cpu: crate::cpu::Monitor,
+    pub(crate) cpu: Monitor,
+    pub(crate) memory: Monitor,
 }
 
 pub(crate) struct Observation {
@@ -41,7 +43,8 @@ pub(crate) struct Observation {
 impl Default for SharedSources {
     fn default() -> Self {
         Self {
-            cpu: Default::default(),
+            cpu: Monitor::new::<crate::cpu::Cpu>(),
+            memory: Monitor::new::<crate::memory::Memory>(),
             external: Arc::new(Mutex::new(SourceState {
                 origin: Instant::now(),
                 registry: Registry::default(),
@@ -55,10 +58,8 @@ impl SharedSources {
     pub(crate) fn metrics(&self, required: MetricSet) -> MetricSnapshot {
         MetricSnapshot::capture(required, |metric| match metric {
             Metric::CpuUsage => self.cpu.read(),
-            // Schema support precedes the live providers. Never substitute CPU or zero.
-            Metric::MemoryUsage | Metric::BatteryLevel | Metric::BatteryCharging => {
-                Default::default()
-            }
+            Metric::MemoryUsage => self.memory.read(),
+            Metric::BatteryLevel | Metric::BatteryCharging => Default::default(),
         })
     }
 

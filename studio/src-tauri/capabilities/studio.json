@@ -6,7 +6,7 @@
   ],
   "permissions": [
     "allow-engine-status",
-    "allow-cpu-sample",
+    "allow-live-samples",
     "allow-open-editor",
     "allow-edit-draft",
     "allow-load-active",

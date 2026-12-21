@@ -46,10 +46,11 @@ One basis point is 0.01%.
 | `battery.charging` | Charging state | Fixed `min_bp = 0`, `max_bp = 10000` |
 
 Charging uses 0 for off and 10000 for on. A missing reading is unavailable.
-In Phase 7.2, Studio and the engine can store and reopen all four definitions.
-Only CPU provides live data. Memory and battery meters stay transparent
-until their providers are installed. The CPU simulator and the legacy
-`studio-sample` command only supply `cpu.usage`.
+The [CPU and RAM dashboard](../examples/cpu-memory.json) uses both live
+metrics. The engine also stores battery definitions. Battery readings remain
+unavailable until a provider is added. Studio requires live support for each
+signal before pausing to save. The library and setup CLI retain support for
+all four definitions.
 
 A layer with `kind = "gradient-meter"` references the signal by `signal_id`
 and supplies exactly three RGB byte triples in `colors`. Multiple layers
@@ -67,18 +68,43 @@ bound. Earlier v2 builds only accepted F1–F12. Unfilled keys let lower layers
 show through. Layer brightness, opacity, blend and the final brightness cap
 use the same pipeline as other layers.
 
-The engine measures whole-machine CPU usage once per second on demand.
-`control studio-sample cpu.usage` returns the cached `sample` with an engine
-generation, decimal sequence string, age in milliseconds, health and value
-in basis points. The first interval warms up. A fresh zero is valid. Warming,
-stale (three seconds old) and unavailable samples contribute no pixels and
-carry null values. Studio's **Simulate** mode stays private to the desktop app.
+### Live readings
 
-For enabled CPU meters, `control preview` includes the same `sample` used for
-the frame. Both commands renew sampling for five seconds, even while lighting
-is paused. The preview's `meters` object is keyed by layer ID with
-the signal ID, name, health, raw and normalized basis points, and lit count.
-A setup stores only definitions. Public sharing remains v1-only.
+The engine samples CPU once a second and physical RAM every two seconds on
+demand. CPU needs a first measurement interval. Memory is a point-in-time
+ratio of used to total physical RAM, rounded to the nearest basis point.
+Linux uses total minus available. macOS counts internal pages less purgeable
+pages, plus wired and compressed pages. The ratio excludes swap and process
+limits. A failed measurement contributes no pixels. A measured zero is valid.
+
+```sh
+underglow control studio-info
+underglow control studio-samples cpu.usage memory.usage
+underglow control preview
+```
+
+`studio-info` advertises `studio-samples-v1` and a `supported_metrics` list
+independent of the setup versions the engine can read. The request takes one
+or more distinct supported IDs, up to four. The corresponding socket request
+is read-only.
+
+```json
+{"schema_version":1,"action":"studio-samples","metrics":["cpu.usage","memory.usage"]}
+```
+
+The response contains an engine `generation` and a `samples` map keyed by
+the requested IDs. Each entry carries a decimal-string `sequence`, `age_ms`,
+`health` and `value_bp`. Compare sequence numbers within the same provider
+and engine generation. Warming, stale and unavailable readings have null
+values. CPU expires at three seconds and RAM at six. A request renews demand
+for five seconds, even when lighting is paused. Only enabled meter layers
+renew demand from active lighting.
+
+`control preview` returns readings and per-layer `preview.meters` from the
+same snapshot used to render the pixels. For CPU consumers it retains the
+scalar `sample` also returned by `control studio-sample cpu.usage`.
+Simulation stays private to Studio. A setup stores only definitions.
+Public sharing remains v1-only.
 
 ## Studio storage and rollback
 
@@ -424,8 +450,8 @@ input failure hides only input-dependent contributions until input recovers
 uses the same pure compiler/renderer as live runs, without either SDK or provider
 initialization. Ordinary config previews have no live facts. Engine `control
 preview` uses an independent canonical runtime with read-only live facts and
-synthetic keyboard input, including while paused. A CPU meter can request
-CPU sampling. Preview leaves lighting and external producers unchanged.
+synthetic keyboard input, including while paused. Meters can request live
+CPU and RAM samples. Preview leaves lighting and external producers unchanged.
 Legacy notifications and automation remain optional overlays.
 
 Live setup programs initialize input only in the existing session lifecycle and

@@ -32,7 +32,7 @@ export type Edit =
   | { kind: "resume" | "pause"; expected: Origin }
   | { kind: "start" }
   | { kind: "rename"; name: string }
-  | { kind: "add"; signal: string | null }
+  | { kind: "add"; signal: string | null; metric?: "cpu.usage" | "memory.usage" }
   | ({ kind: "signal" } & Omit<Signal, "metric">)
   | { kind: "delete-signal"; id: string }
   | { kind: "meter"; id: string; change: Change };
@@ -126,28 +126,28 @@ type Frame = {
   generation: string; sequence: string; rgb: RGB[];
   meters: Record<string, { lit: number; normalized: number | null; active: boolean }>;
 };
-type Request = { generation: string; valueBp: number | null; brightness: number; source: string; animated: boolean };
+type Request = { generation: string; valueBp: number | null; memoryBp: number | null; brightness: number; source: string; animated: boolean };
 
-function receiveFrame({ generation, brightness, valueBp }: Request) {
+function receiveFrame({ generation, brightness, valueBp, memoryBp }: Request) {
   return new Promise<Frame>((resolve, reject) => {
     const channel = new Channel<Frame>(resolve);
-    invoke("preview_frame", { generation, brightness, valueBp, channel }).catch(reject);
+    invoke("preview_frame", { generation, brightness, values: { cpu: valueBp, memory: memoryBp }, channel }).catch(reject);
   });
 }
 
 // Pull the next frame only after delivery. Changes during a render replace
 // the pending input, never queue up obsolete frames or request engine samples.
 export function useFrame(visible: boolean, generation: string | undefined, animated: boolean,
-  valueBp: number | null, brightness: number, source: string) {
+  valueBp: number | null, memoryBp: number | null, brightness: number, source: string) {
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const sequence = useRef(-1n);
   const timer = useRef<number | undefined>(undefined);
-  const [last, setLast] = useState<{ frame: Frame; source: string; available: boolean }>();
+  const [last, setLast] = useState<{ frame: Frame; source: string; cpu: boolean; memory: boolean }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, valueBp, brightness, source };
+    const request = { generation, animated, valueBp, memoryBp, brightness, source };
 
     async function render() {
       const input = latest.current;
@@ -158,7 +158,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
         const frame = await receiveFrame(input);
         if (input === latest.current && frame.generation === input.generation && BigInt(frame.sequence) > sequence.current) {
           sequence.current = BigInt(frame.sequence);
-          setLast({ frame, source: input.source, available: input.valueBp !== null });
+          setLast({ frame, source: input.source, cpu: input.valueBp !== null, memory: input.memoryBp !== null });
           setFailed(false);
         }
       } catch {
@@ -181,9 +181,9 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
       window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [visible, generation, animated, valueBp, brightness, source]);
+  }, [visible, generation, animated, valueBp, memoryBp, brightness, source]);
 
-  const frame = last && last.source === source && last.available === (valueBp !== null)
+  const frame = last && last.source === source && last.cpu === (valueBp !== null) && last.memory === (memoryBp !== null)
     && last.frame.generation === generation ? last.frame : undefined;
   return { frame, failed };
 }

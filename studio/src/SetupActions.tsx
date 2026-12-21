@@ -5,7 +5,7 @@ import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
   state: string; error: boolean; brightness: number;
-  setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
+  liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
 };
 type Props = {
   draft: Draft; edit: (edit: Edit) => void; engine: string; output: Output | null;
@@ -45,7 +45,8 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
   const close = () => setConfirm(undefined);
   const running = !!output && (output.state !== "paused" || output.error);
   const supported = output?.canSave && active;
-  const compatible = output?.setupVersions.includes(draft.schema_version);
+  const compatible = output?.setupVersions.includes(draft.schema_version)
+    && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const saved = draft.selected && !draft.dirty && !changed;
   const show = (action: Confirmation["action"]) => {
     if (!active || !output) return;
@@ -69,7 +70,7 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">Update the engine to save v{draft.schema_version}</span>}
+        {!compatible && <span className="action-hint">Update the engine to save these signals</span>}
         <button className="primary" disabled={!compatible} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
