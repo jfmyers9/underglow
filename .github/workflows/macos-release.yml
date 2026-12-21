@@ -29,7 +29,7 @@ permissions:
 jobs:
   candidate:
     if: ${{ inputs.verified_inputs }}
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: ${{ inputs.minimum_os }}
