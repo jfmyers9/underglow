@@ -558,6 +558,9 @@ Use the [development loop](docs/dev.md) for hardware-free previews and
 [visualization guide](docs/visualizations.md) to add effects in parallel using
 the shared engine/GUI renderers.
 
+Try the [disk utilization preview](docs/command-sources.md) to render a single
+recorded or live `df` sample on F1–F12 without changing the active keyboard.
+
 ```sh
 make check
 make test

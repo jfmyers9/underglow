@@ -1,5 +1,7 @@
 mod api_sources;
 mod battery;
+mod child_process;
+mod command_sources;
 mod config;
 mod connection_store;
 mod cpu;
@@ -61,6 +63,9 @@ enum Command {
     Engine(engine::EngineOptions),
     #[command(hide = true)]
     ApiDev(api_sources::Options),
+    /// Render one disk sample without a keyboard or persistent engine.
+    #[command(hide = true)]
+    DiskDev(command_sources::Options),
     /// Control a running engine over its user-private Unix socket; emits JSON.
     Control(engine::ControlOptions),
     /// Publish external facts without changing engine controls or acquiring hardware.
@@ -331,6 +336,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let needs_hardware = match &cli.command {
         Command::Engine(_)
         | Command::ApiDev(_)
+        | Command::DiskDev(_)
         | Command::Control(_)
         | Command::External(_)
         | Command::Diagnostics(_)
@@ -350,6 +356,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     match cli.command {
+        Command::DiskDev(options) => command_sources::run(options, interrupted)?,
         Command::ApiDev(options) => api_sources::run(options, &interrupted)?,
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
         Command::Control(options) => engine::control(options)?,

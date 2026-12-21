@@ -1,0 +1,2 @@
+Filesystem     1024-blocks      Used Available Capacity  Mounted on
+/dev/disk9s1s1   971350180  13480000 532000000     3%    /

@@ -1,12 +1,10 @@
 //! Explicitly trusted, engine-owned producers. Never constructed by profile validation/rendering.
+use crate::child_process::Process;
 use crate::ingress::SharedSources;
 use crate::ownership::Error;
 use serde::Serialize;
 use std::io::{self, Read};
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -119,92 +117,6 @@ impl Drop for Supervisor {
     }
 }
 
-unsafe extern "C" {
-    fn kill(pid: i32, signal: i32) -> i32;
-    fn waitid(idtype: u32, id: u32, info: *mut std::ffi::c_void, options: i32) -> i32;
-}
-
-/// Peek without reaping: the owned leader's PID must remain reserved until its
-/// group has been signaled, otherwise PID reuse could target an unrelated group.
-fn exited_unreaped(pid: u32) -> io::Result<bool> {
-    #[cfg(target_os = "macos")]
-    const WNOWAIT: i32 = 0x20;
-    #[cfg(not(target_os = "macos"))]
-    const WNOWAIT: i32 = 0x01000000;
-    // siginfo_t is <=128 bytes on supported macOS/Linux, aligned to <=8 bytes.
-    // Only si_signo (the first C int) is read; no platform-dependent union layout.
-    let mut info = [0u64; 32];
-    // SAFETY: P_PID=1, WEXITED=4, WNOHANG=1; storage is writable and oversized.
-    // WNOWAIT preserves the child for std::process::Child::try_wait to reap later.
-    let result = unsafe { waitid(1, pid, info.as_mut_ptr().cast(), 4 | 1 | WNOWAIT) };
-    if result < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the buffer is aligned and initialized; si_signo is the first int.
-    Ok(unsafe { *info.as_ptr().cast::<i32>() } != 0)
-}
-
-struct Process {
-    child: Child,
-    stdout: Option<UnixStream>,
-    killed: bool,
-    group_signaled: bool,
-    reaped: bool,
-}
-impl Process {
-    fn spawn(config: &ConnectorConfig) -> io::Result<Self> {
-        let (stdout, peer) = UnixStream::pair()?;
-        stdout.set_nonblocking(true)?;
-        // A socketpair is a bounded stdout transport without blocking reader threads
-        // or platform-specific fcntl constants. The child endpoint stays blocking.
-        let mut command = Command::new(&config.command[0]);
-        command.args(&config.command[1..]).envs(&config.env);
-        if let Some(directory) = &config.working_dir {
-            command.current_dir(directory);
-        }
-        let child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(OwnedFd::from(peer)))
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
-        Ok(Self {
-            child,
-            stdout: Some(stdout),
-            killed: false,
-            group_signaled: false,
-            reaped: false,
-        })
-    }
-
-    fn terminate(&mut self) {
-        if !self.killed {
-            self.stdout = None;
-            self.signal_group();
-            self.killed = true;
-        }
-    }
-    fn signal_group(&mut self) {
-        if !self.group_signaled {
-            // SAFETY: process_group(0) created an owned group whose ID is this
-            // child's positive PID. Never signal zero, the engine group, or a name.
-            unsafe {
-                kill(-(self.child.id() as i32), 9);
-            }
-            self.group_signaled = true;
-        }
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        self.terminate();
-        // Normal paths already reaped with try_wait. This is a panic safety net,
-        // off the render thread; never abandon an owned direct child as a zombie.
-        let _ = self.child.wait();
-    }
-}
-
 struct Entry {
     config: ConnectorConfig,
     process: Option<Process>,
@@ -276,7 +188,7 @@ impl Entry {
             self.frames = 0;
             self.bytes = 0;
         }
-        let Some(stdout) = self.process.as_mut().and_then(|p| p.stdout.as_mut()) else {
+        let Some(stdout) = self.process.as_mut().and_then(Process::stdout) else {
             return Ok(());
         };
         let mut bytes = [0u8; 4096];
@@ -347,7 +259,7 @@ impl Entry {
         Ok(())
     }
     fn tick(&mut self, sources: &SharedSources) {
-        if self.process.as_ref().is_some_and(|p| !p.killed) {
+        if self.process.as_ref().is_some_and(|p| !p.terminated()) {
             if let Err(e) = self.read(sources) {
                 self.failed(e);
             }
@@ -359,26 +271,17 @@ impl Entry {
                 self.failures = 0;
             }
         }
-        if let Some(p) = &mut self.process {
-            let result = if p.reaped {
-                Ok(())
-            } else {
-                (|| -> io::Result<()> {
-                    if exited_unreaped(p.child.id())? {
-                        // Signal before reaping, but retain stdout to drain final facts.
-                        p.signal_group();
-                        p.reaped = p.child.try_wait()?.is_some();
-                    }
-                    Ok(())
-                })()
-            };
-            if let Err(e) = result
-                && !p.killed
-            {
-                self.failed(format!("cannot inspect producer: {e}"));
-            }
+        if let Some(p) = &mut self.process
+            && let Err(e) = p.try_reap()
+            && !p.terminated()
+        {
+            self.failed(format!("cannot inspect producer: {e}"));
         }
-        if self.process.as_ref().is_some_and(|p| p.reaped && p.killed) {
+        if self
+            .process
+            .as_ref()
+            .is_some_and(|p| p.reaped() && p.terminated())
+        {
             self.process = None;
         }
         if self.retiring || !self.config.enabled || !self.config.trusted || self.process.is_some() {
@@ -397,7 +300,14 @@ impl Entry {
         self.window = Instant::now();
         self.frames = 0;
         self.bytes = 0;
-        match Process::spawn(&self.config) {
+        let mut command = Command::new(&self.config.command[0]);
+        command
+            .args(&self.config.command[1..])
+            .envs(&self.config.env);
+        if let Some(directory) = &self.config.working_dir {
+            command.current_dir(directory);
+        }
+        match Process::spawn(command) {
             Ok(p) => {
                 self.process = Some(p);
                 self.started = Instant::now();
@@ -409,7 +319,7 @@ impl Entry {
         let running = self
             .process
             .as_ref()
-            .is_some_and(|p| !p.killed && !p.reaped);
+            .is_some_and(|p| !p.terminated() && !p.reaped());
         Health {
             id: self.config.id.clone(),
             source: self.config.source.clone(),
@@ -433,7 +343,7 @@ impl Entry {
                 && self
                     .last_message
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(30)),
-            pid: self.process.as_ref().map(|p| p.child.id()),
+            pid: self.process.as_ref().map(Process::id),
             restarts: self.restarts,
             retry_in_ms: self
                 .retry_at
