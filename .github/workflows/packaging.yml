@@ -21,7 +21,7 @@ jobs:
       - name: Linux native relocation test prerequisite
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y patchelf pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libgl1-mesa-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.94.1
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
