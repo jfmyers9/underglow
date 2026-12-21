@@ -18,58 +18,72 @@ const FILE: &str = "command-sources.json";
 pub(crate) struct Store {
     schema_version: u32,
     pub revision: u64,
-    sources: Vec<Source>,
+    pub(super) sources: Vec<Source>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Source {
-    connection_id: String,
-    operation_id: String,
-    revision: u64,
-    execution_revision: u64,
-    name: String,
-    program: PathBuf,
-    executable: runner::FileIdentity,
-    sha256: String,
-    volume: (u64, u64),
-    args: Vec<String>,
-    working_dir: String,
-    environment: String,
-    reader: String,
-    interval_seconds: u64,
-    timeout_seconds: u64,
-    fields: Vec<Field>,
+pub(super) struct Source {
+    pub(super) connection_id: String,
+    pub(super) operation_id: String,
+    pub(super) revision: u64,
+    pub(super) execution_revision: u64,
+    pub(super) name: String,
+    pub(super) program: PathBuf,
+    pub(super) executable: runner::FileIdentity,
+    pub(super) sha256: String,
+    pub(super) volume: (u64, u64),
+    pub(super) args: Vec<String>,
+    pub(super) working_dir: String,
+    pub(super) environment: String,
+    pub(super) reader: String,
+    pub(super) interval_seconds: u64,
+    pub(super) timeout_seconds: u64,
+    pub(super) fields: Vec<Field>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Field {
-    field_id: String,
-    selector: String,
-    unit: String,
+pub(super) struct Field {
+    pub(super) field_id: String,
+    pub(super) selector: String,
+    pub(super) unit: String,
+}
+
+pub(super) fn fingerprint(file: &File) -> Result<String> {
+    const MAX_IMAGE: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Definition)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE {
+        return Err(Error::Definition);
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    Ok(digest.as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 impl Source {
+    // Only a metadata rename can preserve an execution grant.
+    pub(super) fn same_execution(&self, other: &Self) -> bool {
+        if self == other {
+            return true;
+        }
+        let mut renamed = self.clone();
+        renamed.revision = other.revision;
+        renamed.name.clone_from(&other.name);
+        renamed == *other
+    }
+
     fn disk(operation_id: String, name: String) -> Result<Self> {
         let program = runner::df_path().map_err(|_| Error::Definition)?;
         let file = File::open(&program).map_err(|_| Error::Definition)?;
         let executable = runner::executable_id(file.metadata().map_err(|_| Error::Definition)?)
             .map_err(|_| Error::Definition)?;
-        // Capture only the fixed system executable. Never follow a path from JSON.
-        const MAX_IMAGE: u64 = 16 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        file.take(MAX_IMAGE + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Definition)?;
-        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE {
-            return Err(Error::Definition);
-        }
+        let sha256 = fingerprint(&file)?;
         executable
             .check_path(&program)
             .map_err(|_| Error::Definition)?;
-        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
-        let sha256 = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
         let volume = runner::volume_id().map_err(|_| Error::Definition)?;
         Ok(Self {
             connection_id: id("cmd")?,
@@ -331,6 +345,19 @@ pub fn run(opts: Options) -> std::result::Result<(), crate::ownership::Error> {
 mod fixtures;
 
 #[cfg(test)]
+pub(super) fn fixture_disk(operation_id: String, name: String) -> Result<Source> {
+    let mut store: Store = serde_json::from_value(fixtures::command_store()).unwrap();
+    let mut source = store.sources.remove(0);
+    source.connection_id = id("cmd")?;
+    source.operation_id = operation_id;
+    source.name = name;
+    for field in &mut source.fields {
+        field.field_id = id("field")?;
+    }
+    Ok(source)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
@@ -348,18 +375,6 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
-    }
-
-    fn fixture_disk(operation_id: String, name: String) -> Result<Source> {
-        let mut store: Store = serde_json::from_value(fixtures::command_store()).unwrap();
-        let mut source = store.sources.remove(0);
-        source.connection_id = id("cmd")?;
-        source.operation_id = operation_id;
-        source.name = name;
-        for field in &mut source.fields {
-            field.field_id = id("field")?;
-        }
-        Ok(source)
     }
 
     #[test]

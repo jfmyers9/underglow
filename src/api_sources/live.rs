@@ -119,6 +119,8 @@ impl Live {
         keys.iter()
             .map(|key| {
                 let mut reading = FieldReading {
+                    provider: None,
+                    next_run_ms: None,
                     key: key.clone(),
                     revision: "0".into(),
                     sequence: "0".into(),

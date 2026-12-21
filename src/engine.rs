@@ -48,6 +48,11 @@ pub struct ControlOptions {
 }
 #[derive(Debug, Subcommand)]
 enum ControlCommand {
+    /// Review, test, approve, inspect or stop a saved command source.
+    Command {
+        #[command(subcommand)]
+        command: control::command::Operation,
+    },
     Status,
     /// Read Studio compatibility, active setup identity and lighting status.
     StudioInfo,
@@ -251,6 +256,8 @@ struct Response {
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     api: Option<control::api::Reply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<serde_json::Value>,
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<StudioReason>,
@@ -769,6 +776,8 @@ impl Runtime {
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
+            control::command::FEATURE.into(),
+            control::command::READINGS.into(),
             control::api::READINGS.into(),
             control::api::ACTIVATION.into(),
             "setup-show".into(),
@@ -779,6 +788,7 @@ impl Runtime {
         ];
         if crate::api_sources::simulation() {
             features.push(control::api::FIXTURES.into());
+            features.push(control::command::FIXTURES.into());
         }
         if !crate::sdk::hardware_disabled() {
             features.push("studio-resume".into());
@@ -1387,6 +1397,9 @@ impl Runtime {
     }
     fn action(&mut self, action: Action) -> ProgramResult {
         match action {
+            Action::CommandSources { .. } | Action::StudioReadingsV2 { .. } => {
+                return Err("Command sources require an engine identity check".into());
+            }
             Action::Api { .. } => return Err("API commands require a generation check".into()),
             Action::StudioSave { .. }
             | Action::StudioPause { .. }
@@ -1680,6 +1693,8 @@ pub fn run(
     let mut sources = crate::ingress::SharedSources::default();
     let mut live_api = crate::api_sources::Live::new(&dir);
     live_api.attach(&mut sources);
+    let mut commands = command_sources::Studio::default();
+    commands.attach(&mut sources);
     let mut ingress = crate::ingress::Server::bind(&dir, sources.clone())?;
     save(&dir, &saved)?;
     let connectors = Some(crate::managed_connectors::Supervisor::start(
@@ -1739,6 +1754,7 @@ pub fn run(
             next_api_demand = Instant::now() + Duration::from_millis(500);
         }
         live_api.advance(Instant::now());
+        commands.advance(&runtime.dir);
         runtime.sources.expire()?;
         ingress.poll()?;
         // Bounded work per loop prevents a flood of local requests starving frames.
@@ -1748,7 +1764,8 @@ pub fn run(
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error.into()),
             };
-            let mut api_request = false;
+            let mut command_reply = None;
+            let mut source_request = false;
             let mut api = None;
             let mut studio = None;
             let mut reason = None;
@@ -1776,13 +1793,81 @@ pub fn run(
                     reason = Some(StudioReason::Incompatible);
                     return Err("unsupported protocol version".into());
                 }
+                if let Action::CommandSources {
+                    generation: expected,
+                    command,
+                } = request.action
+                {
+                    source_request = true;
+                    if expected != generation
+                        && !matches!(command, control::command::Operation::Stop { .. })
+                    {
+                        return Err("The engine restarted. Review again.".into());
+                    }
+                    command_reply = Some(commands.handle(
+                        &runtime.dir,
+                        runtime.config.setup.as_ref(),
+                        runtime.library().ok().map(|l| l.revision),
+                        command,
+                    )?);
+                    return Ok(());
+                }
+                if let Action::StudioReadingsV2 {
+                    generation: expected,
+                    metrics,
+                    fields,
+                } = &request.action
+                {
+                    source_request = true;
+                    if *expected != generation {
+                        return Err("The engine restarted. Refresh Studio.".into());
+                    }
+                    let required = control::command::validate_keys(metrics, fields)?;
+                    let mut readings = control::SampleBatch::from_snapshot(
+                        &generation,
+                        required,
+                        &runtime.sources.metrics(required),
+                    );
+                    let keys = |provider| {
+                        fields
+                            .iter()
+                            .filter(|k| k.provider == provider)
+                            .map(|k| k.field())
+                            .collect::<Vec<_>>()
+                    };
+                    let api_keys = keys(FieldProvider::Api);
+                    let command_keys = keys(FieldProvider::Command);
+                    let mut api_values = if api_keys.is_empty() {
+                        vec![]
+                    } else {
+                        live_api.read(&runtime.dir, &api_keys)
+                    }
+                    .into_iter();
+                    let mut command_values = if command_keys.is_empty() {
+                        vec![]
+                    } else {
+                        commands.read(&runtime.dir, &command_keys)
+                    }
+                    .into_iter();
+                    for key in fields {
+                        let mut field = match key.provider {
+                            FieldProvider::Api => api_values.next(),
+                            FieldProvider::Command => command_values.next(),
+                        }
+                        .ok_or("Incomplete reading batch")?;
+                        field.provider = Some(key.provider);
+                        readings.fields.push(field);
+                    }
+                    batch = Some(readings);
+                    return Ok(());
+                }
                 if let Action::StudioReadings {
                     generation: expected,
                     metrics,
                     fields,
                 } = &request.action
                 {
-                    api_request = true;
+                    source_request = true;
                     if *expected != generation {
                         return Err("The engine restarted. Refresh Studio.".into());
                     }
@@ -1801,7 +1886,7 @@ pub fn run(
                     command,
                 } = request.action
                 {
-                    api_request = true;
+                    source_request = true;
                     if expected != generation {
                         return Err("The engine restarted. Reopen Sources.".into());
                     }
@@ -1939,13 +2024,14 @@ pub fn run(
                 Ok(())
             })();
             let response = Response {
+                command: command_reply,
                 api,
                 ok: result.is_ok(),
                 reason,
                 error: result.err().map(|e| e.to_string()),
                 status: runtime.status(),
                 sample,
-                connectors: if api_request
+                connectors: if source_request
                     || studio.is_some()
                     || reason.is_some()
                     || (batch.is_some() && preview.is_none())
@@ -1997,6 +2083,7 @@ pub fn run(
         };
         std::thread::sleep(delay);
     }
+    drop(commands);
     // SIGTERM preserves enabled intent; an explicit pause/stop persists disabled.
     let released = runtime.release();
     let stopped = runtime
@@ -2011,6 +2098,21 @@ pub fn control(options: ControlOptions) -> ProgramResult {
     let result = (|| -> Result<serde_json::Value, Error> {
         let dir = options.state_dir.unwrap_or(ownership::state_dir()?);
         let action = match options.command {
+            ControlCommand::Command { command } => {
+                let generation = if matches!(command, control::command::Operation::Stop { .. }) {
+                    String::new()
+                } else {
+                    control::discover(&dir)?
+                        .studio
+                        .filter(|s| s.features.iter().any(|f| f == control::command::FEATURE))
+                        .ok_or("Upgrade the engine for command sources")?
+                        .generation
+                };
+                Action::CommandSources {
+                    generation,
+                    command,
+                }
+            }
             ControlCommand::Status => Action::Status,
             ControlCommand::StudioInfo => Action::StudioInfo,
             ControlCommand::StudioSave { expected, mode } => Action::StudioSave {

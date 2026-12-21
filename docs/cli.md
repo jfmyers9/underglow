@@ -339,3 +339,5 @@ cargo run -- signal run soundwave --enabled --level 0.7 --bass 0.4
 
 Use the [hardware-free disk utilization preview](command-sources.md) to render
 a single recorded or live disk sample on F1–F12.
+For scheduled samples, follow the [review and approval walkthrough](command-sources.md#review-and-inspect-live-disk-readings)
+to inspect disk readings in a paused engine.

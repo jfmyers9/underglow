@@ -1283,9 +1283,23 @@ fn mcp_round_trip(current: bool) {
     engine.stop();
 }
 
+fn write_command_fixture(file: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let metadata = serde_json::to_vec(&command_sources::command_store()).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)
+        .unwrap()
+        .write_all(&metadata)
+        .unwrap();
+    metadata
+}
+
 #[test]
 fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     use underglow::control::{self, Action, SaveMode, StudioBase};
     let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
     let dir = h.dir.join("runtime");
@@ -1307,15 +1321,7 @@ fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
     let prior = h.disk();
     let registry = fs::read(dir.join("connections.json")).unwrap();
     let file = dir.join("command-sources.json");
-    let metadata = serde_json::to_vec(&command_sources::command_store()).unwrap();
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-        .unwrap()
-        .write_all(&metadata)
-        .unwrap();
+    let metadata = write_command_fixture(&file);
     let saved = dev(&h, &["list"]);
     assert_eq!(saved["sources"][0]["enabled"], false);
     assert_eq!(h.disk(), prior);
@@ -1430,4 +1436,179 @@ fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
         assert!(!state.contains(private), "{private}");
     }
     assert!(!dir.join("api-sources.json").exists());
+}
+
+#[test]
+fn studio_command_reviews_live_demand_and_emergency_stop_are_session_scoped() {
+    use underglow::{
+        control::{
+            self,
+            command::{self, Key, Operation},
+        },
+        meter::{FieldProvider, Health},
+        setup::Metric,
+    };
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let dev = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_underglow"))
+            .args(["command-dev", "--state-dir"])
+            .arg(&dir)
+            .args(args)
+            .env("WOOTING_DEV_SIMULATION", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.stderr);
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    write_command_fixture(&dir.join("command-sources.json"));
+    let saved = dev(&["list"]);
+    let id = saved["sources"][0]["connection_id"].as_str().unwrap();
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    for feature in [command::FEATURE, command::READINGS, command::FIXTURES] {
+        assert!(info.features.iter().any(|v| v == feature));
+    }
+    assert!(
+        !info
+            .features
+            .contains(&"studio-command-activation-v1".to_string())
+    );
+    let generation = &info.generation;
+    let call = |h: &Harness, args: &[&str], ok| {
+        h.call(&[&["command"][..], args].concat(), None, ok)["command"].clone()
+    };
+    let review = |h: &Harness, purpose| {
+        call(h, &["review", id, purpose], true)["ticket"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let first = review(&h, "test");
+    let doc = dev(&["setup", id]);
+    let rev = h.show()["revision"].to_string();
+    h.call(
+        &["setup", "replace", "--expected-revision", &rev],
+        Some(&doc.to_string()),
+        true,
+    );
+    call(&h, &["confirm", &first], false);
+    let initial = h.disk();
+    let list = call(&h, &["list"], true);
+    assert!(!list.to_string().contains("/bin/df"));
+    assert_eq!(list["sources"][0]["approved"], false);
+    let key = |n: usize| Key {
+        provider: FieldProvider::Command,
+        connection_id: id.into(),
+        field_id: saved["sources"][0]["fields"][n]["field_id"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    };
+    let mut collision = key(0);
+    collision.provider = FieldProvider::Api;
+    let keys = [key(1), collision, key(0)];
+    let read = || command::readings(&dir, generation, &[Metric::CpuUsage], &keys).unwrap();
+    assert_eq!(read().fields[0].reason.as_deref(), Some("review_required"));
+    assert!(command::readings(&dir, generation, &[], &[key(0), key(0)]).is_err());
+    call(&h, &["review", id, "live"], false);
+    let stale = review(&h, "test");
+    let ticket = review(&h, "test");
+    call(&h, &["confirm", &stale], false);
+    let result = call(&h, &["confirm", &ticket], true);
+    call(&h, &["confirm", &ticket], false);
+    let job = result["job"].as_str().unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let r = call(&h, &["result", job], true);
+        if r["state"] == "ready" {
+            assert_eq!(r["used_percent_milli"], 44000);
+            assert_eq!(r["fixture"], true);
+            break;
+        }
+        assert!(Instant::now() < until, "{r}");
+    }
+    assert_eq!(read().fields[0].value_milli, None);
+    let ticket = review(&h, "live");
+    assert_eq!(call(&h, &["confirm", &ticket], true)["state"], "approved");
+    call(&h, &["confirm", &ticket], false);
+    let preview =
+        |h: &Harness| h.call(&["preview"], None, true)["preview"]["meters"]["meter"].clone();
+    assert_eq!(preview(&h)["health"], "unavailable");
+    assert!(command::readings(&dir, "old", &[], &keys).is_err());
+    let mut unknown = key(0);
+    unknown.field_id = "missing".into();
+    assert_eq!(
+        command::readings(&dir, generation, &[], &[unknown])
+            .unwrap()
+            .fields[0]
+            .reason
+            .as_deref(),
+        Some("missing")
+    );
+    assert_eq!(read().fields[0].sequence, "0");
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        std::thread::sleep(Duration::from_millis(15));
+        let batch = read();
+        assert!(batch.samples.contains_key(&Metric::CpuUsage));
+        if batch.fields[0].health == Health::Ready {
+            assert_eq!(batch.fields[0].value_milli, Some(507355));
+            assert_eq!(batch.fields[1].value_milli, None);
+            assert_eq!(batch.fields[2].value_milli, Some(44000));
+            for index in [0, 2] {
+                let f = &batch.fields[index];
+                assert_eq!(f.sequence, "1");
+                assert_eq!(f.age_ms, batch.fields[0].age_ms);
+                assert_eq!(f.max_age_ms, 120000);
+            }
+            break;
+        }
+        assert!(Instant::now() < until);
+    }
+    assert_eq!(preview(&h)["lit_count"], 5);
+    assert_eq!(
+        h.call(&["resume"], None, false)["status"]["state"],
+        "paused"
+    );
+    assert_eq!(initial, h.disk());
+    let edit = |rev, seconds| {
+        dev(&[
+            "configure",
+            "--connection-id",
+            id,
+            "--name",
+            "Renamed",
+            "--expected-revision",
+            rev,
+            "--source-revision",
+            rev,
+            "--interval-seconds",
+            seconds,
+            "--timeout-seconds",
+            "3",
+        ])
+    };
+    edit("1", "60");
+    assert_eq!(read().fields[2].value_milli, Some(44000));
+    edit("2", "30");
+    assert_eq!(read().fields[2].reason.as_deref(), Some("changed"));
+    assert_eq!(preview(&h)["health"], "unavailable");
+    let ticket = review(&h, "test");
+    let stop = control::Action::CommandSources {
+        generation: "old".into(),
+        command: Operation::Stop {
+            connection_id: None,
+        },
+    };
+    assert_eq!(control::request(&dir, stop).unwrap()["ok"], true);
+    call(&h, &["confirm", &ticket], false);
+    let ticket = review(&h, "test");
+    h.stop();
+    h.start();
+    call(&h, &["confirm", &ticket], false);
+    assert_eq!(
+        call(&h, &["read", id], true)["fields"][0]["reason"],
+        "review_required"
+    );
+    assert!(command::readings(&dir, generation, &[], &keys).is_err());
 }

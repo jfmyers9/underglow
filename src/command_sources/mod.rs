@@ -1,11 +1,16 @@
-//! Private command definitions and an independent one-shot disk preview.
+//! Private disk definitions, reviewed execution and cached preview readings.
 //! Saving metadata never starts the runner.
+mod live;
 mod readers;
 mod runner;
+mod scheduler;
 pub(crate) mod store;
+mod studio;
+
+pub(crate) use studio::Studio;
 
 pub(crate) const UNAVAILABLE: &str =
-    "Live commands are unavailable. Disable command layers before resuming lighting.";
+    "Command lighting is unavailable. Disable command layers before resuming lighting.";
 
 pub(crate) fn required(doc: &SetupDocument) -> bool {
     doc.required_fields(underglow::meter::FieldProvider::Command)

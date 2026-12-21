@@ -1,6 +1,7 @@
 //! Only the fixed system preset crosses this boundary. All filesystem checks,
 //! spawn, reads, termination and reaping run on the one-shot worker.
 use super::readers::{self, Disk, ReadError, TextLimits};
+use super::store::{self, Source, Store};
 use crate::child_process::Process;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
@@ -27,8 +28,8 @@ pub(super) enum Error {
     Identity,
     #[error("could not run or read df")]
     Io,
-    #[error("df exited unsuccessfully")]
-    Exit,
+    #[error("df exited unsuccessfully ({})", .0.map_or_else(||"signal".into(), |code|format!("exit {code}")))]
+    Exit(Option<i32>),
     #[error("disk read cancelled")]
     Cancelled,
     #[error("disk read timed out")]
@@ -38,6 +39,7 @@ pub(super) enum Error {
 }
 
 struct Deadline<'a> {
+    limit: Duration,
     cancelled: &'a AtomicBool,
     elapsed: &'a dyn Fn() -> Duration,
 }
@@ -46,7 +48,7 @@ impl Deadline<'_> {
     fn check(&self) -> Result<(), Error> {
         if self.cancelled.load(Ordering::Acquire) {
             Err(Error::Cancelled)
-        } else if (self.elapsed)() >= TIMEOUT {
+        } else if (self.elapsed)() >= self.limit {
             Err(Error::Timeout)
         } else {
             Ok(())
@@ -78,13 +80,15 @@ pub(super) fn live(cancelled: Arc<AtomicBool>) -> Result<Disk, Error> {
         .name("disk-sample".into())
         .spawn(move || {
             let deadline = Deadline {
+                limit: TIMEOUT,
                 cancelled: &stop,
                 elapsed: &|| start.elapsed(),
             };
-            let _ = tx.send(sample(&SystemDf, &deadline));
+            let _ = tx.send(sample(&SystemDf(None), &deadline));
         })
         .map_err(|_| Error::Io)?;
     let deadline = Deadline {
+        limit: TIMEOUT,
         cancelled: &cancelled,
         elapsed: &|| start.elapsed(),
     };
@@ -106,7 +110,40 @@ pub(super) fn live(cancelled: Arc<AtomicBool>) -> Result<Disk, Error> {
     }
 }
 
-struct SystemDf;
+struct SystemDf<'a>(Option<(&'a Path, &'a Source)>);
+
+pub(super) fn simulated() -> bool {
+    cfg!(test) || crate::sdk::hardware_disabled() || std::env::var_os("CI").is_some()
+}
+
+pub(super) fn reviewed(
+    dir: &Path,
+    source: &Source,
+    start: Instant,
+    cancelled: &AtomicBool,
+) -> Result<Disk, Error> {
+    let deadline = Deadline {
+        limit: Duration::from_secs(source.timeout_seconds),
+        cancelled,
+        elapsed: &|| start.elapsed(),
+    };
+    deadline.check()?;
+    if simulated() {
+        return Ok(super::Fixture::MacosData.sample()?);
+    }
+    sample(&SystemDf(Some((dir, source))), &deadline)
+}
+
+pub(super) fn unchanged(source: &Source) -> Result<(), Error> {
+    // Recorded samples have no host executable or mount to verify.
+    if simulated() {
+        return Ok(());
+    }
+    if source.program != df_path()? || volume_id()? != source.volume {
+        return Err(Error::Identity);
+    }
+    source.executable.check_path(&source.program)
+}
 
 pub(super) fn df_path() -> Result<PathBuf, Error> {
     #[cfg(target_os = "macos")]
@@ -199,17 +236,42 @@ fn pinned_command(path: &Path, _file: &File) -> Command {
     Command::new(path)
 }
 
-impl Runner for SystemDf {
+impl Runner for SystemDf<'_> {
     fn read_df(&self, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error> {
         let volume = volume_id()?;
         let path = df_path()?;
         let file = File::open(&path).map_err(|_| Error::Identity)?;
         let identity = executable_id(file.metadata().map_err(|_| Error::Identity)?)?;
+        // Pin the checked file and serialize the final definition check and
+        // launch with writers. Never construct a command from saved strings.
+        let guard = if let Some((dir, source)) = self.0 {
+            if volume != source.volume
+                || path != source.program
+                || identity != source.executable
+                || store::fingerprint(&file).map_err(|_| Error::Identity)? != source.sha256
+            {
+                return Err(Error::Identity);
+            }
+            let guard = crate::source_store::lock(dir).map_err(|_| Error::Identity)?;
+            if !Store::load(dir)
+                .map_err(|_| Error::Identity)?
+                .sources
+                .iter()
+                .any(|s| source.same_execution(s))
+                || volume != volume_id()?
+            {
+                return Err(Error::Identity);
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let mut cmd = pinned_command(&path, &file);
         configure(&mut cmd);
         identity.check_path(&path)?;
         deadline.check()?;
         let child = Process::spawn(cmd).map_err(|_| Error::Io)?;
+        drop(guard);
         let bytes = collect(child, deadline)?;
         identity.check_path(&path)?;
         if volume != volume_id()? {
@@ -230,7 +292,7 @@ fn collect(mut child: Process, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error
         deadline.check()?;
         if let Some(status) = child.try_reap().map_err(|_| Error::Io)? {
             if !status.success() {
-                return Err(Error::Exit);
+                return Err(Error::Exit(status.code()));
             }
             if eof {
                 return Ok(bytes);
@@ -285,6 +347,7 @@ mod tests {
         let clock = Cell::new(Duration::ZERO);
         let stop = AtomicBool::new(true);
         let deadline = Deadline {
+            limit: TIMEOUT,
             cancelled: &stop,
             elapsed: &|| clock.get(),
         };
@@ -380,12 +443,13 @@ mod tests {
             let result = collect(
                 child,
                 &Deadline {
+                    limit: TIMEOUT,
                     cancelled: &stop,
                     elapsed: &elapsed,
                 },
             );
             match mode {
-                "fail" => assert_eq!(result, Err(Error::Exit)),
+                "fail" => assert!(matches!(result, Err(Error::Exit(Some(_))))),
                 "overflow" => assert_eq!(result, Err(Error::Output(ReadError::Limit))),
                 "hang" => assert_eq!(result, Err(Error::Cancelled)),
                 "closed" => assert_eq!(result, Err(Error::Timeout)),

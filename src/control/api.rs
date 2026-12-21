@@ -155,6 +155,10 @@ pub struct FieldKey {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct FieldReading {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<crate::meter::FieldProvider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_ms: Option<u64>,
     pub key: FieldKey,
     pub revision: String,
     pub sequence: String,
@@ -200,17 +204,34 @@ pub fn readings(
             fields: fields.to_vec(),
         },
     )?;
+    let batch = parse_readings(reply, generation, metrics)?;
+    if batch.fields.len() != fields.len()
+        || batch
+            .fields
+            .iter()
+            .zip(fields)
+            .any(|(r, k)| r.provider.is_some() || r.key != *k)
+    {
+        return Err(ControlError::Invalid);
+    }
+    Ok(batch)
+}
+
+pub(super) fn parse_readings(
+    reply: serde_json::Value,
+    generation: &str,
+    metrics: &[Metric],
+) -> Result<SampleBatch, ControlError> {
     if reply["ok"] != true || reply["status"]["schema_version"] != super::SCHEMA_VERSION {
         return Err(ControlError::Rejected);
     }
     let batch: SampleBatch = serde_json::from_value(reply)?;
     batch.validate(metrics)?;
-    if batch.generation != generation || batch.fields.len() != fields.len() {
+    if batch.generation != generation {
         return Err(ControlError::Invalid);
     }
-    for (reading, key) in batch.fields.iter().zip(fields) {
-        if reading.key != *key
-            || reading.sequence.parse::<u64>().is_err()
+    for reading in &batch.fields {
+        if reading.sequence.parse::<u64>().is_err()
             || reading.revision.parse::<u64>().is_err()
             || (reading.health == Health::Ready) != reading.value_milli.is_some()
             || reading.value_milli.is_some_and(|n| {

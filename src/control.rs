@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub mod api;
+pub mod command;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 
@@ -79,6 +80,15 @@ fn parse_metrics<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Metri
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
+    CommandSources {
+        generation: String,
+        command: command::Operation,
+    },
+    StudioReadingsV2 {
+        generation: String,
+        metrics: Vec<Metric>,
+        fields: Vec<command::Key>,
+    },
     Api {
         generation: String,
         command: Box<api::Command>,
@@ -362,6 +372,9 @@ impl SampleBatch {
 
     pub fn advance(&mut self, elapsed: Duration) {
         for field in &mut self.fields {
+            if let Some(next) = &mut field.next_run_ms {
+                *next = next.saturating_sub(elapsed.as_millis() as u64);
+            }
             if let Some(age) = &mut field.age_ms {
                 *age = age.saturating_add(elapsed.as_millis() as u64);
                 if *age >= field.max_age_ms && field.health == Health::Ready {
@@ -427,6 +440,7 @@ pub fn request(dir: &Path, action: Action) -> Result<serde_json::Value, ControlE
             | Action::StudioSample { .. }
             | Action::StudioSamples { .. }
             | Action::StudioReadings { .. }
+            | Action::StudioReadingsV2 { .. }
     ) {
         2
     } else {

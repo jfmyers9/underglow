@@ -129,8 +129,9 @@ inside setups. Sharing rejects command signals, including unused ones.
 
 Removing the final command signal lets Studio select the minimum earlier
 schema. Removing only its layer keeps the field and still requires v5.
-Missing local bindings can be saved for repair. Live command approval is
-unavailable in Phase 9.2, so an enabled command meter blocks Resume.
+Missing local bindings can be saved for repair. [Reviewed live reads](command-sources.md#review-and-inspect-live-disk-readings)
+are available in the paused engine preview. Enabled command meters still
+block Resume.
 Opening, editing and simulating a setup never runs a command.
 
 ### Live readings

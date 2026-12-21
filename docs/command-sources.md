@@ -2,11 +2,12 @@
 
 Studio can open and save v5 setups with local command signals. Select an
 existing command meter to simulate a value, edit its range and unit, or change
-its gradient and keys. Choose **Off** to clear the simulation. Command meters
-stay offline. Disable any enabled command layers before resuming other lighting.
+its gradient and keys. Choose **Off** to clear the simulation. The visual editor
+supports offline simulation. Disable command layers before resuming lighting.
 
-Phase 9.2 provides a developer tool to create the first local disk definition.
-The visual connection builder and recurring execution are still pending.
+Phase 9.3 adds reviewed tests, session approvals and scheduled disk readings
+to the Studio engine. Use the developer controls below for live preview.
+The visual connection builder and physical command lighting are still pending.
 The separate `disk-dev` command renders one frame on a synthetic 80HE ANSI,
 then exits. It leaves the installed engine, setup library and lighting alone.
 
@@ -42,6 +43,102 @@ Simulating 50% should light F1–F6. Saving and reopening clears the simulation
 and leaves the engine paused. Stop the temporary engine with
 `target/debug/underglow control stop` in the same environment.
 
+## Review and inspect live disk readings
+
+Use the private directory and disk setup above. Stop any test engine already
+using that directory. In a terminal with `WOOTING_DEV_SIMULATION` and `CI`
+unset, start a paused engine. To practice with the recorded 44% sample
+instead, set `WOOTING_DEV_SIMULATION=1` on the engine. Check `command.fixture`
+in the response before confirming.
+
+```sh
+export WOOTING_STATE_DIR="$state"
+target/debug/underglow engine --paused --config examples/layers-profile.toml
+```
+
+In a second terminal set `WOOTING_STATE_DIR` to the same temporary directory.
+Substitute the saved ID for `cmd-…`. Use the current revision from
+`setup show` to select the disk setup if needed.
+
+```sh
+ug=target/debug/underglow
+id=cmd-…
+"$ug" control setup show
+"$ug" control setup replace --expected-revision REV < "$WOOTING_STATE_DIR/disk.json"
+"$ug" control command list
+"$ug" control command review "$id" test
+```
+
+Inspect the returned program, ordered arguments, volume, environment policy,
+working directory, fingerprint, fields, timeout and interval. A review ticket
+is single-use and expires in 60 seconds. To run **one test**, use the returned
+`command.ticket`. Poll with the returned `command.job` until ready. Use
+`control command cancel JOB` to cancel or discard the test.
+
+```sh
+"$ug" control command confirm TEST_TICKET
+"$ug" control command result JOB
+"$ug" control preview
+```
+
+The test stays separate from the live cache. The meter should still be
+unavailable. Within five minutes of starting a successful test, request
+a **new review** for scheduled execution. Inspect it before confirming.
+
+```sh
+"$ug" control command review "$id" live
+"$ug" control command confirm LIVE_TICKET
+```
+
+Approval alone starts nothing. Each explicit read below requests both
+fields and renews five seconds of demand. Keep reading every two seconds
+to observe a refresh after the default 60 seconds. A normal preview only
+reads the cache. Check `preview.meters.meter` for utilization and lit count.
+Both fields use thousandths and share a sequence and age. Press Ctrl-C
+to end this loop. The grant stays valid until revoked or the engine exits.
+
+```sh
+while "$ug" control command read "$id"; do
+  "$ug" control preview
+  sleep 2
+done
+```
+
+Stop one source with the first command below, or revoke all grants and
+cancel all jobs with the second. The third shuts down this temporary engine.
+
+```sh
+"$ug" control command stop "$id"
+"$ug" control command stop
+"$ug" control stop
+```
+
+### Execution and control contract
+
+- The private socket trusts processes running under the same local account.
+  Only the fixed system preset is executable. The CLI is the review surface
+  for this phase. No command execution permission is exposed to the WebView.
+- Schema 1 advertises `command-sources-v1` and `studio-readings-v2`.
+  `command-fixtures-v1` identifies recorded data. A v2 request names the
+  engine generation and up to 16 distinct system metrics and fields combined.
+  Each field key contains `provider` (`command` or `api`), `connection_id`
+  and `field_id`. Send one request at a time, at most twice per second while
+  visible. V1 retains its API-only field format.
+- Reviews bind the engine, selected setup, library, store and exact definition.
+  A rename preserves an existing live grant. Execution changes, identity
+  mismatches and Stop revoke it. Restart clears every grant. Emergency Stop
+  works with stale generation information and an unreadable store.
+- Two workers can run at once, including at most one test. Each connection
+  has one shared schedule. Starts reserve the next interval even if demand
+  expires or a job is cancelled. Hidden previews should stop requesting
+  readings. After five seconds without demand pending work is cancelled.
+  Successful values age out at twice the interval. Missing fields stay
+  unavailable. Process or parsing failures clear the batch and require a
+  successful new test and live approval.
+- A review shows local invocation details. List and ordinary status omit
+  them. The engine checks the saved digest on the worker before launching
+  and rechecks source identity before publishing. No raw output is retained.
+
 ### Storage contract
 
 - `command-sources.json` lives in the private runtime directory (0700), with
@@ -55,7 +152,7 @@ and leaves the engine paused. Stop the temporary engine with
   configure --help` for changes. Supply the latest store and source revisions.
   A rename preserves the execution revision. A timing change increments it.
   Allowed intervals are 10–86,400 seconds and timeouts are 1–10 seconds,
-  strictly shorter than the interval. No timer runs in this phase.
+  strictly shorter than the interval.
 - Writers share a directory lock with API settings and cooldowns. They
   recheck revisions, sync a private temporary file, then rename it atomically.
   Unsafe permissions, links, owner mismatches and invalid records stop access.
@@ -124,7 +221,7 @@ fixture must be explicit. Live runs are disabled when `CI` or
   descriptor closes at exec. An unrelated descriptor explicitly inherited
   without close-on-exec could still be present. Revisit descriptor isolation,
   content identity and native consent before allowing custom executables.
-- A worker enforces a three-second deadline, 256 KiB total, 4,096 lines and
+- A worker enforces a three-second default deadline, 256 KiB total, 4,096 lines and
   16 KiB per line. Success requires both exit code zero and EOF. Ctrl-C,
   timeout and excess output discard the sample. The worker signals the owned
   process group before reaping its leader, including on natural exit when a
@@ -145,7 +242,7 @@ fixture must be explicit. Live runs are disabled when `CI` or
 
 ```sh
 cargo test --locked --bin underglow -- command_sources:: studio_direct_v5
-cargo test --locked --test setup_edits_cli -- studio_command_storage
+cargo test --locked --test setup_edits_cli -- studio_command_
 cargo test --locked --test disk_command --test managed_connectors --test gradient_meter --test api_sources
 ```
 
