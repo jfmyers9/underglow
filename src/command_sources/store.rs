@@ -182,6 +182,7 @@ impl Store {
         expected: u64,
         operation_id: String,
         name: String,
+        capture: impl FnOnce(String, String) -> Result<Source>,
     ) -> Result<String> {
         if let Some(prior) = self.sources.iter().find(|s| s.operation_id == operation_id) {
             if prior.name != name {
@@ -195,7 +196,7 @@ impl Store {
         if !label(&name) || !label(&operation_id) || self.sources.len() >= 32 {
             return Err(Error::Definition);
         }
-        let source = Source::disk(operation_id, name)?;
+        let source = capture(operation_id, name)?;
         let saved = source.connection_id.clone();
         let mut next = self.clone();
         next.sources.push(source);
@@ -280,7 +281,13 @@ pub fn run(opts: Options) -> std::result::Result<(), crate::ownership::Error> {
             operation_id,
             name,
         } => {
-            saved = Some(store.create_disk(dir, expected_revision, operation_id, name)?);
+            saved = Some(store.create_disk(
+                dir,
+                expected_revision,
+                operation_id,
+                name,
+                Source::disk,
+            )?);
         }
         Action::Configure(settings) => store.configure(dir, settings)?,
         Action::Setup { connection_id } => {
@@ -320,6 +327,10 @@ pub fn run(opts: Options) -> std::result::Result<(), crate::ownership::Error> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/fixtures/command_sources.rs"]
+mod fixtures;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
@@ -339,6 +350,18 @@ mod tests {
         }
     }
 
+    fn fixture_disk(operation_id: String, name: String) -> Result<Source> {
+        let mut store: Store = serde_json::from_value(fixtures::command_store()).unwrap();
+        let mut source = store.sources.remove(0);
+        source.connection_id = id("cmd")?;
+        source.operation_id = operation_id;
+        source.name = name;
+        for field in &mut source.fields {
+            field.field_id = id("field")?;
+        }
+        Ok(source)
+    }
+
     #[test]
     fn independent_metadata_and_execution_revisions_with_compare_and_swap() {
         let temp = Temp::new();
@@ -348,8 +371,27 @@ mod tests {
         }
         let mut store = Store::load(dir).unwrap();
         let id = store
-            .create_disk(dir, 0, "operation".into(), "Data".into())
+            .create_disk(dir, 0, "operation".into(), "Data".into(), fixture_disk)
             .unwrap();
+        let file = dir.join(FILE);
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let saved = fs::read(&file).unwrap();
+        let no_capture =
+            |_, _| panic!("retry or stale creation must resolve before capturing identity");
+        assert_eq!(
+            store
+                .create_disk(dir, 0, "operation".into(), "Data".into(), no_capture)
+                .unwrap(),
+            id
+        );
+        assert!(matches!(
+            store.create_disk(dir, 0, "second".into(), "Data".into(), no_capture),
+            Err(Error::Conflict)
+        ));
+        assert_eq!(fs::read(&file).unwrap(), saved);
         let mut stale = store.clone();
         let edit = |revision, interval_seconds| Settings {
             expected_revision: revision,
@@ -407,7 +449,7 @@ mod tests {
         let dir = &temp.0;
         let mut store = Store::load(dir).unwrap();
         store
-            .create_disk(dir, 0, "first".into(), "Disk".into())
+            .create_disk(dir, 0, "first".into(), "Disk".into(), fixture_disk)
             .unwrap();
         let file = dir.join(FILE);
         let original = fs::read(&file).unwrap();
@@ -444,11 +486,10 @@ mod tests {
         fs::remove_file(&file).unwrap();
         symlink(&other, &file).unwrap();
         assert!(Store::load(dir).is_err());
-        assert!(
-            store
-                .create_disk(dir, 1, "next".into(), "Disk".into())
-                .is_err()
-        );
+        assert!(matches!(
+            store.create_disk(dir, 1, "next".into(), "Disk".into(), fixture_disk),
+            Err(Error::Store)
+        ));
         assert_eq!(fs::read(&other).unwrap(), original);
         fs::rename(&other, &file).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
