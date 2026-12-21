@@ -9,6 +9,7 @@ type Details = {
   command_activation:boolean; command_fixtures:boolean; command_builder:boolean; api_sources: boolean; api_readings:boolean; api_activation:boolean; api_fixtures: boolean;
   live_metrics: string[];
   batch: boolean;
+  color_scale: boolean;
   can_save: boolean;
   can_resume: boolean;
   generation: string;
@@ -173,6 +174,7 @@ function App() {
             commandRevision: connection.studio?.command_revision ?? null,
             setupVersions: connection.studio?.setup_versions ?? [],
             liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
+            colorScale: !!connection.studio?.color_scale,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
             name: connection.studio?.active_setup?.name,
           } : null}

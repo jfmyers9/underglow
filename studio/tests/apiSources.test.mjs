@@ -42,7 +42,7 @@ test("filtering a collapsed array retains ancestors, positions and original sele
 
 test("activation reviews shared sources once and blocks only affected enabled meters",()=>{
   const field=(id,connection_id)=>({id,name:id,key:{field_id:id,connection_id}});
-  const layer=(signal,enabled=true)=>({name:signal+" meter",meter:{signal},enabled});
+  const layer=(signal,enabled=true)=>({name:signal+" meter",visualization:{kind:"gradient-meter",signal},enabled});
   const draft={api_signals:[field("temp","weather"),field("humidity","weather"),field("wind","lost")],
     layers:[layer("temp"),layer("humidity",false),layer("wind",false)]};
   const source={id:"weather",enabled:true,field_ids:["temp"]};

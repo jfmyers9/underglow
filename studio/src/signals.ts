@@ -14,7 +14,7 @@ export const presets: Record<string, string[]> = {
 };
 
 export function layerSignal(layer: Layer) {
-  return layer.scale?.signal ?? layer.meter?.signal;
+  return layer.visualization?.signal;
 }
 
 export function override(draft: Draft, id: string) {
@@ -103,6 +103,19 @@ export function firstKey(s:FieldSettings,n:number) {
   return s.min_milli+Math.ceil((s.max_milli-s.min_milli)/n);
 }
 
+// A field simulation drives every linked layer, even beyond the meter range.
+export function simulationBounds(draft: Draft, signal: ApiSignal | CommandSignal) {
+  let min = signal.min_milli, max = signal.max_milli;
+  for (const {visualization: v} of draft.layers) {
+    if (v?.kind !== "color-scale" || v.signal !== signal.id) continue;
+    for (const stop of v.stops) {
+      min = Math.min(min, stop.value_milli);
+      max = Math.max(max, stop.value_milli);
+    }
+  }
+  return {min, max};
+}
+
 export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, commands=true):FieldKey[] {
   const unique=new Map<string,FieldKey>();
   if(!draft)return [];
@@ -130,7 +143,10 @@ export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,
     f.health==="ready"?(fixture?"Example":"Live")+" · "+Math.floor((f.age_ms??0)/1000)+" s ago"+(f.reason==="retrying"?" · Retrying":""):
     f.reason && reason[f.reason]?reason[f.reason]:f.health==="warming"?"Measuring…":
     f.health==="disconnected"?"Connection lost · Retrying":"Waiting for fresh data…";
-  return {status,value:enabled && engine==="connected" && f?.health==="ready"?f.value_milli:null};
+  const wait = enabled && engine === "connected" && f?.next_run_ms != null &&
+    (f.reason === "cooldown" || f.reason === "retrying")
+    ? " · Next attempt in " + Math.ceil(f.next_run_ms / 1000) + " s" : "";
+  return {status:status + wait,value:enabled && engine==="connected" && f?.health==="ready"?f.value_milli:null};
 }
 export type ApiReading=ReturnType<typeof apiReading>;
 

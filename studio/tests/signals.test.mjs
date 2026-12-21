@@ -6,7 +6,7 @@ const ram = "memory.usage";
 const cpu = "cpu.usage";
 const draft = {
   signals: [{ id:"a",metric:ram }, { id:"b",metric:ram }, { id:"c",metric:cpu }],
-  layers: ["a","b","c"].map(signal => ({enabled:true, meter:{signal}})),
+  layers: ["a","b","c"].map(signal => ({enabled:true, visualization:{kind:"gradient-meter",signal}})),
   overrides: { a:0 },
 };
 

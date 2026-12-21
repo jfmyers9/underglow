@@ -69,6 +69,31 @@ pub fn lighting(dir: &Path, action: Action) -> Result<(), String> {
     Ok(())
 }
 
+fn check_scale_support(info: &control::StudioInfo, version: u32) -> Result<(), String> {
+    if version == underglow::setup::COLOR_SCALE_SCHEMA_VERSION && !info.supports_color_scale() {
+        return Err("Update the engine to use color scales. Lighting is unchanged.".into());
+    }
+    Ok(())
+}
+
+pub fn resume(dir: &Path, expected: control::StudioBase, version: u32) -> Result<(), String> {
+    if version == underglow::setup::COLOR_SCALE_SCHEMA_VERSION {
+        let info = control::discover(dir)
+            .ok()
+            .and_then(|reply| reply.studio)
+            .ok_or("Cannot verify color scale support. Lighting is unchanged.")?;
+        check_scale_support(&info, version)?;
+        if !info
+            .features
+            .iter()
+            .any(|feature| feature == "studio-resume")
+        {
+            return Err("Keyboard output is unavailable.".into());
+        }
+    }
+    lighting(dir, Action::StudioResume { expected })
+}
+
 pub fn save(
     dir: &Path,
     expected: Origin,
@@ -93,6 +118,7 @@ pub fn save(
         .ok()
         .and_then(|reply| reply.studio)
         .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
+    check_scale_support(&info, doc.schema_version)?;
     if (doc.has_fields(underglow::meter::FieldProvider::Api)
         && !info.features.iter().any(|f| f == control::api::ACTIVATION))
         || !info.setup_versions.contains(&doc.schema_version)
@@ -284,6 +310,56 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("Command sources changed"), "{err}");
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scale_feature_and_version_are_required_before_pause_or_resume() {
+        let dir = std::env::temp_dir().join(format!("ug-v6-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/temperature-wash.json")).unwrap();
+        let server = std::thread::spawn(move || {
+            for version in [6, 6, 5, 5] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                BufReader::new(&stream).read_line(&mut request).unwrap();
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+                    "studio-info"
+                );
+                let mut features = vec![
+                    "studio-save",
+                    "studio-pause",
+                    "studio-resume",
+                    control::api::ACTIVATION,
+                ];
+                if version == 5 {
+                    features.push(control::COLOR_SCALE_FEATURE);
+                }
+                let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"active","brightness":255},
+                    "studio":{"generation":"test","setup_versions":[1,2,3,4,version],"features":features,
+                    "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8}});
+                writeln!(stream, "{reply}").unwrap();
+            }
+        });
+        for _ in 0..2 {
+            let err = save(
+                &dir,
+                origin(),
+                SaveMode::Create,
+                doc.clone(),
+                true,
+                Some("0".into()),
+                None,
+            )
+            .unwrap_err();
+            assert!(err.contains("color scales"), "{err}");
+            let err = resume(&dir, origin().guard().unwrap(), 6).unwrap_err();
+            assert!(err.contains("color scales"), "{err}");
+        }
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

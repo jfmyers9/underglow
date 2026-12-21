@@ -245,6 +245,20 @@ impl Scheduler {
             .is_some_and(|entry| entry.job.is_some())
     }
 
+    /// Remaining delay on the existing schedule. This never renews a lease.
+    pub(super) fn next_run_ms(&self, id: &str, now: Instant) -> Option<u64> {
+        let entry = self.entries.get(id)?;
+        if entry.demand.is_none() || entry.blocked || entry.job.is_some() {
+            return None;
+        }
+        entry
+            .due
+            .saturating_duration_since(now)
+            .as_millis()
+            .try_into()
+            .ok()
+    }
+
     pub fn error(&self, id: &str) -> Option<Error> {
         self.entries.get(id)?.error
     }

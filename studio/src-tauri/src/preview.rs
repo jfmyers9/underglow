@@ -49,6 +49,7 @@ pub struct PreviewFrame {
     sequence: String,
     rgb: Vec<[u8; 3]>,
     meters: std::collections::BTreeMap<String, Reading>,
+    visualizations: BTreeMap<String, underglow::layer_runtime::VisualizationReading>,
 }
 
 #[derive(Serialize)]
@@ -293,6 +294,7 @@ impl Editor {
             sequence: self.sequence.to_string(),
             rgb,
             meters,
+            visualizations: self.runtime.visualizations(),
         })
     }
 }
@@ -384,11 +386,12 @@ pub async fn resume_lighting(
     source_revision: Option<String>,
     command_revision: Option<String>,
 ) -> Result<(), String> {
-    let (reservation, mut expected) = {
+    let (reservation, mut expected, version) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
         (
             editor.reserve(&generation)?,
             editor.draft.resume_base(&expected)?,
+            editor.draft.doc.schema_version,
         )
     };
     expected.command_revision = command_revision
@@ -399,10 +402,7 @@ pub async fn resume_lighting(
         .transpose()?;
     operations::background(move || {
         let _reservation = reservation;
-        operations::lighting(
-            &operations::dir()?,
-            underglow::control::Action::StudioResume { expected },
-        )
+        operations::resume(&operations::dir()?, expected, version)
     })
     .await
 }
@@ -1509,3 +1509,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod scale_tests;

@@ -493,6 +493,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
     assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6]);
+    assert!(info.supports_color_scale());
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();

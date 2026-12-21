@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLiveSamples } from "./useLiveSamples";
-import { ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
+import { hex, ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
@@ -21,10 +21,14 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean }>({});
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
-  const meter = layer?.meter;
-  const signal = draft?.signals.find(s => s.id === meter?.signal);
-  const field=draft?.api_signals.find(s=>s.id===meter?.signal);
-  const command=draft?.command_signals.find(s=>s.id===meter?.signal);
+  const visualization = layer?.visualization;
+  const scale = visualization?.kind === "color-scale" ? visualization : undefined;
+  const target = layer?.target;
+  const selection = target?.kind === "selection" ? target.keys : undefined;
+  const meter = visualization?.kind === "gradient-meter" ? visualization : undefined;
+  const signal = draft?.signals.find(s => s.id === visualization?.signal);
+  const field=draft?.api_signals.find(s=>s.id===visualization?.signal);
+  const command=draft?.command_signals.find(s=>s.id===visualization?.signal);
   const [inspect,focus]=useState<string>();
   const fields=fieldDemand(draft,modal==="sources"?inspect:undefined,!!output?.apiReadings,!!output?.commandActivation);
   // Opening a saved draft only observes the cache. Preview demand is private
@@ -52,6 +56,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     samples, brightness,
     JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings));
   const reading = frame?.meters[selected];
+  const result = frame?.visualizations[selected];
+  const resolved = result?.kind === "color-scale" ? result.resolved_rgb : null;
   const close = () => setModal(null);
   function sources(initial?: string, bind = false) {
     setError("");
@@ -116,15 +122,17 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <button className="primary" onClick={() => sources()}>＋ Add layer</button>
         <div className="layers">
           {draft.layers.map((item, index) => <div key={item.id} className="layer" data-selected={selected === item.id}>
-            <button disabled={!item.meter} onClick={() => select(item.id)} aria-pressed={item.id === selected}>
-              <i style={{ background: item.meter ? ramp(item.meter.colors) : "#666478" }}/>
-              <span>{item.name}<small>{!item.enabled ? "Disabled" : item.meter
-                ? item.meter.keys.length + (item.meter.keys.length === 1 ? " key" : " keys") : item.scale ? "Color scale · Read-only" : "Read-only"}</small></span>
+            <button onClick={() => select(item.id)} aria-pressed={item.id === selected}>
+              <i style={{ background: item.visualization?.kind === "gradient-meter" ? ramp(item.visualization.colors)
+                : item.visualization?.kind === "color-scale" ? "linear-gradient(90deg," + item.visualization.stops.map(s=>hex(s.color)).join(",") + ")" : "#666478" }}/>
+              <span>{item.name}<small>{!item.enabled ? "Disabled" : item.visualization?.kind === "color-scale"
+                ? item.target?.kind === "whole" ? "Color scale · Entire keyboard" : "Color scale"
+                : item.target?.kind === "selection" ? item.target.keys.length + (item.target.keys.length === 1 ? " key" : " keys") : "Read-only"}</small></span>
             </button>
-            {item.id === selected && draft.layers.length > 1 && <div className="order">
+            {item.visualization && item.id === selected && draft.layers.length > 1 && <div className="order">
               {[true,false].map(up => <button key={String(up)} aria-label={up ? "Move layer up" : "Move layer down"}
                 disabled={up ? index === 0 : index === draft.layers.length - 1}
-                onClick={() => edit({ kind:"meter", id:item.id, change:{kind:"move",up} })}>{up ? "↑" : "↓"}</button>)}
+                onClick={() => edit({ kind:"layer", id:item.id, change:{kind:"move",up} })}>{up ? "↑" : "↓"}</button>)}
             </div>}
           </div>)}
           {!draft.layers.length && <p>Add a layer to start lighting keys.</p>}
@@ -174,45 +182,55 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {idleCommands.map(c=><p className="context" key={c.key} role="status">
           {c.layer} · {c.status} <button className="link" onClick={()=>sources(c.id)}>Review signal</button>
         </p>)}
-        {!!idleApi.length && <p className="context" role="status">Idle API meters · {idleApi.join(" / ")}</p>}
+        {!!idleApi.length && <p className="context" role="status">Idle API layers · {idleApi.join(" / ")}</p>}
         {warning && <p className="context" role="status">{warning}</p>}
-        {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
+        {draft.layers.some(l => !l.visualization) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
-            <span className="count">{meter && reading && reading.normalized !== null
+            <span className="count">{scale ? !layer?.enabled ? "Layer off" : !result?.active ? "Layer inactive"
+              : target?.kind === "whole" ? "Entire keyboard" : selection?.length + " selected"
+              : meter && reading && reading.normalized !== null
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
-                reading.lit + " / " + meter.keys.length + " keys filled" : "Preview"}</span>
+                reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview"}</span>
           </div>
-          <Keyboard key={formEpoch + ":" + selected} keys={keys} rgb={frame?.rgb} target={meter?.keys} setTarget={next => {
+          <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb}
+            target={selection} whole={target?.kind === "whole"} scale={!!scale} setTarget={next => {
             if (!next.length) { setError("Choose at least one target key. You can also switch the layer off."); return; }
-            void edit({kind:"meter", id:selected, change:{kind:"target", keys:next}});
+            void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});
           }}/>
-          {!meter && <div className="empty">
+          {!draft.layers.length && <div className="empty">
             <h2>Add a gradient meter</h2>
             <p>Choose a reading or reuse a signal, then pick colors and keys.</p>
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
-        {field && meter && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
-          normalized={reading?.normalized} keys={meter.keys.length}/>}
-        {command && meter && <FieldPreview key={command.id} draft={draft} signal={command} sample={commandSample(command)} edit={edit}
-          normalized={reading?.normalized} keys={meter.keys.length}/>}
-        {signal && meter && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
-          <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>
+        {scale && <div className="line scale-reading">
+          <span>Scale color · before brightness</span>
+          {resolved ? <b><i style={{background:hex(resolved)}}/>{hex(resolved)}
+            {result?.kind==="color-scale" && result.clamped && " · Clamped"}</b> : <span>No reading</span>}
+        </div>}
+        {field && visualization && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
+          normalized={reading?.normalized} keys={meter ? selection?.length : undefined}/>}
+        {command && visualization && <FieldPreview key={command.id} draft={draft} signal={command} sample={commandSample(command)} edit={edit}
+          normalized={reading?.normalized} keys={meter ? selection?.length : undefined}/>}
+        {signal && visualization && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
+          {meter && <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>
             <b>{reading?.normalized == null ? "—" : reading.normalized / 100 + "%"}</b>
-          </div>
-          {reading?.active && reading.lit === 0 && signal.metric !== "battery.charging" &&
-            <p>Below the first key at {(signal.min_bp + Math.ceil((signal.max_bp - signal.min_bp) / meter.keys.length)) / 100}%.</p>}
+          </div>}
+          {meter && reading?.active && reading.lit === 0 && signal.metric !== "battery.charging" &&
+            <p>Below the first key at {(signal.min_bp + Math.ceil((signal.max_bp - signal.min_bp) / (selection?.length ?? 1))) / 100}%.</p>}
         </SignalPreview>}
         <div className="preview-level"><label htmlFor="preview-limit">Preview brightness</label>
           <input id="preview-limit" type="range" min="0" max="255" value={brightness}
             onChange={e => setBrightness(e.currentTarget.valueAsNumber)}/>
           <output>{brightness} / 255</output></div>
       </div>
-      {layer && meter ? <Inspector key={formEpoch + ":" + layer.id} draft={draft} layer={layer} edit={edit}
-        sources={bind => sources(bind ? undefined : meter.signal, bind)}/>
+      {layer && visualization ? <Inspector key={formEpoch + ":" + layer.id} draft={draft} layer={layer} edit={edit}
+        namedKeys={keys.map(([name]) => name)}
+        sources={bind => sources(bind ? undefined : visualization.signal, bind)}/>
         : <aside className="inspector"><div className="block">
+            {layer && <><b>{layer.name}</b><p>Read-only layer · Brightness {Math.round(layer.brightness / 255 * 100)}%</p></>}
             <b>Signal sources</b><p>Choose a system reading, command or web API field to create a reusable signal.</p>
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}

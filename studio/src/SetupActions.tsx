@@ -7,7 +7,7 @@ import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
+  colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -55,7 +55,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const hasCommand=draft.command_signals.length>0;
   const needsCommand=draft.command_signals.some(s=>draft.layers.some(l=>l.enabled && layerSignal(l)===s.id));
   const hasApi=draft.api_signals.length>0;
-  const compatible = (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
+  const missingScale = draft.schema_version === 6 && !output?.colorScale;
+  const compatible = !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const [list,setList]=useState<List>();
   const [commands,setCommands]=useState<Commands>();
@@ -99,7 +100,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     close();
     edit(action);
   }
-  const expired = confirm && ((confirm.action!=="library" && confirm.commandRevision!==undefined && confirm.commandRevision!==output?.commandRevision) || !active || !sameOrigin(confirm.expected, active)
+  const expired = confirm && ((confirm.action !== "library" && !compatible) || (confirm.action!=="library" && confirm.commandRevision!==undefined && confirm.commandRevision!==output?.commandRevision) || !active || !sameOrigin(confirm.expected, active)
     || (confirm.action !== "library" && running !== confirm.pause)
     || (confirm.action === "resume" && output?.brightness !== confirm.brightness));
   const reason = !output ? "Connect to an engine to save." : !output.canSave ? "Update the engine to save."
@@ -111,7 +112,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">Update the engine to save these signals</span>}
+        {!compatible && <span className="action-hint">{missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
         {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
         <button className="primary" disabled={!compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}

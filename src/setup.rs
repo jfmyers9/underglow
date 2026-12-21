@@ -1067,8 +1067,10 @@ mod tests {
         let docs = include_str!("../docs/setup-format.md");
         let example = docs
             .split("```toml\n")
-            .nth(1)
-            .unwrap()
+            .find(|block| {
+                block.contains("id = \"agent-status\"") && block.starts_with("schema_version")
+            })
+            .expect("standalone agent status example")
             .split("```")
             .next()
             .unwrap();

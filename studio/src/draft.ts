@@ -13,8 +13,20 @@ export type Signal = {
 export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
 export type CommandSignal = FieldSettings & {id:string;key:FieldKey};
 export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
-export type Meter = { signal: string; colors: Stops; keys: string[] };
-export type Layer = { id: string; name: string; enabled: boolean; brightness: number; scale?: { signal: string }; meter: Meter | null };
+export type ColorStop = { value_milli: number; color: RGB };
+export type Target = { kind: "whole" } | { kind: "selection"; keys: string[] };
+export type Visualization =
+  | { kind: "gradient-meter"; signal: string; colors: Stops }
+  | { kind: "color-scale"; signal: string; stops: ColorStop[] };
+export type Layer = { id: string; name: string; enabled: boolean; brightness: number;
+  visualization: Visualization | null; target: Target | null };
+export type VisualizationReading = {
+  signal_id: string; active: boolean; health: "ready" | "warming" | "stale" | "unavailable";
+  value_bp: number | null; value_milli: number | null; unit: string | null;
+} & (
+  | { kind: "gradient-meter"; normalized_bp: number | null; lit_count: number }
+  | { kind: "color-scale"; resolved_rgb: RGB | null; clamped: boolean }
+);
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
   schema_version: number;
@@ -24,6 +36,10 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
+  | { kind: "set-target"; target: Target }
+  | { kind: "set-stops"; stops: ColorStop[] }
+  | { kind: "bind-keeping-stops"; signal: string }
+  | { kind: "convert"; visualization: Visualization["kind"]; target?: Target }
   | { kind: "name"; name: string }
   | { kind: "target"; keys: string[] }
   | { kind: "colors"; colors: Stops }
@@ -32,8 +48,11 @@ export type Change =
   | { kind: "move"; up: boolean }
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
-export type Destination = { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string };
+export type Destination = {kind:"color-scale"; target:Target; stops?:ColorStop[]} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string };
 export type Edit =
+  | { kind: "temperature-wash"; connection_id:string; field:{field_id:string;unit:string;example:number|null} }
+  | { kind: "add-scale"; signal:string; target:Target; stops?:ColorStop[] }
+  | { kind: "layer"; id:string; change:Change }
   | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
   | { kind: "save"; commandRevision?:string; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
@@ -47,7 +66,7 @@ export type Edit =
   | {kind:"weather-dashboard";connection_id:string;fields:{field_id:string;unit:string;example:number|null}[]}
   | {kind:"relink-field"|"relink-command-field";id:string;key:FieldKey}
   | {kind:"create-field"|"create-command-field";key:FieldKey;settings:FieldSettings;destination:Destination}
-  | {kind:"update-field";id:string;settings:FieldSettings}
+  | {kind:"update-field";id:string;settings:FieldSettings;keep_stops?:boolean}
   | {kind:"simulate-field";id:string;value_milli:number|null}
   | { kind: "all-live" }
   | { kind: "delete-signal"; id: string }
@@ -76,8 +95,8 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   function accept(next: Draft, first: boolean) {
     current.current = next;
     setDraft(next);
-    select(id => !first && next.layers.some(l => l.id === id && l.meter)
-      ? id : next.layers.find(l => l.meter)?.id ?? "");
+    select(id => !first && next.layers.some(l => l.id === id)
+      ? id : next.layers.find(l => l.visualization)?.id ?? next.layers[0]?.id ?? "");
   }
 
   // Serialize edits so even consecutive keystrokes use the accepted generation.
@@ -132,12 +151,12 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        accept(next, ["load", "add", "discard", "new", "dashboard","weather-dashboard"].includes(edit.kind)
-          || ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") && edit.destination.kind === "meter"));
-        if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.meter?.signal==="temperature")?.id??"");
+        accept(next, ["load", "add", "discard", "new", "dashboard","weather-dashboard","temperature-wash","add-scale"].includes(edit.kind)
+          || ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") && ["meter","color-scale"].includes(edit.destination.kind)));
+        if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
-        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard"].includes(edit.kind)) resetForms(n => n + 1);
+        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
       } catch (error) {
         setError(String(error));
@@ -169,6 +188,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
 type Frame = {
   probe?: boolean;
   generation: string; sequence: string; rgb: RGB[];
+  visualizations: Record<string, VisualizationReading>;
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };
 type Values = { fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };

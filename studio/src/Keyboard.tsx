@@ -16,15 +16,15 @@ const widths: Record<string, number> = {
 };
 const normalize = (names: string[]) => new Set(names.map(s => s.toLowerCase()));
 
-type Props = { keys: Key[]; rgb?: RGB[]; target?: string[]; setTarget: (keys: string[]) => void };
+type Props = { keys: Key[]; rgb?: RGB[]; target?: string[]; scale: boolean; whole: boolean; setTarget: (keys: string[]) => void };
 
-export function Keyboard({ keys, rgb, target, setTarget }: Props) {
+export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) {
   const stroke = useRef<{ x: number; y: number; remove: boolean; keys: Set<string> } | null>(null);
   const [preview, setPreview] = useState<Set<string> | null>(null);
   const [replace, setReplace] = useState(false);
   const [focus, setFocus] = useState(0);
   const [hover, setHover] = useState("");
-  const current = normalize(target ?? []);
+  const current = normalize(whole ? keys.map(([name]) => name) : target ?? []);
   const chosen = preview ?? current;
 
   function submit(selection: Set<string>) {
@@ -63,8 +63,12 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
   const order = all.filter(key => chosen.has(key.toLowerCase()));
   function keyLabel(name: string) {
     const i = order.indexOf(name);
+    if (scale) return name;
     return i < 0 ? name : name + " · " + (i + 1) + " of " + order.length;
   }
+  const [focused, setFocused] = useState("");
+  const detail = hover || focused;
+  const color = rgb?.[keys.findIndex(([name]) => name === detail)];
   const x = [0,0,0,0,0,0];
   return <>
     <div className="board" role="group" aria-label="Wooting 80HE ANSI keyboard"
@@ -101,7 +105,7 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
           "--rgb": color.join(","),
         } as CSSProperties;
         return <button key={name} data-key={name.toLowerCase()} aria-label={name}
-          tabIndex={focus === index ? 0 : -1} onFocus={() => setFocus(index)}
+          tabIndex={focus === index ? 0 : -1} onFocus={() => {setFocus(index);setFocused(name);}} onBlur={() => setFocused("")}
           onKeyDown={event => {
             const direction = event.key;
             if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(direction)) return;
@@ -115,12 +119,12 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
             const buttons = event.currentTarget.parentElement?.querySelectorAll("button");
             buttons?.[next]?.focus();
           }}
-          aria-pressed={selected} disabled={!target} style={style}
+          aria-description={"RGB " + color.join(", ")} aria-pressed={target ? selected : undefined} disabled={!target && !whole} style={style}
           className={"cap" + (lit ? " lit" : "")} title={keyLabel(name) + " · RGB " + color.join(", ")}
           onPointerEnter={() => setHover(name)} onPointerLeave={() => setHover("")}
           onClick={event => {
             // Pointer gestures commit once on release. Enter, Space and assistive clicks use click.
-            if (event.detail !== 0) return;
+            if (!target || event.detail !== 0) return;
             if (replace) { submit(new Set([name.toLowerCase()])); return; }
             if (selected) chosen.delete(name.toLowerCase());
             else chosen.add(name.toLowerCase());
@@ -128,8 +132,11 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
           }}>{legends[name] ?? name}</button>;
       })}
     </div>
-    {target && <div className="target-tools">
-      <div className="line"><b>Target keys</b><span>{hover ? keyLabel(hover) : chosen.size + " selected"}</span></div>
+    {(target || whole) && <div className="target-tools">
+      <div className="line"><b>{whole ? "Entire keyboard" : "Target keys"}</b>
+        <span>{detail ? keyLabel(detail) + (color ? " · RGB " + color.join(", ") : "") :
+          whole ? "Hover or focus a key to inspect its color" : chosen.size + " selected"}</span></div>
+      {target && <>
       <div className="shortcuts">
         {Object.entries({ ...presets, "All keys": all }).map(([label, names]) =>
           <button key={label} aria-pressed={chosen.size === names.length && names.every(n => chosen.has(n.toLowerCase()))}
@@ -137,7 +144,7 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
         <button aria-pressed={replace} onClick={() => setReplace(!replace)}>{replace ? "Cancel pick" : "Pick new keys"}</button>
       </div>
       <p>{replace ? "Click or drag to replace this selection." :
-        "Click or drag to toggle keys. Fill runs left to right, then down."}</p>
+        scale ? "Click or drag to toggle keys." : "Click or drag to toggle keys. Fill runs left to right, then down."}</p></>}
     </div>}
   </>;
 }

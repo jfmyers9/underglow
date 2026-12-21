@@ -186,7 +186,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
     if (pending || !valid || (!signal && !bounds)) return;
     let action: Edit;
     if (signal && bind) {
-      action = {kind:"meter", id:bind.id, change:{kind:"bind", signal:signal.id}};
+      action = {kind:"layer", id:bind.id, change:{kind:"bind", signal:signal.id}};
     } else if (signal && target) {
       action = {kind:"add",signal:signal.id,keys:target};
     } else if (!signal && bounds) {
@@ -245,8 +245,8 @@ function MeterTarget({ draft, keys, metric, existing, disabled, submit, preset }
   const [choice, setChoice] = useState(preset??(metric?defaults[metric]:"F1–F12"));
   const single = metric === "battery.charging";
   const target = single ? choice ? [choice] : [] : presets[choice];
-  const overlaps = draft.layers.filter(l => l.enabled && l.meter?.keys.some(k =>
-    target.some(t => t.toLowerCase() === k.toLowerCase())));
+  const overlaps = draft.layers.filter(l => l.enabled && (l.target?.kind === "whole" || l.target?.keys.some(k =>
+    target.some(t => t.toLowerCase() === k.toLowerCase()))));
   return <div className="meter-target">
     <label>{single ? "Indicator key" : "Meter keys"}
       <select value={choice} onChange={e => setChoice(e.target.value)}>
@@ -287,7 +287,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
   async function submit(target?:string[]) {
     if(disabled)return;
     let action:Edit;
-    if(signal && bind)action={kind:"meter",id:bind.id,change:{kind:"bind",signal:signal.id}};
+    if(signal && bind)action={kind:"layer",id:bind.id,change:{kind:"bind",signal:signal.id}};
     else if(signal && target)action={kind:"add",signal:signal.id,keys:target};
     else if(source && selected && settings)action={kind:"create-field",key:{connection_id:source.id,field_id:selected.id},settings,
       destination:bind?{kind:"bind",layer:bind.id}:target?{kind:"meter",keys:target}:{kind:"standalone"}};
@@ -309,7 +309,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
       className="link" onClick={back}>review source permissions</button>.</p>}
     {signal ? <>
       {props.generation && props.available && <Repair signal={signal} linked={linked} available={props.available} generation={props.generation} edit={edit}/>}
-      <EditFieldSignal signal={signal} draft={draft} edit={edit} change={validate}/>
+      <EditFieldSignal key={signal.id} signal={signal} draft={draft} edit={edit} change={validate}/>
       <FieldPreview signal={signal} draft={draft} sample={apiSample(signal)} edit={edit}/>
       {!linked.length?<button className="link remove" onClick={async()=>{
         if(await edit({kind:"delete-signal",id:signal.id}))select(undefined);
@@ -429,12 +429,12 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
       {next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>
         <button disabled={pending} onClick={()=>submit({kind:"relink-command-field",id:signal.id,key:next.key},()=>choose(""))}>Confirm relink</button></>}
     </div>}
-    <EditFieldSignal signal={signal} draft={draft} edit={edit} change={validate}/>
+    <EditFieldSignal key={signal.id} signal={signal} draft={draft} edit={edit} change={validate}/>
     <FieldPreview signal={signal} sample={commandSample(signal)} draft={draft} edit={edit}/>
     {!linked.length && <button className="link remove" disabled={pending} onClick={()=>submit({kind:"delete-signal",id:signal.id},removed)}>Delete signal</button>}
     {error && <p className="invalid" role="alert">{error}</p>}
     {bind?<button className="primary" disabled={pending||!valid}
-      onClick={()=>submit({kind:"meter",id:bind.id,change:{kind:"bind",signal:signal.id}},close)}>Link to {bind.name}</button>:
+      onClick={()=>submit({kind:"layer",id:bind.id,change:{kind:"bind",signal:signal.id}},close)}>Link to {bind.name}</button>:
       <MeterTarget draft={draft} keys={keys} existing disabled={pending||!valid}
         submit={target=>target && submit({kind:"add",signal:signal.id,keys:target},close)}/>}
   </div>;

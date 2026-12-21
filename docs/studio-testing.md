@@ -318,6 +318,27 @@ all six rows of 17 positions should be teal (`#2FD7CB` at full brightness,
 columns per SDK row stay black and a half-full CPU meter covers only
 F1–F6 of the wash. Omit `--format` for a terminal preview.
 
+### Check a converted scale in Studio
+
+Start with a temperature meter on F1–F12. The offline API WebView smoke
+test uses the Berlin recording, the default meter palette, a −10 to 30 °C
+range and full brightness. Conversion keeps the meter colors, which differ
+from the five-stop preset above.
+
+1. Select the meter and choose **Convert to color scale**. All twelve
+   function keys should show one color. Choose **Entire keyboard** and
+   check that all 84 named keycaps show `#58CFC8` at 4.8 °C.
+2. Select **Simulate**. Check 30 °C (`#FF764B`) and −10 °C (`#4F97FF`).
+   Hover or focus a key to inspect its final RGB. Simulation stays local.
+3. Choose **Return all to Live**. The fixture should restore the original
+   wash. With no ready reading, expect lower layers to show through.
+4. Choose **Convert to F1–F12 meter**. Only F1–F4 should light up.
+   **Undo** should restore the whole-keyboard scale.
+
+Run `cargo test --locked --manifest-path studio/src-tauri/Cargo.toml scale_tests`
+to check the desktop protocol offline, including a full meter and a scale
+that continues changing above the meter's range.
+
 ## Record a test result
 
 Mark each item pass, fail or untested. Include observed and expected values

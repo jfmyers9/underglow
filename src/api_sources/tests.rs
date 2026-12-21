@@ -281,6 +281,13 @@ fn backoff_keeps_valid_data_and_blocked_sources_stop() {
             });
         }
         assert_eq!(s.read("demo", now).is_some(), second < 120);
+        match second {
+            0 => assert_eq!(s.next_run_ms("demo", now), Some(60_000)),
+            60 => assert_eq!(s.next_run_ms("demo", now), Some(150_000)),
+            209 => assert_eq!(s.next_run_ms("demo", now), Some(1000)),
+            210 => assert_eq!(s.next_run_ms("demo", now), None),
+            _ => {}
+        }
         if second == 209 {
             assert_eq!(f.calls.load(Ordering::Relaxed), 2)
         }

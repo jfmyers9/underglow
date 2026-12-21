@@ -11,6 +11,10 @@ use underglow::setup::{
     Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, SignalSource, Target,
 };
 
+mod visualization;
+use underglow::color_scale::ColorScale;
+use visualization::{Kind, LayerTarget, Visualization, add_scale};
+
 const HISTORY: usize = 40;
 pub type Stops = [[u8; 3]; 3];
 
@@ -19,6 +23,19 @@ pub type Stops = [[u8; 3]; 3];
 pub enum Edit {
     New,
     Dashboard,
+    TemperatureWash {
+        connection_id: String,
+        field: WeatherField,
+    },
+    AddScale {
+        signal: String,
+        target: LayerTarget,
+        stops: Option<ColorScale>,
+    },
+    Layer {
+        id: String,
+        change: Change,
+    },
     WeatherDashboard {
         connection_id: String,
         fields: [WeatherField; 3],
@@ -62,6 +79,8 @@ pub enum Edit {
     UpdateField {
         id: String,
         settings: FieldSettings,
+        #[serde(default)]
+        keep_stops: bool,
     },
     CreateSignal {
         metric: Metric,
@@ -90,20 +109,55 @@ pub enum Edit {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Destination {
     Standalone,
-    Meter { keys: Vec<String> },
-    Bind { layer: String },
+    ColorScale {
+        target: LayerTarget,
+        stops: Option<ColorScale>,
+    },
+    Meter {
+        keys: Vec<String>,
+    },
+    Bind {
+        layer: String,
+    },
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
-    Name { name: String },
-    Bind { signal: String },
-    Colors { colors: Stops },
-    Brightness { brightness: u8 },
-    Target { keys: Vec<String> },
-    Enable { enabled: bool },
-    Move { up: bool },
+    SetTarget {
+        target: LayerTarget,
+    },
+    SetStops {
+        stops: ColorScale,
+    },
+    Convert {
+        visualization: Kind,
+        target: Option<LayerTarget>,
+    },
+    BindKeepingStops {
+        signal: String,
+    },
+    Name {
+        name: String,
+    },
+    Bind {
+        signal: String,
+    },
+    Colors {
+        colors: Stops,
+    },
+    Brightness {
+        brightness: u8,
+    },
+    Target {
+        keys: Vec<String>,
+    },
+    Enable {
+        enabled: bool,
+    },
+    Move {
+        up: bool,
+    },
     Remove,
 }
 
@@ -266,21 +320,8 @@ struct LayerView {
     name: String,
     enabled: bool,
     brightness: u8,
-    meter: Option<MeterView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scale: Option<ScaleView>,
-}
-
-#[derive(Serialize)]
-struct ScaleView {
-    signal: String,
-}
-
-#[derive(Serialize)]
-struct MeterView {
-    signal: String,
-    colors: Stops,
-    keys: Vec<String>,
+    visualization: Option<Visualization>,
+    target: Option<LayerTarget>,
 }
 
 pub struct Draft {
@@ -355,38 +396,7 @@ impl Draft {
     }
 
     pub fn view(&self) -> View {
-        let layers = self
-            .doc
-            .layers
-            .iter()
-            .rev()
-            .map(|layer| {
-                let meter = match (&layer.renderer, &layer.target) {
-                    (
-                        Renderer::GradientMeter { signal_id, colors },
-                        Target::Selection { keys, .. },
-                    ) => Some(MeterView {
-                        signal: signal_id.clone(),
-                        colors: *colors,
-                        keys: keys.clone(),
-                    }),
-                    _ => None,
-                };
-                LayerView {
-                    id: layer.id.clone(),
-                    name: layer.name.clone(),
-                    enabled: layer.enabled,
-                    brightness: layer.brightness,
-                    meter,
-                    scale: match &layer.renderer {
-                        Renderer::ColorScale { signal_id, .. } => Some(ScaleView {
-                            signal: signal_id.clone(),
-                        }),
-                        _ => None,
-                    },
-                }
-            })
-            .collect();
+        let layers = self.doc.layers.iter().rev().map(LayerView::from).collect();
         View {
             schema_version: self.doc.schema_version,
             generation: self.generation.to_string(),
@@ -581,6 +591,16 @@ impl Draft {
         match edit {
             Edit::New => return Ok(blank()),
             Edit::Dashboard => return dashboard(),
+            Edit::TemperatureWash {
+                connection_id,
+                field,
+            } => return visualization::temperature_wash(connection_id, field),
+            Edit::AddScale {
+                signal,
+                target,
+                stops,
+            } => add_scale(&mut doc, signal, target, stops.clone())?,
+            Edit::Layer { id, change } => edit_layer(&mut doc, id, change)?,
             Edit::WeatherDashboard {
                 connection_id,
                 fields,
@@ -638,12 +658,21 @@ impl Draft {
                 });
                 connect(&mut doc, id, destination)?;
             }
-            Edit::UpdateField { id, settings } => {
+            Edit::UpdateField {
+                id,
+                settings,
+                keep_stops,
+            } => {
                 let s = doc
                     .field_signals
                     .iter_mut()
                     .find(|s| s.id == *id)
                     .ok_or("Field signal no longer exists.")?;
+                if !keep_stops && s.unit != settings.unit.trim() && doc.layers.iter().any(|layer| {
+                    matches!(&layer.renderer, Renderer::ColorScale { signal_id, .. } if signal_id == id)
+                }) {
+                    return Err("Confirm the new unit for all linked color scales first.".into());
+                }
                 s.name = settings.name.trim().into();
                 s.unit = settings.unit.trim().into();
                 s.range = settings.range()?;
@@ -698,7 +727,16 @@ impl Draft {
                     return Err("Signal no longer exists.".into());
                 }
             }
-            Edit::Meter { id, change } => edit_meter(&mut doc, id, change)?,
+            Edit::Meter { id, change } => {
+                if !doc
+                    .layers
+                    .iter()
+                    .any(|l| l.id == *id && matches!(l.renderer, Renderer::GradientMeter { .. }))
+                {
+                    return Err("Choose a gradient meter.".into());
+                }
+                edit_layer(&mut doc, id, change)?;
+            }
         }
         doc.schema_version = doc.minimum_schema_version();
         Ok(doc)
@@ -721,15 +759,18 @@ impl Draft {
         if self.doc.id != doc.id {
             self.overrides.clear();
             self.examples.clear();
-            if let Edit::WeatherDashboard { fields, .. } = edit {
-                for (signal, field) in doc.field_signals.iter().zip(fields) {
-                    if let Some(value) = field.example.and_then(|m| Milli::new(m).ok()) {
-                        self.examples.insert(signal.id.clone());
-                        self.overrides.insert(
-                            signal.id.clone(),
-                            ReadingSample::Field(FieldSample::Ready(value)),
-                        );
-                    }
+            let examples: &[WeatherField] = match edit {
+                Edit::WeatherDashboard { fields, .. } => fields,
+                Edit::TemperatureWash { field, .. } => std::slice::from_ref(field),
+                _ => &[],
+            };
+            for (signal, field) in doc.field_signals.iter().zip(examples) {
+                if let Some(value) = field.example.and_then(|m| Milli::new(m).ok()) {
+                    self.examples.insert(signal.id.clone());
+                    self.overrides.insert(
+                        signal.id.clone(),
+                        ReadingSample::Field(FieldSample::Ready(value)),
+                    );
                 }
             }
         } else {
@@ -816,8 +857,9 @@ fn fresh_signal(doc: &SetupDocument) -> String {
 fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Result<(), String> {
     match destination {
         Destination::Standalone => Ok(()),
+        Destination::ColorScale { target, stops } => add_scale(doc, &id, target, stops.clone()),
         Destination::Meter { keys } => add_meter(doc, &id, keys),
-        Destination::Bind { layer } => edit_meter(doc, layer, &Change::Bind { signal: id }),
+        Destination::Bind { layer } => edit_layer(doc, layer, &Change::Bind { signal: id }),
     }
 }
 
@@ -873,36 +915,48 @@ fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), S
     Ok(())
 }
 
-fn edit_meter(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), String> {
+fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), String> {
     let i = doc
         .layers
         .iter()
         .position(|l| l.id == id)
         .ok_or("Layer no longer exists.")?;
-    let Layer {
-        renderer: Renderer::GradientMeter { signal_id, colors },
-        target,
-        brightness,
-        enabled,
-        name,
-        ..
-    } = &mut doc.layers[i]
-    else {
-        return Err("Only gradient meters are editable.".into());
-    };
+    if doc.layers[i].renderer.signal_id().is_none() {
+        return Err("This layer is read-only.".into());
+    }
     match change {
-        Change::Name { name: next } => *name = next.trim().into(),
-        Change::Bind { signal } => signal_id.clone_from(signal),
-        Change::Colors { colors: next } => *colors = *next,
-        Change::Brightness { brightness: next } => *brightness = *next,
-        Change::Target { keys } => {
-            *target = Target::Selection {
-                keys: keys.clone(),
-                groups: vec![],
-                zones: vec![],
-            }
+        Change::Name { name } => doc.layers[i].name = name.trim().into(),
+        Change::Bind { signal } | Change::BindKeepingStops { signal } => visualization::bind(
+            doc,
+            i,
+            signal,
+            matches!(change, Change::BindKeepingStops { .. }),
+        )?,
+        Change::Colors { colors } => {
+            let Renderer::GradientMeter {
+                colors: current, ..
+            } = &mut doc.layers[i].renderer
+            else {
+                return Err("Choose a gradient meter.".into());
+            };
+            *current = *colors;
         }
-        Change::Enable { enabled: next } => *enabled = *next,
+        Change::SetStops { stops } => {
+            let Renderer::ColorScale { stops: current, .. } = &mut doc.layers[i].renderer else {
+                return Err("Choose a color scale.".into());
+            };
+            current.clone_from(stops);
+        }
+        Change::Convert {
+            visualization,
+            target,
+        } => visualization::convert(doc, i, visualization, target.as_ref())?,
+        Change::Brightness { brightness } => doc.layers[i].brightness = *brightness,
+        Change::SetTarget { target } => doc.layers[i].target = target.target(),
+        Change::Target { keys } => {
+            doc.layers[i].target = LayerTarget::Selection { keys: keys.clone() }.target()
+        }
+        Change::Enable { enabled } => doc.layers[i].enabled = *enabled,
         Change::Remove => {
             doc.layers.remove(i);
         }
@@ -970,14 +1024,16 @@ mod tests {
     }
 
     #[test]
-    fn read_only_scale_keeps_its_binding_and_stops_through_meter_edits() {
+    fn scale_keeps_its_binding_and_stops_through_meter_edits() {
         let mut draft = Draft::new();
         draft.doc =
             serde_json::from_str(include_str!("../../../examples/temperature-wash.json")).unwrap();
         let view = draft.view();
         assert!(!view.animated);
-        assert!(view.layers[0].meter.is_none());
-        assert_eq!(view.layers[0].scale.as_ref().unwrap().signal, "temperature");
+        assert!(matches!(view.layers[0].target, Some(LayerTarget::Whole)));
+        assert!(
+            matches!(&view.layers[0].visualization, Some(Visualization::ColorScale{signal,..}) if signal=="temperature")
+        );
         assert!(
             draft
                 .candidate(&Edit::DeleteSignal {
@@ -1034,8 +1090,11 @@ mod tests {
         draft.commit(next, &add, None);
         let view = draft.view();
         assert!(view.dirty && view.undo);
-        assert!(view.layers[0].meter.is_some());
-        assert!(view.layers[1].meter.is_none());
+        assert!(matches!(
+            view.layers[0].visualization,
+            Some(Visualization::GradientMeter { .. })
+        ));
+        assert!(view.layers[1].visualization.is_none());
         assert_eq!(view.origin.as_ref().unwrap().generation, "engine");
         assert!(!serde_json::to_string(&view).unwrap().contains("activation"));
         assert_eq!(draft.candidate(&Edit::Discard).unwrap(), doc);

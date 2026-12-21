@@ -171,8 +171,25 @@ local IDs. To replay the recorded Berlin reading without a connection, run
   transitions are unsupported for this renderer.
 - Removing the last scale restores the minimum version for the remaining
   signal definitions. Local v6 setups retain the v1-only sharing restriction.
-  Studio and the companion show scales as read-only. MCP inspection lists
-  them under `read_only_color_scales` and accepts edits only to system meters.
+  The companion lists scales under `read_only_color_scales` in MCP inspection
+  and accepts edits only to system meters.
+
+In Studio, select a meter and choose **Convert to color scale** to keep its
+palette and target. Choose **Entire keyboard** to cover the matrix, or
+**Edit named keys** to restrict the layer to named positions. Changing a
+linked unit requires confirmation because keeping the stops reuses the
+same numbers without converting them. Local simulation is available even
+if the engine needs an update. Studio checks for both setup v6 and
+`studio-color-scale-v1` before pausing for a v6 save or resuming a v6 setup.
+
+The engine control preview and desktop frame include a `visualizations` map
+keyed by layer ID. It reports the signal, health, raw reading, unit and
+whether the layer contributes. A scale reports `resolved_rgb` before
+brightness and whether the reading was clamped. A meter reports
+`normalized_bp` and `lit_count`. Inspect the frame's RGB values for the
+result after compositing and brightness. Existing meter diagnostics remain
+available. API field readings can include `next_run_ms`, the estimated
+delay until the next scheduled request. Reading it does not trigger a poll.
 
 ### Live readings
 

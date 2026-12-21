@@ -7,7 +7,7 @@ const key={connection_id:"same",field_id:"same"};
 const disk={id:"used",name:"Disk",key};
 const weather={id:"weather",name:"Wind",key};
 const draft={api_signals:[weather],command_signals:[disk,{...disk,id:"other"}],overrides:{},
-  layers:["used","weather","other"].map(signal=>({name:signal,enabled:true,meter:{signal}}))};
+  layers:["used","weather","other"].map(signal=>({name:signal,enabled:true,visualization:{kind:"gradient-meter",signal}}))};
 const ready={provider:"command",key,health:"ready",value_milli:44000,sequence:"1",revision:"2",age_ms:100,max_age_ms:20000};
 
 test("mixed field demand keeps provider identity and deduplicates shared command meters",()=>{

@@ -81,6 +81,26 @@
     await check("4.8 °C","4 / 12");
     const temperature=["f1","f2","f3","f4"];
     await pixels(temperature);
+    // Conversion keeps the meter palette and selection until the user chooses whole.
+    await click("Convert to color scale");
+    await pixels(Array.from({length:12},(_,i)=>"f"+(i+1)));
+    await click("Entire keyboard");
+    const wash = rgb => wait("all 84 keys at "+rgb, () => {
+      const caps = Array.from(document.querySelectorAll(".cap[data-key]"));
+      return caps.length === 84 && caps.every(cap =>
+        cap.style.getPropertyValue("--rgb").replace(/\s/g,"") === rgb);
+    });
+    await wash("88,207,200");
+    await click("Simulate");
+    await click("30 °C");
+    await wash("255,118,75");
+    await click("-10 °C");
+    await wash("79,151,255");
+    await click("Return all to Live");
+    await wash("88,207,200");
+    await click("Convert to F1–F12 meter");
+    await check("4.8 °C","4 / 12");
+    await pixels(temperature);
     await source("Berlin weather");
     await choose("Humidity");
     await click("Add meter");

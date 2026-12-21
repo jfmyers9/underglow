@@ -26,7 +26,7 @@ test("native inputs preserve signed thousandths and reject invalid or empty boun
 test("demand deduplicates shared fields, excluding unused, disabled and simulated consumers",()=>{
   const other={...key,field_id:"humidity"};
   const draft={api_signals:[temp,{key,id:"b"},{key:other,id:"c"}],overrides:{},
-    layers:["a","b","c"].map(signal=>({enabled:signal!=="c",meter:{signal}}))};
+    layers:["a","b","c"].map(signal=>({enabled:signal!=="c",visualization:{kind:"gradient-meter",signal}}))};
   assert.deepEqual(fieldDemand(draft),[key]);
   draft.overrides.a=0;
   assert.deepEqual(fieldDemand(draft),[key]);

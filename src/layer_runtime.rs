@@ -83,6 +83,33 @@ pub struct AppearanceCondition<'a> {
     pub expires: Option<Duration>,
 }
 
+/// Per-layer diagnostics for control and the desktop. Values retain the native
+/// signal precision. Resolved RGB precedes brightness and compositing.
+#[derive(Debug, serde::Serialize)]
+pub struct VisualizationReading {
+    pub signal_id: String,
+    pub health: crate::meter::Health,
+    pub active: bool,
+    pub value_bp: Option<u16>,
+    pub value_milli: Option<i64>,
+    pub unit: Option<String>,
+    #[serde(flatten)]
+    pub output: VisualizationOutput,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum VisualizationOutput {
+    GradientMeter {
+        normalized_bp: Option<u16>,
+        lit_count: usize,
+    },
+    ColorScale {
+        resolved_rgb: Option<[u8; 3]>,
+        clamped: bool,
+    },
+}
+
 pub struct LayerInspection<'a> {
     pub definition: &'a Layer,
     pub signal: Option<SignalReading<'a>>,
@@ -303,6 +330,58 @@ impl CompiledSetup {
         connection_id: &str,
     ) -> Option<(u64, Duration)> {
         self.readings.publication(provider, connection_id)
+    }
+
+    pub fn visualizations(&self) -> std::collections::BTreeMap<String, VisualizationReading> {
+        self.layers
+            .iter()
+            .filter_map(|layer| {
+                let reading = layer.reading(&self.readings)?;
+                let active = layer.appearance(&self.conditions).is_some()
+                    && layer.has_sample(&self.readings);
+                let sample = reading.sample;
+                let (value_bp, value_milli) = match sample {
+                    ReadingSample::System(s) => (s.value_bp(), None),
+                    ReadingSample::Field(_) => (None, sample.value_milli().map(|v| v.get())),
+                };
+                let output = match &layer.definition.renderer {
+                    Renderer::ColorScale { stops, .. } => {
+                        let raw = sample.value_milli();
+                        let range = stops.stops();
+                        VisualizationOutput::ColorScale {
+                            resolved_rgb: raw.map(|value| {
+                                let color = stops.resolve(value);
+                                [color.red, color.green, color.blue]
+                            }),
+                            clamped: raw.is_some_and(|v| {
+                                v.get() < range[0].value_milli
+                                    || v.get() > range[range.len() - 1].value_milli
+                            }),
+                        }
+                    }
+                    Renderer::GradientMeter { .. } => {
+                        let meter = reading.meter(&layer.coordinates);
+                        VisualizationOutput::GradientMeter {
+                            normalized_bp: meter.normalized_bp,
+                            lit_count: if active { meter.lit_count } else { 0 },
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((
+                    layer.definition.id.clone(),
+                    VisualizationReading {
+                        signal_id: reading.signal_id.into(),
+                        health: sample.health(),
+                        active,
+                        value_bp,
+                        value_milli,
+                        unit: reading.unit.map(str::to_owned),
+                        output,
+                    },
+                ))
+            })
+            .collect()
     }
 
     pub fn signal_reading(&self, layer_id: &str) -> Option<SignalReading<'_>> {

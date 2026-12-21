@@ -1,0 +1,247 @@
+//! Studio edits are applied to a candidate document. The engine owns RGB math
+//! and validates the complete candidate before it can enter the undo history.
+use super::*;
+use underglow::color_scale::{ColorStop, TemperatureUnit};
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum LayerTarget {
+    Whole,
+    Selection { keys: Vec<String> },
+}
+
+impl LayerTarget {
+    pub(super) fn target(&self) -> Target {
+        match self {
+            Self::Whole => Target::Whole {},
+            Self::Selection { keys } => Target::Selection {
+                keys: keys.clone(),
+                zones: vec![],
+                groups: vec![],
+            },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    GradientMeter,
+    ColorScale,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(super) enum Visualization {
+    GradientMeter { signal: String, colors: Stops },
+    ColorScale { signal: String, stops: ColorScale },
+}
+
+impl From<&Layer> for LayerView {
+    fn from(layer: &Layer) -> Self {
+        let visualization = match &layer.renderer {
+            Renderer::GradientMeter { signal_id, colors } => Some(Visualization::GradientMeter {
+                signal: signal_id.clone(),
+                colors: *colors,
+            }),
+            Renderer::ColorScale { signal_id, stops } => Some(Visualization::ColorScale {
+                signal: signal_id.clone(),
+                stops: stops.clone(),
+            }),
+            _ => None,
+        };
+        let target = visualization.as_ref().map(|_| match &layer.target {
+            Target::Whole {} => LayerTarget::Whole,
+            Target::Selection { keys, .. } => LayerTarget::Selection { keys: keys.clone() },
+        });
+        Self {
+            id: layer.id.clone(),
+            name: layer.name.clone(),
+            enabled: layer.enabled,
+            brightness: layer.brightness,
+            visualization,
+            target,
+        }
+    }
+}
+
+/// Convert the signal domain to displayed thousandths exactly once.
+fn domain<'a>(doc: &'a SetupDocument, id: &str) -> Result<(&'a str, i64, i64), String> {
+    if let Some(s) = doc.signals.iter().find(|s| s.id == id) {
+        return Ok((&s.name, i64::from(s.min_bp) * 10, i64::from(s.max_bp) * 10));
+    }
+    let s = doc
+        .field_signals
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or("Signal no longer exists.")?;
+    Ok((&s.name, s.range.min().get(), s.range.max().get()))
+}
+
+fn unit<'a>(doc: &'a SetupDocument, id: &str) -> &'a str {
+    if let Some(s) = doc.signals.iter().find(|s| s.id == id) {
+        return if s.metric == Metric::BatteryCharging {
+            "charging"
+        } else {
+            "%"
+        };
+    }
+    doc.field_signals
+        .iter()
+        .find(|s| s.id == id)
+        .map_or("", |s| &s.unit)
+}
+
+fn ramp(min: i64, max: i64, colors: Stops, keep_middle: bool) -> Result<ColorScale, String> {
+    let mut stops = vec![ColorStop {
+        value_milli: min,
+        color: colors[0],
+    }];
+    if keep_middle && max - min > 1 {
+        stops.push(ColorStop {
+            value_milli: min + (max - min) / 2,
+            color: colors[1],
+        });
+    }
+    stops.push(ColorStop {
+        value_milli: max,
+        color: colors[2],
+    });
+    Ok(ColorScale::new(&stops)?)
+}
+
+pub(super) fn add_scale(
+    doc: &mut SetupDocument,
+    signal: &str,
+    target: &LayerTarget,
+    stops: Option<ColorScale>,
+) -> Result<(), String> {
+    let (name, min, max) = domain(doc, signal)?;
+    let (id, index) = fresh("scale", |id| doc.layers.iter().any(|l| l.id == id));
+    let name = if doc.layers.iter().any(|l| l.name == name) {
+        format!("Color scale {index}")
+    } else {
+        name.into()
+    };
+    let stops = match stops {
+        Some(stops) => stops,
+        None => ramp(
+            min,
+            max,
+            [[45, 212, 191], [250, 189, 62], [246, 79, 97]],
+            false,
+        )?,
+    };
+    doc.layers.push(Layer {
+        id,
+        name,
+        enabled: true,
+        brightness: 255,
+        opacity: 255,
+        blend: Default::default(),
+        activation: Default::default(),
+        transition: Default::default(),
+        variants: vec![],
+        target: target.target(),
+        renderer: Renderer::ColorScale {
+            signal_id: signal.into(),
+            stops,
+        },
+    });
+    Ok(())
+}
+
+pub(super) fn temperature_wash(
+    connection: &str,
+    field: &WeatherField,
+) -> Result<SetupDocument, String> {
+    let unit = match field.unit.as_str() {
+        "°C" => TemperatureUnit::Celsius,
+        "°F" => TemperatureUnit::Fahrenheit,
+        _ => return Err("Choose a temperature field in °C or °F.".into()),
+    };
+    if let Some(value) = field.example {
+        Milli::new(value)?;
+    }
+    let stops = ColorScale::temperature(unit);
+    let values = stops.stops();
+    let mut doc = blank();
+    doc.name = "Temperature wash".into();
+    doc.field_signals.push(FieldSignal {
+        id: "temperature".into(),
+        name: "Temperature".into(),
+        provider: FieldProvider::Api,
+        field_id: field.field_id.clone(),
+        connection_id: connection.into(),
+        unit: field.unit.clone(),
+        range: NumericRange::new(
+            Milli::new(values[0].value_milli)?,
+            Milli::new(values[values.len() - 1].value_milli)?,
+        )?,
+    });
+    add_scale(&mut doc, "temperature", &LayerTarget::Whole, Some(stops))?;
+    doc.schema_version = doc.minimum_schema_version();
+    Ok(doc)
+}
+
+pub(super) fn convert(
+    doc: &mut SetupDocument,
+    i: usize,
+    kind: &Kind,
+    target: Option<&LayerTarget>,
+) -> Result<(), String> {
+    let layer = &doc.layers[i];
+    let signal_id = layer
+        .renderer
+        .signal_id()
+        .ok_or("This layer is read-only.")?
+        .to_owned();
+    let (_, min, max) = domain(doc, &signal_id)?;
+    let next_target = target.map_or_else(|| layer.target.clone(), LayerTarget::target);
+    let renderer = match (&layer.renderer, kind) {
+        (Renderer::GradientMeter { colors, .. }, Kind::ColorScale) => Renderer::ColorScale {
+            signal_id,
+            stops: ramp(min, max, *colors, true)?,
+        },
+        (Renderer::ColorScale { stops, .. }, Kind::GradientMeter) => {
+            if matches!(next_target, Target::Whole {}) {
+                return Err(
+                    "Choose named keys before converting the whole keyboard to a meter.".into(),
+                );
+            }
+            let colors = [min, min + (max - min) / 2, max].map(|n| {
+                let c = stops.resolve(Milli::new(n).expect("validated signal range"));
+                [c.red, c.green, c.blue]
+            });
+            Renderer::GradientMeter { signal_id, colors }
+        }
+        _ => return Err("Choose a different visualization.".into()),
+    };
+    doc.layers[i].target = next_target;
+    doc.layers[i].renderer = renderer;
+    Ok(())
+}
+
+pub(super) fn bind(
+    doc: &mut SetupDocument,
+    i: usize,
+    signal: &str,
+    keep_stops: bool,
+) -> Result<(), String> {
+    domain(doc, signal)?;
+    if let Renderer::ColorScale { signal_id, .. } = &doc.layers[i].renderer
+        && unit(doc, signal_id) != unit(doc, signal)
+        && !keep_stops
+    {
+        return Err(
+            "The signal unit changed. Confirm keeping the numeric stops before relinking.".into(),
+        );
+    }
+    match &mut doc.layers[i].renderer {
+        Renderer::ColorScale { signal_id, .. } | Renderer::GradientMeter { signal_id, .. } => {
+            *signal_id = signal.into()
+        }
+        _ => return Err("This layer is read-only.".into()),
+    }
+    Ok(())
+}

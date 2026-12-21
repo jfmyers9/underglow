@@ -68,7 +68,7 @@ export function SignalPreview({ draft, signal, sample, edit, generation, childre
 }
 
 import type { ApiSignal, CommandSignal } from "./draft";
-import {firstKey,nativeValue,nativeBounds,parseMilli,type ApiReading} from "./signals";
+import {simulationBounds,firstKey,nativeValue,nativeBounds,parseMilli,type ApiReading} from "./signals";
 
 export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
   draft:Draft;signal:ApiSignal|CommandSignal;sample:ApiReading;edit:(edit:Edit)=>void;normalized?:number|null; keys?:number;
@@ -76,7 +76,8 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
   const simulated=override(draft,signal.id);
   const live=simulated===undefined;
   const raw=simulated??sample.value??null;
-  const {min_milli:min,max_milli:max,unit}=signal;
+  const {unit}=signal;
+  const {min,max}=simulationBounds(draft,signal);
   const show=(n:number|null)=>nativeValue(n,unit);
   const set=(value_milli:number|null)=>edit({kind:"simulate-field",id:signal.id,value_milli});
   const [typed,type]=useState<string>();
@@ -112,7 +113,7 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
     {keys && <>
       <div className="line scaled"><span>Normalized · {nativeBounds(signal)}</span>
         <b>{normalized==null?"—":normalized/100+"%"}</b></div>
-      <p>First key at {show(firstKey(signal,keys))}{raw!==null && (raw<min || raw>max)?" · Outside range, fill clamped":""}</p>
+      <p>First key at {show(firstKey(signal,keys))}{raw!==null && (raw<signal.min_milli || raw>signal.max_milli)?" · Outside range, fill clamped":""}</p>
     </>}
   </div>;
 }

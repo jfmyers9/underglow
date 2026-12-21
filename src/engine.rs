@@ -747,6 +747,10 @@ impl LivePreview {
                         .map(|reading| (&layer.id, reading))
                 })
                 .collect();
+            let visualizations = setup.visualizations();
+            if !visualizations.is_empty() {
+                preview["visualizations"] = serde_json::json!(visualizations);
+            }
             if !meters.is_empty() || !document.signals.is_empty() {
                 preview["meters"] = serde_json::json!(meters);
             }
@@ -778,6 +782,7 @@ impl Runtime {
     fn studio_info(&self, generation: &str) -> Result<StudioInfo, Error> {
         let mut features = vec![
             "gradient-meter".into(),
+            control::COLOR_SCALE_FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
@@ -2290,6 +2295,45 @@ mod tests {
     }
 
     #[test]
+    fn studio_weather_scale_control_reports_raw_color_and_final_pixels() {
+        let mut doc: SetupDocument =
+            serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+        doc.field_signals[0].connection_id = "berlin".into();
+        doc.field_signals[0].field_id = "temperature_2m".into();
+        let mut engine = runtime(
+            include_str!("../examples/layers-profile.toml").into(),
+            PathBuf::from("/unused"),
+        );
+        engine.config.brightness = 180;
+        engine.preview.setup = Some(CompiledSetup::compile(&doc).unwrap());
+        engine.config.setup = Some(doc);
+        let waiting = engine.preview(MetricSnapshot::default()).unwrap();
+        let scale = &waiting["visualizations"]["weather-base"];
+        assert_eq!(scale["active"], false);
+        assert!(scale["resolved_rgb"].is_null());
+        let weather = std::sync::Arc::new(dashboard::weather::Provider::new([4800, 95000, 0]));
+        let cache = weather.clone();
+        engine.sources.api_reader = Some(std::sync::Arc::new(move |id| cache.read(id)));
+        let frame = engine.preview(MetricSnapshot::default()).unwrap();
+        assert_eq!(weather.reads(), 1);
+        assert_eq!(
+            frame["visualizations"]["weather-base"],
+            serde_json::json!({
+                "kind":"color-scale","signal_id":"temperature","health":"ready","active":true,
+                "value_milli":4800,"value_bp":null,"unit":"°C","resolved_rgb":[47,215,203],"clamped":false
+            })
+        );
+        assert!(frame["meters"].get("weather-base").is_none());
+        let mut expected = vec![0u8; 378];
+        for row in expected.chunks_exact_mut(63) {
+            for cell in row[..51].chunks_exact_mut(3) {
+                cell.copy_from_slice(&[33, 151, 143]);
+            }
+        }
+        assert_eq!(frame["rgb"], serde_json::json!(expected));
+    }
+
+    #[test]
     fn studio_weather_control_preview_matches_reference_frames() {
         use dashboard::weather;
         use underglow::meter::MetricSample;
@@ -2310,6 +2354,8 @@ mod tests {
             assert_eq!(provider.reads(), 1);
             for (id, count) in weather::IDS.into_iter().zip(case.counts) {
                 assert_eq!(preview["meters"][id]["lit_count"], count);
+                assert_eq!(preview["visualizations"][id]["kind"], "gradient-meter");
+                assert_eq!(preview["visualizations"][id]["lit_count"], count);
             }
         }
         assert!(engine.active.is_none() && !engine.saved.enabled);

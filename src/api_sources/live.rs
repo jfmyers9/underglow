@@ -153,6 +153,7 @@ impl Live {
                     scheduler.read(id, now)
                 });
                 reading.sequence = scheduler.sequence(id).to_string();
+                reading.next_run_ms = scheduler.next_run_ms(id, now);
                 reading.reason = None;
                 if let Some(batch) = batch {
                     reading.age_ms = Some(batch.age.as_millis() as u64);
