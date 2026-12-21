@@ -22,6 +22,9 @@ pub enum Format {
 }
 
 fn check_format(document: &SetupDocument) -> Result<(), String> {
+    if document.schema_version == crate::setup::COLOR_SCALE_SCHEMA_VERSION {
+        return Err("Color scales are local. Sharing requires a v1 setup.".into());
+    }
     if document.has_fields(crate::meter::FieldProvider::Command) {
         return Err("Command signals are local. Remove command meters and their signals from a copy before sharing.".into());
     }

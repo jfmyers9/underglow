@@ -10,7 +10,7 @@ import { Dialog } from "./Dialog";
 import type { ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
 import { NativeFields, EditFieldSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { nativeBounds, type ApiReading, display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
+import { layerSignal, nativeBounds, type ApiReading, display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
 
 const descriptions: Record<Metric, string> = {
   "cpu.usage": "Overall processor use across all cores.",
@@ -178,7 +178,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
   const [pending, setPending] = useState(false);
   const [rangeValid, setRangeValid] = useState(true);
   const matching = draft.signals.filter(s => s.metric === metric);
-  const linked = draft.layers.filter(l => signal && l.meter?.signal === signal.id);
+  const linked = draft.layers.filter(l => signal && layerSignal(l) === signal.id);
   const charging = metric === "battery.charging";
   const bounds = charging ? {min_bp:0, max_bp:10000} : range(fields);
   const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length+draft.command_signals.length < 16);
@@ -281,7 +281,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
   const [settings,update]=useState<FieldSettings|undefined>(suggestion?.settings);
   const [pending,wait]=useState(false);
   const [valid,validate]=useState(true);
-  const linked=signal?draft.layers.filter(l=>l.meter?.signal===signal.id):[];
+  const linked=signal?draft.layers.filter(l=>layerSignal(l)===signal.id):[];
   const full=!signal && draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
   const disabled=pending || full || !valid || (!signal && !settings);
   async function submit(target?:string[]) {
@@ -405,7 +405,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
   const [valid,validate]=useState(true);
   const [pending,wait]=useState(false);
   const [replacement,choose]=useState("");
-  const linked=draft.layers.filter(l=>l.meter?.signal===signal.id);
+  const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
   const source=commandsList?.sources.find(s=>s.connection_id===signal.key.connection_id);
   const choices=commandsList?.sources.flatMap(s=>s.fields.map(f=>({
     key:{connection_id:s.connection_id,field_id:f.field_id},label:s.name+" · "+fieldName(f)+" "+f.unit
@@ -426,7 +426,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
         {choices.map(f=><option key={JSON.stringify(f.key)} value={JSON.stringify(f.key)}
           disabled={f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id}>{f.label}</option>)}
       </select></label>
-      {next && <><p>Keep this range, unit and all linked meters. Check them against the replacement field.</p>
+      {next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>
         <button disabled={pending} onClick={()=>submit({kind:"relink-command-field",id:signal.id,key:next.key},()=>choose(""))}>Confirm relink</button></>}
     </div>}
     <EditFieldSignal signal={signal} draft={draft} edit={edit} change={validate}/>

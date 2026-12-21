@@ -11,7 +11,7 @@ use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
 use crate::meter::{
     FieldBatch, FieldProvider, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot,
-    ReadingSample, Readings, SignalSlot,
+    ReadingSample, Readings, SignalReading, SignalSlot,
 };
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
@@ -85,6 +85,7 @@ pub struct AppearanceCondition<'a> {
 
 pub struct LayerInspection<'a> {
     pub definition: &'a Layer,
+    pub signal: Option<SignalReading<'a>>,
     pub meter: Option<MeterReading<'a>>,
     /// Selected-key membership from `inspect_key`; false for `inspect_layers`.
     pub covers: bool,
@@ -154,6 +155,7 @@ impl CompiledSetup {
                 }));
                 LayerInspection {
                     definition,
+                    signal: layer.reading(&self.readings),
                     meter: layer.meter(&self.readings),
                     covers: false,
                     target_mask: layer.target_mask(ctx),
@@ -186,12 +188,10 @@ impl CompiledSetup {
             .insert("condition".into(), Scene::default());
         let mut layers = Vec::new();
         for definition in &document.layers {
-            let signal = match &definition.renderer {
-                Renderer::GradientMeter { signal_id, .. } => {
-                    Some(readings.bind(signal_id, &mut requirements.metrics, document, fields))
-                }
-                _ => None,
-            };
+            let signal = definition
+                .renderer
+                .signal_id()
+                .map(|id| readings.bind(id, &mut requirements.metrics, document, fields));
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -305,6 +305,13 @@ impl CompiledSetup {
         self.readings.publication(provider, connection_id)
     }
 
+    pub fn signal_reading(&self, layer_id: &str) -> Option<SignalReading<'_>> {
+        self.layers
+            .iter()
+            .find(|layer| layer.definition.id == layer_id)?
+            .reading(&self.readings)
+    }
+
     pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
         self.layers
             .iter()
@@ -389,7 +396,10 @@ impl CompiledSetup {
     }
 
     pub fn validate_device(&self, info: &DeviceInfo) -> Result<(), String> {
-        if self.requirements.analog_input || self.requirements.named_targets {
+        if self.requirements.analog_input
+            || self.requirements.named_targets
+            || self.layers.iter().any(|layer| layer.signal.is_some())
+        {
             crate::key_targets::validate_device(info)?;
         }
         Ok(())
@@ -553,13 +563,13 @@ impl CompiledSetup {
             let selected = appearance.variant_id.unwrap_or("").to_owned();
             let mask = layer.target_mask(ctx);
             let frame = render_appearance(
-                appearance.renderer,
+                appearance,
                 simulation,
-                appearance.brightness,
                 ctx,
-                appearance.elapsed.unwrap_or(elapsed),
+                elapsed,
                 &mask,
-                layer.meter(&self.readings),
+                layer.reading(&self.readings),
+                &layer.coordinates,
             );
             layer
                 .transition
@@ -685,13 +695,13 @@ impl CompiledSetup {
                         .cloned()
                         .unwrap_or_else(|| {
                             render_appearance(
-                                appearance.renderer,
+                                appearance,
                                 simulation,
-                                appearance.brightness,
                                 ctx,
-                                appearance.elapsed.unwrap_or(elapsed),
+                                elapsed,
                                 &mask,
-                                layer.meter(&self.readings),
+                                layer.reading(&self.readings),
+                                &layer.coordinates,
                             )
                         }),
                     mask,
@@ -708,9 +718,15 @@ impl CompiledLayer {
         self.signal.is_none_or(|slot| readings.is_ready(slot))
     }
 
+    fn reading<'a>(&self, readings: &'a Readings) -> Option<SignalReading<'a>> {
+        self.signal.map(|slot| readings.reading(slot))
+    }
+
     fn meter<'a>(&'a self, readings: &'a Readings) -> Option<MeterReading<'a>> {
-        self.signal
-            .map(|slot| readings.meter(slot, &self.coordinates))
+        if !matches!(self.definition.renderer, Renderer::GradientMeter { .. }) {
+            return None;
+        }
+        Some(self.reading(readings)?.meter(&self.coordinates))
     }
 
     fn input_appearance(&self, id: &str) -> bool {
@@ -828,14 +844,17 @@ impl CompiledLayer {
 }
 
 fn render_appearance(
-    renderer: &Renderer,
+    appearance: SelectedAppearance<'_>,
     simulation: &Simulation,
-    brightness: u8,
     ctx: &RenderContext<'_>,
     elapsed: Duration,
     mask: &KeyMask,
-    meter: Option<MeterReading<'_>>,
+    reading: Option<SignalReading<'_>>,
+    coordinates: &[MatrixCoord],
 ) -> Frame {
+    let renderer = appearance.renderer;
+    let brightness = appearance.brightness;
+    let elapsed = appearance.elapsed.unwrap_or(elapsed);
     let default_palette = renderer
         .catalog_id()
         .and_then(|id| catalog::all().iter().find(|entry| entry.id == id))
@@ -854,9 +873,16 @@ fn render_appearance(
         ..ctx.clone()
     };
     match renderer {
-        Renderer::GradientMeter { colors, .. } => {
-            meter.expect("compiled meter").frame(colors, ctx.brightness)
-        }
+        Renderer::GradientMeter { colors, .. } => reading
+            .expect("compiled meter")
+            .meter(coordinates)
+            .frame(colors, ctx.brightness),
+        Renderer::ColorScale { stops, .. } => stops.render(
+            reading.expect("compiled color scale").sample,
+            ctx.layout,
+            mask,
+            ctx.brightness,
+        ),
         Renderer::Effect { effect, .. } => effect.render(&ctx),
         Renderer::Reactive { .. } => match simulation {
             Simulation::Reactive(sim) => sim.render(&ctx),

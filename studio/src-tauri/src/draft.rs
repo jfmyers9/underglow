@@ -267,6 +267,13 @@ struct LayerView {
     enabled: bool,
     brightness: u8,
     meter: Option<MeterView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale: Option<ScaleView>,
+}
+
+#[derive(Serialize)]
+struct ScaleView {
+    signal: String,
 }
 
 #[derive(Serialize)]
@@ -371,6 +378,12 @@ impl Draft {
                     enabled: layer.enabled,
                     brightness: layer.brightness,
                     meter,
+                    scale: match &layer.renderer {
+                        Renderer::ColorScale { signal_id, .. } => Some(ScaleView {
+                            signal: signal_id.clone(),
+                        }),
+                        _ => None,
+                    },
                 }
             })
             .collect();
@@ -428,7 +441,9 @@ impl Draft {
                 l.enabled
                     && !matches!(
                         l.renderer,
-                        Renderer::GradientMeter { .. } | Renderer::Solid { .. }
+                        Renderer::GradientMeter { .. }
+                            | Renderer::ColorScale { .. }
+                            | Renderer::Solid { .. }
                     )
             }),
         }
@@ -669,7 +684,11 @@ impl Draft {
                 signal.max_bp = *max_bp;
             }
             Edit::DeleteSignal { id } => {
-                if doc.layers.iter().any(|l| matches!(&l.renderer, Renderer::GradientMeter {signal_id,..} if signal_id == id)) {
+                if doc
+                    .layers
+                    .iter()
+                    .any(|l| l.renderer.signal_id() == Some(id.as_str()))
+                {
                     return Err("Remove or reassign layers using this signal first.".into());
                 }
                 let count = doc.signals.len() + doc.field_signals.len();
@@ -948,6 +967,41 @@ mod tests {
                 .0,
             SaveMode::Library
         ));
+    }
+
+    #[test]
+    fn read_only_scale_keeps_its_binding_and_stops_through_meter_edits() {
+        let mut draft = Draft::new();
+        draft.doc =
+            serde_json::from_str(include_str!("../../../examples/temperature-wash.json")).unwrap();
+        let view = draft.view();
+        assert!(!view.animated);
+        assert!(view.layers[0].meter.is_none());
+        assert_eq!(view.layers[0].scale.as_ref().unwrap().signal, "temperature");
+        assert!(
+            draft
+                .candidate(&Edit::DeleteSignal {
+                    id: "temperature".into()
+                })
+                .is_err()
+        );
+        assert!(
+            draft
+                .candidate(&Edit::Meter {
+                    id: "weather-base".into(),
+                    change: Change::Remove
+                })
+                .is_err()
+        );
+        let next = draft
+            .candidate(&Edit::Add {
+                signal: "temperature".into(),
+                keys: vec!["F1".into()],
+            })
+            .unwrap();
+        assert_eq!(next.schema_version, 6);
+        assert_eq!(next.layers[0], draft.doc.layers[0]);
+        assert_eq!(next.layers[1].renderer.signal_id(), Some("temperature"));
     }
 
     #[test]

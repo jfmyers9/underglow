@@ -1,0 +1,38 @@
+{
+  "schema_version": 6,
+  "revision": 0,
+  "id": "temperature-wash",
+  "name": "Temperature wash",
+  "groups": {},
+  "signals": [{
+    "id": "temperature",
+    "name": "Temperature",
+    "source": "api",
+    "connection_id": "local-weather-id",
+    "field_id": "local-temperature-id",
+    "unit": "°C",
+    "min_milli": -10000,
+    "max_milli": 35000
+  }],
+  "layers": [{
+    "id": "weather-base",
+    "name": "Outdoor temperature",
+    "enabled": true,
+    "brightness": 255,
+    "opacity": 255,
+    "blend": "normal",
+    "activation": {"kind": "always"},
+    "target": {"kind": "whole"},
+    "renderer": {
+      "kind": "color-scale",
+      "signal_id": "temperature",
+      "stops": [
+        {"value_milli": -10000, "color": [50, 100, 245]},
+        {"value_milli": 0, "color": [34, 211, 238]},
+        {"value_milli": 15000, "color": [74, 222, 128]},
+        {"value_milli": 25000, "color": [245, 158, 11]},
+        {"value_milli": 35000, "color": [244, 63, 94]}
+      ]
+    }
+  }]
+}

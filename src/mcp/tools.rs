@@ -276,9 +276,26 @@ impl Session {
             .iter()
             .filter_map(|layer| editable(&document, layer))
             .collect::<Vec<_>>();
-        Ok(json!({"setup_id": document.id, "name": document.name,
+        let mut result = json!({"setup_id": document.id, "name": document.name,
             "revision_token": revision_token(library.revision, &document),
-            "meters": meters, "system_signals": document.signals}))
+            "meters": meters, "system_signals": document.signals});
+        let scales: Vec<_> = document
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let Renderer::ColorScale { signal_id, stops } = &layer.renderer else {
+                    return None;
+                };
+                Some(
+                    json!({"layer_id": layer.id, "name": layer.name, "enabled": layer.enabled,
+                "signal_id": signal_id, "stops": stops, "target": layer.target}),
+                )
+            })
+            .collect();
+        if !scales.is_empty() {
+            result["read_only_color_scales"] = json!(scales);
+        }
+        Ok(result)
     }
 
     fn propose(&mut self, args: Propose) -> Result<Value, String> {

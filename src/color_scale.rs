@@ -6,8 +6,10 @@ use crate::{
     meter::{Milli, ReadingSample},
     render::{Color, Frame},
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ColorStop {
     pub value_milli: i64,
     pub color: [u8; 3],
@@ -20,9 +22,17 @@ pub enum TemperatureUnit {
 }
 
 /// An immutable, validated ramp. Construction happens outside the frame loop.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct ColorScale {
     stops: Box<[ColorStop]>,
+}
+
+impl<'de> Deserialize<'de> for ColorScale {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stops = Vec::<ColorStop>::deserialize(deserializer)?;
+        Self::new(&stops).map_err(serde::de::Error::custom)
+    }
 }
 
 impl ColorScale {

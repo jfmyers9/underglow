@@ -26,12 +26,14 @@ pub const SIGNAL_SCHEMA_VERSION: u32 = 2;
 pub const SYSTEM_METRICS_SCHEMA_VERSION: u32 = 3;
 pub const API_SCHEMA_VERSION: u32 = 4;
 pub const COMMAND_SCHEMA_VERSION: u32 = 5;
-pub const SUPPORTED_VERSIONS: [u32; 5] = [
+pub const COLOR_SCALE_SCHEMA_VERSION: u32 = 6;
+pub const SUPPORTED_VERSIONS: [u32; 6] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
     API_SCHEMA_VERSION,
     COMMAND_SCHEMA_VERSION,
+    COLOR_SCALE_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -353,6 +355,10 @@ impl SweepBackground {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Renderer {
+    ColorScale {
+        signal_id: String,
+        stops: crate::color_scale::ColorScale,
+    },
     GradientMeter {
         signal_id: String,
         colors: [[u8; 3]; 3],
@@ -519,16 +525,26 @@ impl SetupDocument {
         self.fields_for(provider).next().is_some()
     }
 
+    pub fn requires_signal(&self, id: &str) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| layer.enabled && layer.renderer.signal_id() == Some(id))
+    }
+
     pub fn required_fields(&self, provider: FieldProvider) -> impl Iterator<Item = &FieldSignal> {
-        self.fields_for(provider).filter(|s| {
-            self.layers.iter().any(|layer| {
-                layer.enabled && matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == &s.id)
-            })
-        })
+        self.fields_for(provider)
+            .filter(|s| self.requires_signal(&s.id))
     }
 
     /// Include unused definitions. Older readers deserialize the entire document.
     pub fn minimum_schema_version(&self) -> u32 {
+        if self
+            .layers
+            .iter()
+            .any(|layer| matches!(layer.renderer, Renderer::ColorScale { .. }))
+        {
+            return COLOR_SCALE_SCHEMA_VERSION;
+        }
         if self.has_fields(FieldProvider::Command) {
             return COMMAND_SCHEMA_VERSION;
         }
@@ -554,14 +570,14 @@ impl SetupDocument {
     pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3, 4 or 5",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5 or 6",
                 self.schema_version
             ));
         }
         let required = self.minimum_schema_version();
         if self.schema_version != required {
             return Err(format!(
-                "these signal definitions require setup schema_version {required}, got {}",
+                "these signals and layers require setup schema_version {required}, got {}",
                 self.schema_version
             ));
         }
@@ -570,7 +586,7 @@ impl SetupDocument {
         }
         let mut signals = BTreeSet::new();
         for (index, signal) in self.signals.iter().enumerate() {
-            if !token(&signal.id) || !signals.insert(&signal.id) {
+            if !token(&signal.id) || !signals.insert(signal.id.as_str()) {
                 return Err(format!("signals[{index}].id must be bounded and unique"));
             }
             if !label(&signal.name) {
@@ -593,7 +609,7 @@ impl SetupDocument {
         }
         for (index, field) in self.field_signals.iter().chain(fields).enumerate() {
             if !token(&field.id)
-                || !signals.insert(&field.id)
+                || !signals.insert(field.id.as_str())
                 || !label(&field.name)
                 || !token(&field.connection_id)
                 || !token(&field.field_id)
@@ -634,25 +650,35 @@ impl SetupDocument {
                 layer.transition.validate()?;
                 layer.renderer.validate()?;
                 layer.activation.validate()?;
-                if let Renderer::GradientMeter { signal_id, .. } = &layer.renderer {
+                if let Some(signal_id) = layer.renderer.signal_id() {
+                    let scale = matches!(layer.renderer, Renderer::ColorScale { .. });
+                    let kind = if scale {
+                        "color-scale"
+                    } else {
+                        "gradient-meter"
+                    };
                     if !signals.contains(signal_id) {
                         return Err(format!(
                             "renderer.signal_id references unknown signal {signal_id:?}"
                         ));
                     }
                     if !layer.variants.is_empty() {
-                        return Err("gradient-meter does not support variants".into());
+                        return Err(format!("{kind} does not support variants"));
                     }
                     if !layer.transition.is_default() {
-                        return Err("gradient-meter does not support transition".into());
+                        return Err(format!("{kind} does not support transition"));
                     }
-                    if !matches!(&layer.target, Target::Selection { zones, keys, groups }
+                    let whole = scale && matches!(layer.target, Target::Whole {});
+                    if !whole
+                        && !matches!(&layer.target, Target::Selection { zones, keys, groups }
                         if groups.is_empty() && zones.is_empty() && !keys.is_empty()
                         && keys.len() <= MAX_KEYS
                         && keys.iter().filter_map(|key| canonical_coord(key))
                             .map(|c| (c.row, c.column)).collect::<BTreeSet<_>>().len() == keys.len())
                     {
-                        return Err("gradient-meter requires distinct named 80HE keys".into());
+                        return Err(format!(
+                            "{kind} requires distinct named 80HE keys for a selection"
+                        ));
                     }
                 }
                 if layer.variants.len() > MAX_BEHAVIOR_VARIANTS {
@@ -660,9 +686,9 @@ impl SetupDocument {
                 }
                 let mut variant_ids = BTreeSet::new();
                 for variant in &layer.variants {
-                    if matches!(variant.renderer, Renderer::GradientMeter { .. }) {
+                    if variant.renderer.signal_id().is_some() {
                         return Err(format!(
-                            "variant {}: gradient-meter is only supported as a base renderer",
+                            "variant {}: signal renderers are only supported as base renderers",
                             variant.id
                         ));
                     }
@@ -743,6 +769,15 @@ impl SetupDocument {
 }
 
 impl Renderer {
+    pub fn signal_id(&self) -> Option<&str> {
+        match self {
+            Self::GradientMeter { signal_id, .. } | Self::ColorScale { signal_id, .. } => {
+                Some(signal_id)
+            }
+            _ => None,
+        }
+    }
+
     /// Stable existing catalog identity, or None for simple scene primitives.
     pub fn catalog_id(&self) -> Option<&'static str> {
         let kind = match self {
@@ -809,9 +844,9 @@ impl Renderer {
                     return Err("focus requires 1..1440 focus minutes, 0..1440 break minutes, and 1..100 cycles".into());
                 }
             }
-            Self::GradientMeter { signal_id, .. } => {
+            Self::GradientMeter { signal_id, .. } | Self::ColorScale { signal_id, .. } => {
                 if !token(signal_id) {
-                    return Err("gradient-meter requires a bounded renderer.signal_id".into());
+                    return Err("signal renderer requires a bounded renderer.signal_id".into());
                 }
             }
             Self::Reactive { .. } | Self::Solid { .. } => {}

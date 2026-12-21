@@ -203,6 +203,56 @@ impl MetricSnapshot {
     }
 }
 
+/// Borrow the raw publication before any renderer-specific clamping.
+/// System ranges are in basis points and field ranges are in thousandths.
+#[derive(Clone, Copy, Debug)]
+pub struct SignalReading<'a> {
+    pub signal_id: &'a str,
+    pub signal_name: &'a str,
+    pub provider: Option<FieldProvider>,
+    pub unit: Option<&'a str>,
+    pub sample: ReadingSample,
+    min: i64,
+    max: i64,
+}
+
+impl<'a> SignalReading<'a> {
+    fn new(signal: &'a readings::Binding, sample: ReadingSample) -> Self {
+        Self {
+            signal_id: &signal.id,
+            signal_name: &signal.name,
+            provider: signal.provider,
+            unit: signal.unit.as_deref(),
+            sample,
+            min: signal.min,
+            max: signal.max,
+        }
+    }
+
+    pub(crate) fn meter(self, coordinates: &'a [MatrixCoord]) -> MeterReading<'a> {
+        let (value_bp, value_milli) = match self.sample {
+            ReadingSample::System(sample) => (sample.value_bp(), None),
+            ReadingSample::Field(_) => (None, self.sample.value_milli().map(Milli::get)),
+        };
+        let raw = value_bp.map(i64::from).or(value_milli);
+        let span = i128::from(self.max) - i128::from(self.min);
+        let offset = raw.map(|v| i128::from(v.clamp(self.min, self.max)) - i128::from(self.min));
+        // Coverage uses the exact clamped fraction, never the display percentage.
+        MeterReading {
+            signal_id: self.signal_id,
+            signal_name: self.signal_name,
+            provider: self.provider,
+            health: self.sample.health(),
+            value_bp,
+            value_milli,
+            unit: self.unit,
+            normalized_bp: offset.map(|v| ((10_000 * v + span / 2) / span) as u16),
+            lit_count: offset.map_or(0, |v| (coordinates.len() as i128 * v / span) as usize),
+            coordinates,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct MeterReading<'a> {
     pub signal_id: &'a str,
@@ -221,36 +271,7 @@ pub struct MeterReading<'a> {
     coordinates: &'a [MatrixCoord],
 }
 
-impl<'a> MeterReading<'a> {
-    fn new(
-        signal: &'a readings::Binding,
-        sample: ReadingSample,
-        coordinates: &'a [MatrixCoord],
-    ) -> Self {
-        // Meter ranges and serialized readings retain their native precision.
-        let (value_bp, value_milli) = match sample {
-            ReadingSample::System(sample) => (sample.value_bp(), None),
-            ReadingSample::Field(_) => (None, sample.value_milli().map(Milli::get)),
-        };
-        let raw = value_bp.map(i64::from).or(value_milli);
-        let span = i128::from(signal.max) - i128::from(signal.min);
-        let offset =
-            raw.map(|v| i128::from(v.clamp(signal.min, signal.max)) - i128::from(signal.min));
-        // Coverage uses the exact clamped fraction, never the display percentage.
-        Self {
-            signal_id: &signal.id,
-            signal_name: &signal.name,
-            provider: signal.provider,
-            health: sample.health(),
-            value_bp,
-            value_milli,
-            unit: signal.unit.as_deref(),
-            normalized_bp: offset.map(|v| ((10_000 * v + span / 2) / span) as u16),
-            lit_count: offset.map_or(0, |v| (coordinates.len() as i128 * v / span) as usize),
-            coordinates,
-        }
-    }
-
+impl MeterReading<'_> {
     pub(crate) fn frame(self, colors: &[[u8; 3]; 3], brightness: u8) -> Frame {
         let mut frame = Frame::transparent();
         // A single key fills only at full scale and uses the high stop.

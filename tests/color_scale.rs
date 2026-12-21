@@ -1,15 +1,22 @@
 //! Offline acceptance for the raw-value renderer. Expected colors and SDK
 //! addresses are independent of the scale, key mapper and layout helpers.
+use serde_json::{Value, json};
 use std::{process::Command, time::Duration};
 use underglow::{
     color_scale::{ColorScale, ColorStop, TemperatureUnit},
     compositor::{BlendMode, KeyMask, Layer, compose_capped},
     device::DeviceInfo,
+    external::Registry,
     layer_runtime::CompiledSetup,
     layout::{KeyboardLayout, MatrixCoord},
-    meter::{FieldSample, MetricSample, MetricSnapshot, Milli, ReadingSample, UnavailableReason},
+    meter::{
+        FieldBatch, FieldProvider, FieldSample, Health, MetricSample, MetricSnapshot, Milli,
+        ReadingSample, UnavailableReason,
+    },
     render::{Color, Frame, RenderContext},
-    setup::{Metric, SetupDocument},
+    setup::{Metric, Renderer, SetupDocument, Target},
+    setup_edits::{LayerEdit, apply_edits},
+    setup_sharing::{Format, export_document},
 };
 
 fn field(value: i64) -> ReadingSample {
@@ -212,52 +219,332 @@ fn masked_wash_respects_opacity_blend_and_the_output_ceiling() {
     }
 }
 
-#[test]
-fn weather_shows_through_the_unfilled_half_of_a_real_cpu_meter() {
+const WASH: &str = include_str!("../examples/temperature-wash.json");
+
+fn wash() -> SetupDocument {
+    serde_json::from_str(WASH).unwrap()
+}
+
+fn cpu() -> SetupDocument {
+    serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap()
+}
+
+fn batch(value: i64) -> FieldBatch {
+    FieldBatch {
+        sequence: 7,
+        age: Duration::ZERO,
+        max_age: Duration::from_secs(2),
+        fields: std::collections::BTreeMap::from([(
+            "local-temperature-id".into(),
+            FieldSample::Ready(Milli::new(value).unwrap()),
+        )])
+        .into(),
+    }
+}
+
+fn with_context(brightness: u8, test: impl FnOnce(&RenderContext<'_>)) {
     let info = DeviceInfo::synthetic_80he();
-    let layout = layout();
-    let ctx = RenderContext {
+    test(&RenderContext {
         info: &info,
-        layout: &layout,
-        brightness: 180,
+        layout: &layout(),
+        brightness,
         palette: Default::default(),
         tick: 0,
         animation_seconds: 0.0,
-    };
-    let doc: SetupDocument =
-        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
-    let mut cpu = CompiledSetup::compile(&doc).unwrap();
-    cpu.set_metric_snapshot(MetricSnapshot::single(
-        Metric::CpuUsage,
-        MetricSample::ready(5000).unwrap(),
-    ));
-    let mut layers = cpu.composition(&ctx, Duration::ZERO);
-    let scale = ColorScale::temperature(TemperatureUnit::Celsius);
-    layers.push(Layer {
-        frame: scale.render(field(4800), &layout, &KeyMask::Whole, 180),
-        mask: KeyMask::Whole,
-        opacity: 255,
-        priority: -1,
-        blend: BlendMode::Normal,
-        expires: None,
     });
-    let compose =
-        |layers: &[Layer]| compose_capped(Frame::black(), &layout, layers, Duration::ZERO, 180);
-    let wash = expected_frame([33, 151, 143]);
-    assert_eq!(compose(&layers[1..]).as_bytes(), wash);
-    let mut expected = wash;
-    // Six independently scaled CPU colors, starting after Escape.
-    expected[3..21].copy_from_slice(&[
-        31, 149, 134, 57, 146, 117, 83, 143, 101, 110, 140, 84, 136, 137, 67, 163, 134, 51,
-    ]);
-    assert_eq!(compose(&layers).as_bytes(), expected);
-    layers[1].priority = 1;
-    assert_eq!(compose(&layers).as_bytes(), wash);
-    layers[1].frame = scale.render(
-        ReadingSample::Field(FieldSample::Stale),
-        &layout,
-        &KeyMask::Whole,
-        180,
+}
+
+#[test]
+fn whole_scale_round_trips_and_requires_the_supported_device_even_without_named_keys() {
+    let doc = wash();
+    assert_eq!(doc.minimum_schema_version(), 6);
+    let Renderer::ColorScale { stops, .. } = &doc.layers[0].renderer else {
+        unreachable!()
+    };
+    assert_eq!(*stops, ColorScale::temperature(TemperatureUnit::Celsius));
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
     );
-    assert_eq!(compose(&layers), compose(&layers[..1]));
+    assert_eq!(
+        serde_json::from_str::<SetupDocument>(&json!(doc).to_string()).unwrap(),
+        doc
+    );
+    for format in [Format::Json, Format::Toml] {
+        assert!(export_document(&doc, format).is_err());
+    }
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    let mut info = DeviceInfo::synthetic_80he();
+    runtime.validate_device(&info).unwrap();
+    info.max_columns = 16;
+    assert!(runtime.validate_device(&info).is_err());
+    runtime.set_readings(Default::default(), |provider, id| {
+        assert_eq!(provider, FieldProvider::Api);
+        assert_eq!(id, "local-weather-id");
+        Some(batch(4800))
+    });
+    with_context(180, |ctx| {
+        assert_eq!(
+            runtime.render(ctx, Duration::ZERO).as_bytes(),
+            expected_frame([33, 151, 143])
+        );
+        let layers = runtime.inspect_layers(ctx);
+        assert!(layers[0].meter.is_none());
+        let signal = layers[0].signal.unwrap();
+        assert_eq!(signal.unit, Some("°C"));
+        assert_eq!(signal.provider, Some(FieldProvider::Api));
+        assert_eq!(signal.sample.value_milli().unwrap().get(), 4800);
+    });
+}
+
+#[test]
+fn malformed_or_incompatible_scales_are_rejected_even_when_disabled() {
+    let mut base = json!(wash());
+    base["layers"][0]["enabled"] = json!(false);
+    let invalid = |value: Value| {
+        if let Ok(doc) = serde_json::from_value::<SetupDocument>(value.clone()) {
+            assert!(CompiledSetup::compile(&doc).is_err(), "{value}");
+        }
+    };
+    for (path, bad) in [
+        ("/schema_version", json!(5)),
+        ("/layers/0/renderer/signal_id", json!("unknown")),
+        ("/layers/0/renderer/stops", json!([])),
+        ("/layers/0/renderer/stops/0/value_milli", json!(0)),
+        ("/layers/0/renderer/stops/0/value_milli", json!(-12.3)),
+        (
+            "/layers/0/renderer/stops/0/value_milli",
+            json!(-Milli::LIMIT - 1),
+        ),
+        ("/layers/0/renderer/stops/0/color", json!([256, 0, 0])),
+        ("/layers/0/renderer/stops/0/color", json!([0, 1])),
+        (
+            "/layers/0/renderer/stops/0",
+            json!({"value_milli":-10000,"color":[1,2,3],"extra":true}),
+        ),
+        (
+            "/layers/0/target",
+            json!({"kind":"selection","keys":["F1","f1"]}),
+        ),
+        ("/layers/0/target", json!({"kind":"selection","keys":[]})),
+        (
+            "/layers/0/target",
+            json!({"kind":"selection","zones":["left"]}),
+        ),
+    ] {
+        let mut value = base.clone();
+        *value.pointer_mut(path).unwrap() = bad;
+        invalid(value);
+    }
+    let mut doc = wash();
+    doc.layers[0].enabled = false;
+    doc.layers[0].transition.duration_ms = 100;
+    assert!(doc.validate().is_err());
+    let mut variant = base.clone();
+    variant["layers"][0]["variants"] = json!([{"id":"second","name":"Second","activation":{"kind":"always"},"renderer":{"kind":"solid","color":[0,0,0]}}]);
+    invalid(variant);
+    let mut variant = json!(cpu());
+    variant["layers"][0]["variants"] = json!([{"id":"second","name":"Second","activation":{"kind":"always"},"renderer":base["layers"][0]["renderer"]}]);
+    invalid(variant);
+}
+
+#[test]
+fn layer_edits_upgrade_and_downgrade_using_all_remaining_definitions() {
+    let mut doc = cpu();
+    let mut layer = wash().layers.remove(0);
+    layer.enabled = false;
+    let Renderer::ColorScale { signal_id, .. } = &mut layer.renderer else {
+        unreachable!()
+    };
+    *signal_id = "load".into();
+    for version in 2..=5 {
+        match version {
+            3 => doc.signals[0].metric = Metric::MemoryUsage,
+            4 => doc.field_signals = wash().field_signals,
+            5 => doc.field_signals[0].provider = FieldProvider::Command,
+            _ => {}
+        }
+        doc.schema_version = version;
+        let newer = apply_edits(
+            &doc,
+            0,
+            &[LayerEdit::Create {
+                layer: layer.clone(),
+                index: 0,
+            }],
+        )
+        .unwrap();
+        assert_eq!(newer.schema_version, 6);
+        let older = apply_edits(
+            &newer,
+            1,
+            &[LayerEdit::Remove {
+                id: layer.id.clone(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(older.schema_version, version);
+        assert_eq!(older.layers, doc.layers);
+    }
+}
+
+#[test]
+fn weather_shows_through_the_unfilled_half_of_a_real_cpu_meter() {
+    let mut doc = wash();
+    let cpu = cpu();
+    doc.signals = cpu.signals;
+    doc.layers.extend(cpu.layers);
+    let mut expected = expected_frame([33, 151, 143]);
+    let ramp = [
+        31, 149, 134, 57, 146, 117, 83, 143, 101, 110, 140, 84, 136, 137, 67, 163, 134, 51,
+    ];
+    expected[3..21].copy_from_slice(&ramp);
+    let mut cpu_only = [0; 378];
+    cpu_only[3..21].copy_from_slice(&ramp);
+    with_context(180, |ctx| {
+        for reversed in [false, true] {
+            if reversed {
+                doc.layers.reverse();
+            }
+            let mut runtime = CompiledSetup::compile(&doc).unwrap();
+            let metrics =
+                MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(5000).unwrap());
+            runtime.set_readings(metrics, |_, _| Some(batch(4800)));
+            assert_eq!(
+                runtime.render(ctx, Duration::ZERO).as_bytes(),
+                if reversed {
+                    expected_frame([33, 151, 143])
+                } else {
+                    expected
+                }
+            );
+            runtime.set_readings(metrics, |_, _| None);
+            assert!(runtime.selected_appearance("weather-base").is_none());
+            assert_eq!(runtime.render(ctx, Duration::ZERO).as_bytes(), cpu_only);
+        }
+    });
+}
+
+#[test]
+fn one_publication_drives_independent_meter_and_scale_through_preview_reconfigure_and_expiry() {
+    let mut doc = wash();
+    // Keep the dashboard meter range even though the wash runs up to 35 °C.
+    doc.field_signals[0].range = underglow::meter::NumericRange::new(
+        Milli::new(-10000).unwrap(),
+        Milli::new(30000).unwrap(),
+    )
+    .unwrap();
+    let mut meter = cpu().layers.remove(0);
+    meter.renderer = Renderer::GradientMeter {
+        signal_id: "temperature".into(),
+        colors: [[255; 3]; 3],
+    };
+    meter.enabled = false;
+    doc.layers.insert(0, meter);
+    assert_eq!(doc.required_fields(FieldProvider::Api).count(), 1);
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    let mut reads = 0;
+    runtime.set_readings(Default::default(), |_, _| {
+        reads += 1;
+        Some(batch(32500))
+    });
+    assert_eq!(reads, 1);
+    let registry = Registry::default();
+    doc.layers[0].enabled = true;
+    doc.layers.reverse();
+    runtime.reconfigure(
+        CompiledSetup::compile(&doc).unwrap(),
+        &registry.snapshot(),
+        &registry.events_since(0),
+        Duration::ZERO,
+    );
+    assert_eq!(runtime.meter_reading("meter").unwrap().lit_count, 12);
+    assert!(runtime.meter_reading("weather-base").is_none());
+    with_context(255, |ctx| {
+        let mut expected = expected_frame([244, 87, 73]);
+        expected[3..39].fill(255);
+        assert_eq!(runtime.render(ctx, Duration::ZERO).as_bytes(), expected);
+        runtime.set_preview_readings(|id| (id == "temperature").then_some(field(-5000)));
+        assert_eq!(runtime.meter_reading("meter").unwrap().lit_count, 1);
+        assert_eq!(
+            runtime.render(ctx, Duration::ZERO).get(0, 0),
+            Color::new(42, 156, 242)
+        );
+        runtime.set_preview_readings(|_| None);
+        assert_eq!(runtime.render(ctx, Duration::ZERO).as_bytes(), expected);
+        runtime.observe(
+            &registry.snapshot(),
+            &registry.events_since(0),
+            Duration::from_secs(3),
+        );
+        assert_eq!(
+            runtime
+                .signal_reading("weather-base")
+                .unwrap()
+                .sample
+                .health(),
+            Health::Stale
+        );
+        assert_eq!(runtime.render(ctx, Duration::ZERO), Frame::black());
+        runtime.set_readings(Default::default(), |_, _| Some(batch(0)));
+        assert_eq!(
+            runtime.render(ctx, Duration::ZERO).get(0, 0),
+            Color::new(34, 211, 238)
+        );
+    });
+}
+
+#[test]
+fn scale_only_consumers_keep_provider_identity_masks_and_demand_independent() {
+    let mut doc = wash();
+    doc.signals = cpu().signals;
+    let mut command = doc.field_signals[0].clone();
+    command.provider = FieldProvider::Command;
+    command.id = "disk".into();
+    doc.field_signals.push(command);
+    for (id, keys) in [("disk", vec!["F2", "F1"]), ("load", vec!["F3"])] {
+        let mut layer = doc.layers[0].clone();
+        layer.id = id.into();
+        layer.target = Target::Selection {
+            keys: keys.into_iter().map(String::from).collect(),
+            groups: vec![],
+            zones: vec![],
+        };
+        layer.renderer = Renderer::ColorScale {
+            signal_id: id.into(),
+            stops: ColorScale::new(&[stop(0, [0; 3]), stop(100000, [255; 3])]).unwrap(),
+        };
+        layer.brightness = 128;
+        doc.layers.push(layer);
+    }
+    assert_eq!(doc.required_fields(FieldProvider::Command).count(), 1);
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    assert!(runtime.requirements().metrics.contains(Metric::CpuUsage));
+    let mut reads = [0, 0];
+    runtime.set_readings(
+        MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(5000).unwrap()),
+        |p, id| {
+            assert_eq!(id, "local-weather-id");
+            let i = usize::from(p == FieldProvider::Command);
+            reads[i] += 1;
+            Some(batch([4800, 100000][i]))
+        },
+    );
+    assert_eq!(reads, [1, 1]);
+    with_context(180, |ctx| {
+        let mut expected = expected_frame([33, 151, 143]);
+        expected[3..9].fill(90);
+        expected[9..12].fill(45);
+        assert_eq!(runtime.render(ctx, Duration::ZERO).as_bytes(), expected);
+    });
+    for layer in &mut doc.layers {
+        layer.enabled = false;
+    }
+    assert_eq!(doc.required_fields(FieldProvider::Command).count(), 0);
+    assert_eq!(doc.required_fields(FieldProvider::Api).count(), 0);
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    assert!(!runtime.requirements().metrics.contains(Metric::CpuUsage));
+    runtime.set_readings(Default::default(), |_, _| {
+        panic!("disabled consumer requested a field")
+    });
 }

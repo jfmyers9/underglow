@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { cadence, reviewBindings, type List } from "./apiSources";
-import { reviewCommands } from "./signals";
+import { layerSignal, reviewCommands } from "./signals";
 import type { Commands } from "./commandSources";
 import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
@@ -53,7 +53,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const running = !!output && (output.state !== "paused" || output.error);
   const supported = output?.canSave && active;
   const hasCommand=draft.command_signals.length>0;
-  const needsCommand=draft.command_signals.some(s=>draft.layers.some(l=>l.enabled && l.meter?.signal===s.id));
+  const needsCommand=draft.command_signals.some(s=>draft.layers.some(l=>l.enabled && layerSignal(l)===s.id));
   const hasApi=draft.api_signals.length>0;
   const compatible = (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
@@ -134,7 +134,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           <strong>{source?.name??"Missing command"}</strong>
           {source && <p>{commands?.fixture?"Example data":source.format==="disk"?"Disk usage":"Custom program"} · Every {cadence(source.interval_seconds)} · {source.approved?"Approved this session":"Runs off"}</p>}
           <p>Signals · {signals.map(s=>s.name).join(", ")}</p>
-          <p>{layers.length?"Enabled meters · "+layers.map(l=>l.name).join(", "):"No enabled meters"}</p>
+          <p>{layers.length?"Enabled layers · "+layers.map(l=>l.name).join(", "):"No enabled layers"}</p>
           {!!missing.length && <p className="invalid">Relink missing fields · {missing.map(s=>s.name).join(", ")}</p>}
           {!!blocked.length && <div className="shared">
             <p>Repair or approve before resuming · {blocked.map(s=>s.name).join(", ")}</p>
@@ -142,27 +142,27 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           </div>}
         </section>)}
         <p>{confirm.action==="save"?"Saving keeps permissions unchanged. Copies share these local commands.":
-          "Enabled meters request runs even after Studio closes. Pause ends keyboard demand. Stop live runs in Sources to revoke approval."}</p>
+          "Enabled layers request runs even after Studio closes. Pause ends keyboard demand. Stop live runs in Sources to revoke approval."}</p>
       </div>}
       {!expired && confirm.action!=="library" && hasApi && <div className="binding-review">
         <b>Web API connections</b>
         {bindings.map(({id,source,layers,missing,blocked})=><section key={id}>
           <strong>{source?.name??"Missing connection"}</strong>
           {source && <p>{source.host} · Every {cadence(source.interval_seconds)} · {source.enabled?"Enabled":"Updates off"}</p>}
-          <p>{layers.length?"Enabled meters · "+layers.map(l=>l.name).join(", "):"No enabled meters"}</p>
+          <p>{layers.length?"Enabled layers · "+layers.map(l=>l.name).join(", "):"No enabled layers"}</p>
           {!!missing.length && <p className="invalid">Relink in Sources · {missing.join(", ")}</p>}
           {!!blocked.length && <div className="shared">
             <p>Enable or repair before resuming · {blocked.join(", ")}</p>
             <button className="link" onClick={()=>{
               const signal=draft.api_signals.find(s=>s.key.connection_id===id &&
                 (!source?.enabled || !source.field_ids.includes(s.key.field_id)) &&
-                draft.layers.some(l=>l.enabled && l.meter?.signal===s.id));
+                draft.layers.some(l=>l.enabled && layerSignal(l)===s.id));
               if(signal){close();repair(signal.id);}
             }}>Review in Sources</button>
           </div>}
           {!!source?.references.length && <p>Shared settings · {source.references.join(", ")}</p>}
         </section>)}
-        {confirm.action==="resume" && !blocked && <p>Unavailable readings leave their meters idle. Other meters keep running.</p>}
+        {confirm.action==="resume" && !blocked && <p>Unavailable readings leave their layers idle. Other layers keep running.</p>}
         {confirm.action==="save" && <p>Copies use the same local connections. Saving keeps their permissions unchanged.</p>}
       </div>}
       {expired ? <p role="alert">The engine changed. Close this dialog and check the current setup before continuing.</p>

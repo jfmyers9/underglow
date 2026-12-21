@@ -301,7 +301,8 @@ For example, −3.5 °C is stored as −3500 thousandths and lights F1 only.
 ### Replay the whole-keyboard temperature wash
 
 Run these commands from the repository root to preview the Rust color
-scale with the same Berlin recording. The preview reads the bundled
+scale with the same Berlin recording. This compiles the
+[v6 setup](../examples/temperature-wash.json) and feeds it the bundled
 temperature and unit offline. It leaves Studio, saved setups and keyboard
 lighting untouched.
 

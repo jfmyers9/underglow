@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { labels, metrics, range } from "./signals";
+import { layerSignal, labels, metrics, range } from "./signals";
 import { hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
 
 export function Field({ name, value, commit }: { name: string; value: string; commit: (value: string) => void }) {
@@ -44,7 +44,7 @@ export function SignalFields({ draft, signal, edit, pickMetric, onValidity }: {
 }) {
   const initial = [signal.min_bp / 100, signal.max_bp / 100].map(String);
   const [fields, setFields] = useState(initial);
-  const linked = draft.layers.filter(l => l.meter?.signal === signal.id);
+  const linked = draft.layers.filter(l => layerSignal(l) === signal.id);
   const update = (changes: Partial<Omit<Signal, "id">>) => edit({ kind: "signal", id: signal.id, changes });
   return <>
     {linked.length > 1 && <p className="shared">Changes affect {linked.length} layers · {linked.map(l => l.name).join(", ")}</p>}
@@ -185,7 +185,7 @@ export function NativeFields({initial,change,commit}:{
 export function EditFieldSignal({signal,draft,edit,change}:{
   signal:ApiSignal|CommandSignal;draft:Draft;edit:(e:Edit)=>void;change?:(valid:boolean)=>void;
 }) {
-  const linked=draft.layers.filter(l=>l.meter?.signal===signal.id);
+  const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
   return <>
     {linked.length>1 && <p className="shared">Changes affect {linked.map(l=>l.name).join(", ")}</p>}
     <NativeFields key={signal.id} initial={signal} change={v=>change?.(!!v)}

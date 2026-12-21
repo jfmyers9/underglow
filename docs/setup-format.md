@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v5)
+# Canonical lighting setup format (v1–v6)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -20,9 +20,9 @@ not transparency; opacity zero is transparent. Uncovered keys are black
 while the engine owns lighting. Pause releases lighting back to the keyboard.
 An empty layer stack is valid and does not create an implicit background.
 
-## Numeric signals and the gradient meter
+## Numeric signals, gradient meters and color scales
 
-Choose the lowest setup version that represents every signal definition,
+Choose the lowest setup version that represents every renderer and signal definition,
 including unused definitions and signals on disabled layers. The validator
 rejects a mismatched version. Studio recalculates it on edits. Opening a
 setup preserves its version. The outer config, library, state file and
@@ -35,6 +35,7 @@ control protocol all remain at v1.
 | 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
 | 4 | At least one API field, optionally mixed with system signals | [Studio and engine](api-sources.md) |
 | 5 | At least one command field, optionally mixed with API and system signals | [Local command sources](command-sources.md) |
+| 6 | At least one color scale, even if disabled, with any supported signal types | [Temperature wash](../examples/temperature-wash.json) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -133,6 +134,46 @@ Missing local bindings can be saved for repair. Opening a setup only reads
 the command cache. [Start live preview or resume lighting](command-sources.md#preview-and-activate-a-meter)
 to request scheduled runs from approved sources. Simulation stays local.
 
+### Color scales in v6
+
+A `color-scale` layer maps the current reading to one color across its
+target. Put a `gradient-meter` later in the layer list to draw it over the
+wash. The two renderers can use the same signal and publication. A meter
+can fill at 30 °C while the wash continues changing up to 35 °C.
+
+```toml
+target = { kind = "whole" }
+[setup.layers.renderer]
+kind = "color-scale"
+signal_id = "temperature"
+stops = [
+  { value_milli = -10000, color = [50, 100, 245] },
+  { value_milli = 0, color = [34, 211, 238] },
+  { value_milli = 15000, color = [74, 222, 128] },
+  { value_milli = 25000, color = [245, 158, 11] },
+  { value_milli = 35000, color = [244, 63, 94] }
+]
+```
+
+Use this fragment inside an embedded `[[setup.layers]]` entry with an ID
+and name. The referenced signal must exist. The JSON example uses placeholder
+local IDs. To replay the recorded Berlin reading without a connection, run
+`cargo run --locked --bin underglow -- color-scale-dev` from the repository root.
+
+- Supply 2–8 strictly increasing integer positions in thousandths of the
+  source unit, bounded to ±1,000,000,000,000. Each color contains three RGB
+  bytes. System percentages use 1000 per percent, so 50% is 50000.
+- The renderer clamps at the end stops and linearly interpolates each RGB
+  channel between neighbors, rounding ties up. Missing, stale and warming
+  samples reveal lower layers. A ready zero or black color still covers the target.
+- Use `whole` for the 80HE ANSI 6 × 17 matrix or a `selection` containing
+  distinct named keys. SDK padding stays dark. Zones, groups, variants and
+  transitions are unsupported for this renderer.
+- Removing the last scale restores the minimum version for the remaining
+  signal definitions. Local v6 setups retain the v1-only sharing restriction.
+  Studio and the companion show scales as read-only. MCP inspection lists
+  them under `read_only_color_scales` and accepts edits only to system meters.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -176,11 +217,11 @@ the requested IDs. Each entry carries a decimal-string `sequence`, `age_ms`,
 and engine generation. Warming, stale and unavailable readings have null
 values. CPU expires at three seconds, RAM at six and battery readings at
 fifteen. A request renews demand for five seconds for CPU and RAM, or ten
-seconds for battery, even when lighting is paused. Only enabled meter layers
+seconds for battery, even when lighting is paused. Only enabled signal layers
 renew demand from active lighting.
 
 `control preview` returns readings and per-layer `preview.meters` from the
-same snapshot used to render the pixels. For CPU consumers it retains the
+same snapshot used to render the pixels. The meter map excludes color scales. For CPU consumers it retains the
 scalar `sample` also returned by `control studio-sample cpu.usage`.
 Simulation stays private to Studio. A setup stores only definitions.
 Public sharing remains v1-only.
@@ -203,17 +244,17 @@ For API setups, check for `studio-api-activation-v1` and v4 support.
 Pass the reviewed source store revision as `--source-revision` to the
 Studio commands. Studio gets this from the local source list. A changed
 store invalidates the confirmation before a pause, save or resume.
-Plain `control resume` cannot start API meters. A successful activation
+Plain `control resume` cannot start API layers. A successful activation
 records the required source revisions separately in engine state. Engine
 restart verifies those revisions before opening the keyboard. A user pause
 clears the activation record.
 
-For v5 saves pass `--command-revision` from `control studio-info`. For
+For setups containing command fields pass `--command-revision` from `control studio-info`. For
 Resume check `studio-command-activation-v1` and pass that revision whenever
-an enabled meter uses a command. Mixed setups require both revisions when
+an enabled layer uses a command. Mixed setups require both revisions when
 both providers are involved. The engine checks both stores under one lock.
 Every required command field must exist and have a current session grant.
-Plain `control resume` cannot activate command meters. These setups persist
+Plain `control resume` cannot activate command layers. These setups persist
 paused, including mixed setups. No approvals or live readings enter a setup.
 
 Studio checks `setup_versions` and the save and pause features before
@@ -229,11 +270,16 @@ snapshots next to `state.json`, including when running in simulation.
 | v1 → v3 | Both files contain the same previous v1 state |
 | v3 → v4 | `state.before-api-signals.json` |
 | v4 → v5 | `state.before-command-signals.json` |
+| v5 → v6 | `state.before-color-scales.json` |
 | Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
+
+For v6 → v5 restore `state.before-color-scales.json`. It covers the active
+setup and the entire library, including inactive copies. A v5 engine cannot
+read a library containing even a disabled color scale.
 
 For v5 → v4 use `state.before-command-signals.json` even when the
 selected setup uses only API or system fields. It snapshots the complete

@@ -8,7 +8,7 @@ import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
 import { type ApiSignal, type CommandSignal } from "./draft";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { layerSignal, fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
@@ -35,7 +35,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const supported = output?.liveMetrics ?? [];
   const requested = metrics.filter(m => supported.includes(m) &&
     needsReading(draft, m, signal?.id, modal === "sources" || (modal === "new" && m !== "battery.charging")));
-  // Keep enabled meters ahead of optional Sources panel readings at the protocol limit.
+  // Keep enabled layers ahead of optional Sources panel readings at the protocol limit.
   const priority=(m:Metric)=>needsReading(draft,m,undefined,false)?2:
     Number(needsReading(draft,m,signal?.id,false));
   const demand=requested.sort((a,b)=>priority(b)-priority(a)).slice(0,16-fields.length);
@@ -74,19 +74,19 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
     ". Idle until available · " + idle.map(l => l.name).join(", ") : "";
   const idleApi=draft.layers.flatMap(l=>{
-    const s=draft.api_signals.find(s=>l.meter?.signal===s.id);
+    const s=draft.api_signals.find(s=>layerSignal(l)===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
     const reading=readings.find(r=>r.provider!=="command" && r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
     return reading && reading.health!=="warming" && reading.health!=="ready"?[l.name+" · "+apiSample(s).status]:[];
   });
   const idleCommands=draft.layers.flatMap(l=>{
-    const s=draft.command_signals.find(s=>l.meter?.signal===s.id);
+    const s=draft.command_signals.find(s=>layerSignal(l)===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
     const field=commandFields.find(f=>f.key.connection_id===s.key.connection_id && f.key.field_id===s.key.field_id);
     if(field?.health==="unavailable" || field?.health==="stale" || !output?.commandActivation)
       return [{id:s.id,layer:l.name,key:l.id,status:commandSample(s).status}];
     if(field && !field.hardware && output.state==="active" && draft.selected && !draft.dirty)
-      return [{id:s.id,layer:l.name,key:l.id,status:"Keyboard meter off · Pause and resume after approval"}];
+      return [{id:s.id,layer:l.name,key:l.id,status:"Keyboard layer off · Pause and resume after approval"}];
     return [];
   });
   const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
@@ -119,7 +119,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button disabled={!item.meter} onClick={() => select(item.id)} aria-pressed={item.id === selected}>
               <i style={{ background: item.meter ? ramp(item.meter.colors) : "#666478" }}/>
               <span>{item.name}<small>{!item.enabled ? "Disabled" : item.meter
-                ? item.meter.keys.length + (item.meter.keys.length === 1 ? " key" : " keys") : "Read-only"}</small></span>
+                ? item.meter.keys.length + (item.meter.keys.length === 1 ? " key" : " keys") : item.scale ? "Color scale · Read-only" : "Read-only"}</small></span>
             </button>
             {item.id === selected && draft.layers.length > 1 && <div className="order">
               {[true,false].map(up => <button key={String(up)} aria-label={up ? "Move layer up" : "Move layer down"}

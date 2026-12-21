@@ -1,4 +1,4 @@
-import type { Draft, Signal } from "./draft";
+import type { Draft, Layer, Signal } from "./draft";
 import type { LiveMetric, Samples } from "./liveSamples";
 
 export type Metric = Signal["metric"];
@@ -13,6 +13,10 @@ export const presets: Record<string, string[]> = {
   Arrows: ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"],
 };
 
+export function layerSignal(layer: Layer) {
+  return layer.scale?.signal ?? layer.meter?.signal;
+}
+
 export function override(draft: Draft, id: string) {
   return Object.hasOwn(draft.overrides, id) ? draft.overrides[id] : undefined;
 }
@@ -22,7 +26,7 @@ export function needsReading(draft: Draft | undefined, metric: LiveMetric, selec
     if (override(draft, s.id) !== undefined) return false;
     // The selected battery monitor displays both fields from one observation.
     if (selected === s.id && s.metric.startsWith("battery.") && metric.startsWith("battery.")) return true;
-    return s.metric === metric && (selected === s.id || draft.layers.some(l => l.enabled && l.meter?.signal === s.id));
+    return s.metric === metric && (selected === s.id || draft.layers.some(l => l.enabled && layerSignal(l) === s.id));
   });
 }
 
@@ -65,8 +69,8 @@ export type SourceReading = ReturnType<typeof reading>;
 
 export function idleBatteryLayers(draft: Draft, samples: Samples) {
   return draft.layers.flatMap(layer => {
-    if (!layer.enabled || !layer.meter) return [];
-    const signal = draft.signals.find(s => s.id === layer.meter?.signal);
+    if (!layer.enabled) return [];
+    const signal = draft.signals.find(s => s.id === layerSignal(layer));
     if (!signal?.metric.startsWith("battery.") || override(draft, signal.id) !== undefined) return [];
     const sample = samples[signal.metric];
     if (sample?.health !== "unavailable" && sample?.health !== "stale") return [];
@@ -105,7 +109,7 @@ export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, co
   const collect=(signals:CommandSignal[],provider:"command"|"api")=>{
     for(const s of signals){
       if(override(draft,s.id)!==undefined) continue;
-      if(focused===s.id || draft.layers.some(l=>l.enabled && l.meter?.signal===s.id))
+      if(focused===s.id || draft.layers.some(l=>l.enabled && layerSignal(l)===s.id))
         unique.set(JSON.stringify([provider,s.key.connection_id,s.key.field_id]),
           provider==="command"?{...s.key,provider}:s.key);
     }
@@ -155,10 +159,10 @@ export function reviewCommands(draft:Draft,list:import("./commandSources").Comma
   return [...ids].map(id=>{
     const source=list.sources.find(s=>s.connection_id===id);
     const signals=draft.command_signals.filter(s=>s.key.connection_id===id);
-    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>s.id===l.meter?.signal));
+    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>s.id===layerSignal(l)));
     const missing=signals.filter(s=>!source?.fields.some(f=>f.field_id===s.key.field_id));
     const blocked=signals.filter(s=>(!source?.approved || missing.includes(s)) &&
-      layers.some(l=>l.meter?.signal===s.id));
+      layers.some(l=>layerSignal(l)===s.id));
     return {id,source,signals,layers,missing,blocked};
   });
 }

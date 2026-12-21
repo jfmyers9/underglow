@@ -1,4 +1,4 @@
-//! In-memory bindings for compiled meters. Field identities and units never
+//! In-memory bindings for signal layers. Field identities and units never
 //! enter the v1–v3 setup format or the system sample protocol.
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,7 @@ pub enum FieldProvider {
 use super::{
     Health, MetricSample, MetricSet, MetricSnapshot, Milli, NumericRange, UnavailableReason,
 };
-use crate::setup::{Metric, Renderer, SetupDocument};
+use crate::setup::{Metric, SetupDocument};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,10 +169,7 @@ impl Readings {
             return SignalSlot(i);
         }
         // A disabled layer may appear before another consumer of this signal.
-        let enabled = document.layers.iter().any(|layer| {
-            layer.enabled
-                && matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == id)
-        });
+        let enabled = document.requires_signal(id);
         let (key, name, unit, min, max) =
             if let Some(s) = document.signals.iter().find(|s| s.id == id) {
                 (
@@ -241,13 +238,9 @@ impl Readings {
         self.bindings[slot.0].sample(self).health() == Health::Ready
     }
 
-    pub fn meter<'a>(
-        &'a self,
-        slot: SignalSlot,
-        coordinates: &'a [super::MatrixCoord],
-    ) -> super::MeterReading<'a> {
+    pub fn reading(&self, slot: SignalSlot) -> super::SignalReading<'_> {
         let binding = &self.bindings[slot.0];
-        super::MeterReading::new(binding, binding.sample(self), coordinates)
+        super::SignalReading::new(binding, binding.sample(self))
     }
 
     pub fn publication(&self, provider: FieldProvider, id: &str) -> Option<(u64, Duration)> {

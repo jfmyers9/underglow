@@ -492,7 +492,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6]);
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();
@@ -1090,9 +1090,25 @@ fn mcp_round_trip(current: bool) {
     use std::io::{BufRead, BufReader};
 
     let mut engine = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let mut setup: Value =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    if current {
+        // A second read-only layer must survive edits to the system meter.
+        let wash: Value =
+            serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+        setup["schema_version"] = json!(6);
+        setup["signals"]
+            .as_array_mut()
+            .unwrap()
+            .push(wash["signals"][0].clone());
+        setup["layers"]
+            .as_array_mut()
+            .unwrap()
+            .push(wash["layers"][0].clone());
+    }
     engine.call(
         &["setup", "replace", "--expected-revision", "0"],
-        Some(include_str!("../examples/cpu-meter.json")),
+        Some(&setup.to_string()),
         true,
     );
     let original = engine.show();
@@ -1155,6 +1171,17 @@ fn mcp_round_trip(current: bool) {
     let inspected = call("get_setup", json!({"setup_id": "cpu-meter"}));
     let revision = inspected["structuredContent"]["revision_token"].clone();
     assert!(revision.is_string(), "{inspected}");
+    if current {
+        let scale = &inspected["structuredContent"]["read_only_color_scales"][0];
+        assert_eq!(scale["layer_id"], "weather-base");
+        assert_eq!(scale["stops"], setup["layers"][1]["renderer"]["stops"]);
+        let rejected = call(
+            "propose_edit",
+            json!({"setup_id":"cpu-meter","revision_token":revision,
+            "edits":[{"layer_id":"weather-base","brightness":50}]}),
+        );
+        assert_eq!(rejected["isError"], true);
+    }
     let plans = |keys: Value| {
         json!({"setup_id": "cpu-meter", "revision_token": revision, "edits": [{
             "layer_id": "meter", "keys": keys, "colors": [[120,53,15],[245,158,11],[253,230,138]],
@@ -1788,4 +1815,197 @@ fn studio_command_builder_binds_selections_to_reviewed_tests() {
     assert_eq!(read()["value_milli"], -4500);
     delete("1", true);
     assert_eq!(call(Operation::List, true)["sources"], json!([]));
+}
+
+#[test]
+fn studio_v6_inactive_wash_crosses_skipped_boundaries_and_recovers_after_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::setup::SetupDocument;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let wash: SetupDocument =
+        serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+    let mut prior = wash.clone();
+    prior.id = "weather".into();
+    prior.layers.clear();
+    prior.schema_version = 4;
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(&json!(prior).to_string()),
+        true,
+    );
+    let v4 = h.disk();
+    let selected = h.show();
+    let backup = dir.join("state.before-color-scales.json");
+    let command = dir.join("state.before-command-signals.json");
+    let store = json!({"op":"store","document":wash}).to_string();
+    let update = ["library", "update", "--expected-revision", "1"];
+    fs::create_dir(&backup).unwrap();
+    h.call(&update, Some(&store), false);
+    assert_eq!(h.disk(), v4);
+    assert_eq!(fs::read(&command).unwrap(), v4);
+    fs::remove_dir(&backup).unwrap();
+    h.call(&update, Some(&store), true);
+    for path in [&command, &backup] {
+        assert_eq!(fs::read(path).unwrap(), v4);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), selected);
+    assert_eq!(
+        h.call(&["library", "get", "temperature-wash"], None, true)["library"]["document"],
+        json!(wash)
+    );
+    h.call(
+        &["library", "update", "--expected-revision", "2"],
+        Some(r#"{"op":"delete","id":"temperature-wash"}"#),
+        true,
+    );
+    let next = h.disk();
+    assert_ne!(next, v4);
+    h.call(
+        &["library", "update", "--expected-revision", "3"],
+        Some(&store),
+        true,
+    );
+    assert_eq!(fs::read(&backup).unwrap(), v4);
+    assert!(fs::read_dir(&dir).unwrap().flatten().any(|f| {
+        f.path() != backup
+            && f.file_name()
+                .to_string_lossy()
+                .starts_with("state.before-color-scales.")
+            && fs::read(f.path()).unwrap() == next
+    }));
+}
+
+#[test]
+fn studio_v6_mixed_save_checks_both_stores_and_reopens_paused_without_approval() {
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    use underglow::setup::SetupDocument;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let file = dir.join("command-sources.json");
+    let command = write_command_fixture(&file);
+    let source = &command_sources::command_store()["sources"][0];
+    let mut v5: Value = serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    v5["schema_version"] = json!(5);
+    v5["signals"].as_array_mut().unwrap().push(json!({
+        "id":"disk","name":"Disk","source":"command","unit":"%",
+        "connection_id":source["connection_id"],"field_id":source["fields"][0]["field_id"],
+        "min_milli":0,"max_milli":100000
+    }));
+    let mut disk = v5["layers"][0].clone();
+    disk["id"] = json!("disk");
+    disk["renderer"]["signal_id"] = json!("disk");
+    v5["layers"].as_array_mut().unwrap().push(disk);
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(&v5.to_string()),
+        true,
+    );
+    let selected = h.show();
+    let prior = h.disk();
+    let mut v6: Value =
+        serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+    v6["signals"]
+        .as_array_mut()
+        .unwrap()
+        .extend(v5["signals"].as_array().unwrap().clone());
+    v6["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(v5["layers"][0].clone());
+    let mut disk = v5["layers"][1].clone();
+    disk["renderer"] = json!({"kind":"color-scale","signal_id":"disk","stops":[
+        {"value_milli":0,"color":[0,0,0]}, {"value_milli":100000,"color":[255,0,0]}]});
+    v6["layers"].as_array_mut().unwrap().push(disk);
+    let doc: SetupDocument = serde_json::from_value(v6).unwrap();
+    let guard = || {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let active = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: active.id,
+            revision: active.revision,
+            library_revision: info.library_revision,
+            source_revision: Some(0),
+            command_revision: info.command_revision,
+        }
+    };
+    let save = |expected| {
+        control::request(
+            &dir,
+            Action::StudioSave {
+                expected,
+                mode: SaveMode::Create,
+                document: doc.clone(),
+            },
+        )
+        .unwrap()
+    };
+    let base = guard();
+    for (api, cmd) in [
+        (None, Some(1)),
+        (Some(0), None),
+        (Some(1), Some(1)),
+        (Some(0), Some(0)),
+    ] {
+        assert_eq!(
+            save(StudioBase {
+                source_revision: api,
+                command_revision: cmd,
+                ..base.clone()
+            })["reason"],
+            "source_changed"
+        );
+        assert_eq!(h.disk(), prior);
+    }
+    let saved = save(base);
+    assert_eq!(saved["ok"], true, "{saved}");
+    let backup = dir.join("state.before-color-scales.json");
+    assert_eq!(fs::read(&backup).unwrap(), prior);
+    let active = h.show();
+    assert_eq!(active["document"]["layers"], json!(doc.layers));
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), active);
+    let preview = h.call(&["preview"], None, true);
+    assert_eq!(preview["status"]["state"], "paused");
+    assert_eq!(preview["preview"]["meters"].as_object().unwrap().len(), 1);
+    assert!(preview["preview"]["meters"]["meter"].is_object());
+    for (api, cmd) in [(None, Some(1)), (Some(0), None)] {
+        let expected = StudioBase {
+            source_revision: api,
+            command_revision: cmd,
+            ..guard()
+        };
+        assert_eq!(
+            control::request(&dir, Action::StudioResume { expected }).unwrap()["reason"],
+            "source_changed"
+        );
+    }
+    assert_eq!(
+        control::request(&dir, Action::StudioResume { expected: guard() }).unwrap()["reason"],
+        "source_unavailable"
+    );
+    h.call(&["resume"], None, false);
+    assert_eq!(fs::read(&file).unwrap(), command);
+    assert!(!dir.join("api-sources.json").exists());
+    h.stop();
+    let state = dir.join("state.json");
+    let preserved = dir.join("preserved-v6.json");
+    fs::rename(&state, &preserved).unwrap();
+    fs::copy(&backup, &state).unwrap();
+    h.start();
+    assert_eq!(h.show(), selected);
+    h.stop();
+    fs::rename(preserved, state).unwrap();
+    h.start();
+    assert_eq!(h.show(), active);
+    assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
+    assert_eq!(fs::read(file).unwrap(), command);
 }

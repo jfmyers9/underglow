@@ -425,6 +425,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
             underglow::setup::COMMAND_SCHEMA_VERSION,
             "before-command-signals",
         ),
+        (
+            underglow::setup::COLOR_SCALE_SCHEMA_VERSION,
+            "before-color-scales",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -1164,7 +1168,7 @@ impl Runtime {
             return Err(command_sources::UNAVAILABLE.into());
         }
         if self.saved.enabled && (needs_api(&parsed) || needs_api(&self.config)) {
-            return Err("Pause lighting before changing a setup with live API meters.".into());
+            return Err("Pause lighting before changing a setup with live API signals.".into());
         }
         let preview_candidate = CompiledSetup::compile(&document)?;
         let live_candidate = self
@@ -2389,6 +2393,49 @@ mod tests {
         assert!(runtime.active.is_none() && runtime.connectors.is_none());
         assert_eq!(runtime.sources.observe(0).unwrap().snapshot, before_sources);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn studio_direct_v6_scale_and_meter_share_one_ingress_read_per_connection() {
+        use std::sync::Arc;
+        let (mut doc, fields) = dashboard::weather::mixed();
+        let wash: SetupDocument =
+            serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+        doc.layers.insert(0, wash.layers[0].clone());
+        doc.field_signals = fields;
+        doc.schema_version = doc.minimum_schema_version();
+        let api = Arc::new(dashboard::weather::Provider::new([4800, 95000, 0]));
+        let cache = api.clone();
+        let mut sources = crate::ingress::SharedSources::default();
+        sources.api_reader = Some(Arc::new(move |id| cache.read(id)));
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        sources.apply_readings(&mut runtime, MetricSnapshot::default());
+        assert_eq!(api.reads(), 1);
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().value_milli,
+            Some(4800)
+        );
+        assert_eq!(
+            runtime
+                .signal_reading("weather-base")
+                .unwrap()
+                .sample
+                .value_milli()
+                .unwrap()
+                .get(),
+            4800
+        );
+        doc.layers.truncate(1);
+        assert_eq!(crate::api_sources::required(&doc).len(), 1);
+        doc.field_signals[0].provider = FieldProvider::Command;
+        assert!(crate::api_sources::required(&doc).is_empty());
+        assert!(command_sources::required(&doc));
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        sources.apply_readings(&mut runtime, MetricSnapshot::default());
+        assert_eq!(api.reads(), 1);
+        assert!(runtime.selected_appearance("weather-base").is_none());
+        doc.layers[0].enabled = false;
+        assert!(!command_sources::required(&doc));
     }
 
     #[test]

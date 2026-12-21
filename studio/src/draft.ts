@@ -14,7 +14,7 @@ export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:
 export type CommandSignal = FieldSettings & {id:string;key:FieldKey};
 export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
-export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
+export type Layer = { id: string; name: string; enabled: boolean; brightness: number; scale?: { signal: string }; meter: Meter | null };
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
   schema_version: number;

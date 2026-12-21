@@ -28,10 +28,11 @@ pub fn preview_color_scale(
 ) -> std::result::Result<(), AppError> {
     use fields::Segment::Key;
     use underglow::{
-        color_scale::{ColorScale, TemperatureUnit},
-        compositor::KeyMask,
+        layer_runtime::CompiledSetup,
         layout::KeyboardLayout,
-        meter::{FieldSample, ReadingSample},
+        meter::{FieldProvider, FieldSample, ReadingSample},
+        render::RenderContext,
+        setup::SetupDocument,
     };
 
     let draft: Draft = serde_json::from_str(include_str!("../../examples/api-weather.json"))?;
@@ -45,11 +46,12 @@ pub fn preview_color_scale(
         })
         .ok_or(Error::Definition)?;
     let label = &selection.unit.as_ref().ok_or(Error::Definition)?.expected;
-    let unit = match label.as_str() {
-        "°C" => TemperatureUnit::Celsius,
-        "°F" => TemperatureUnit::Fahrenheit,
-        _ => return Err(Error::Definition.into()),
-    };
+    let doc: SetupDocument =
+        serde_json::from_str(include_str!("../../examples/temperature-wash.json"))?;
+    let signal = doc
+        .required_fields(FieldProvider::Api)
+        .find(|s| s.id == "temperature" && s.unit == *label)
+        .ok_or(Error::Definition)?;
     let observation = studio::fixture(&draft.request)?;
     let sample = observation.sample(selection, true);
     let FieldSample::Ready(value) = sample else {
@@ -57,11 +59,19 @@ pub fn preview_color_scale(
     };
     let info = preview::preview_device();
     let layout = KeyboardLayout::for_device(&info);
-    let frame = ColorScale::temperature(unit).render(
-        ReadingSample::Field(sample),
-        &layout,
-        &KeyMask::Whole,
-        brightness,
+    let mut runtime = CompiledSetup::compile(&doc)?;
+    runtime.validate_device(&info)?;
+    runtime.set_preview_readings(|id| (id == signal.id).then_some(ReadingSample::Field(sample)));
+    let frame = runtime.render(
+        &RenderContext {
+            info: &info,
+            layout: &layout,
+            brightness,
+            palette: Default::default(),
+            tick: 0,
+            animation_seconds: 0.0,
+        },
+        Duration::ZERO,
     );
     let sign = if value.get() < 0 { "-" } else { "" };
     let magnitude = value.get().unsigned_abs();

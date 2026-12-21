@@ -153,6 +153,7 @@ pub fn apply_edits(
         }
     }
     candidate.revision = revision;
+    candidate.schema_version = candidate.minimum_schema_version();
     bounded(&candidate)?;
     Ok(candidate)
 }
