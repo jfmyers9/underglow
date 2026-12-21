@@ -23,6 +23,10 @@ pub enum Edit {
         connection_id: String,
         fields: [WeatherField; 3],
     },
+    RelinkCommandField {
+        id: String,
+        key: FieldKey,
+    },
     RelinkField {
         id: String,
         key: FieldKey,
@@ -505,17 +509,6 @@ impl Draft {
     }
 
     pub fn resume_base(&self, expected: &Origin) -> Result<StudioBase, String> {
-        if self
-            .doc
-            .required_fields(FieldProvider::Command)
-            .next()
-            .is_some()
-        {
-            return Err(
-                "Disable command meters before resuming lighting. Check readings in Sources."
-                    .into(),
-            );
-        }
         if !self.live() {
             return Err("Return all signals to Live before resuming lighting.".into());
         }
@@ -577,11 +570,16 @@ impl Draft {
                 connection_id,
                 fields,
             } => return weather_dashboard(connection_id, fields),
-            Edit::RelinkField { id, key } => {
+            Edit::RelinkCommandField { id, key } | Edit::RelinkField { id, key } => {
+                let provider = if matches!(edit, Edit::RelinkCommandField { .. }) {
+                    FieldProvider::Command
+                } else {
+                    FieldProvider::Api
+                };
                 let signal = doc
                     .field_signals
                     .iter_mut()
-                    .find(|s| s.provider == FieldProvider::Api && s.id == *id)
+                    .find(|s| s.provider == provider && s.id == *id)
                     .ok_or("Signal no longer exists.")?;
                 signal.connection_id.clone_from(&key.connection_id);
                 signal.field_id.clone_from(&key.field_id);

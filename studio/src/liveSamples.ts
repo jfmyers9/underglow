@@ -28,13 +28,13 @@ export function advance(metric: LiveMetric, previous: Reading | undefined,
     : { ...previous, age_ms };
 }
 
-export type FieldKey = {connection_id:string; field_id:string};
+export type FieldKey = {connection_id:string; field_id:string; provider?:"command"|"api"};
 export type FieldReading = {
-  key:FieldKey; revision:string; sequence:string; health:Reading["health"];
+  provider?:FieldKey["provider"]; next_run_ms?:number; hardware?:boolean; key:FieldKey; revision:string; sequence:string; health:Reading["health"];
   age_ms:number|null; max_age_ms:number; value_milli:number|null; reason:string|null;
 };
 export const sameField = (a:FieldKey,b:FieldKey) =>
-  a.connection_id===b.connection_id && a.field_id===b.field_id;
+  (a.provider??"api")===(b.provider??"api") && a.connection_id===b.connection_id && a.field_id===b.field_id;
 
 export function advanceField(previous:FieldReading|undefined, elapsed:number, wall:number,
   next?:FieldReading):FieldReading|undefined {
@@ -54,6 +54,6 @@ export function advanceField(previous:FieldReading|undefined, elapsed:number, wa
 
 export function fieldTokens(generation:string|null, fields:FieldReading[]) {
   return fields.filter(f=>f.health==="ready").map(f=>[
-    "api",generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
+    f.provider??f.key.provider??"api",generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
   ].join(":"));
 }

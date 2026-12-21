@@ -30,7 +30,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
-  commands:boolean;changed:()=>void;
+  commandSample:(signal:Draft["command_signals"][number])=>ApiReading; commands:boolean;changed:()=>void;
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
   api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
@@ -87,7 +87,7 @@ export function Sources(props: Props) {
   const field=draft.api_signals.find(s=>s.id===id);
   const command=draft.command_signals.find(s=>s.id===id);
   const total=draft.signals.length+draft.api_signals.length+draft.command_signals.length;
-  useEffect(()=>{props.focus(page?undefined:field?.id);return ()=>props.focus(undefined);},[field?.id,page,props.focus]);
+  useEffect(()=>{props.focus(page?undefined:field?.id??command?.id);return ()=>props.focus(undefined);},[field?.id,command?.id,page,props.focus]);
   return <Dialog title="Sources" close={close}>
     <div className="sources" data-api={!!page}>
       <div className="source-list">
@@ -161,18 +161,8 @@ export function Sources(props: Props) {
           update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
         <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
           refresh={()=>refresh(n=>n+1)} saved={(next,values)=>{if(next.saved)setExample({source:next.saved,values});setList(next);open(next.saved??undefined);}}/>) :
-      command ? <div className="source-detail" key={command.id}>
-        <h2>Edit command signal</h2>
-        <p>Simulate a value to preview this meter.</p>
-        {commands?.sources.some(s=>s.connection_id===command.key.connection_id)&&
-          <button className="link" onClick={()=>open("command:"+command.key.connection_id)}>Manage command and live readings</button>}
-        <EditFieldSignal signal={command} draft={draft} edit={props.edit}/>
-        <FieldPreview signal={command} draft={draft} edit={props.edit}/>
-        {!draft.layers.some(l=>l.meter?.signal===command.id) && <button className="link remove" onClick={async()=>{
-          if(await props.edit({kind:"delete-signal",id:command.id}))select(undefined);
-        }}>Delete signal</button>}
-        {props.error && <p className="invalid" role="alert">{props.error}</p>}
-      </div> :
+      command ? <CommandSignalDetail key={command.id} {...props} signal={command} commandsList={commands}
+        manage={()=>open("command:"+command.key.connection_id)} removed={()=>select(undefined)}/> :
       field ? <FieldDetail key={field.id} {...props} available={list?.sources} signal={field} select={select}
         source={list?.sources.find(s=>s.id===field.key.connection_id)} back={()=>open(field.key.connection_id)}/> :
       <SourceDetail key={signal?.id ?? "new " + active} {...props}
@@ -405,6 +395,47 @@ function CommandSignalForm({field,source,back,done,draft,edit,bind,close,keys,er
     {bind?<button disabled={full||busy||!settings} onClick={()=>submit()}>Link to {bind.name}</button>:
       <MeterTarget draft={draft} keys={keys} existing={false} disabled={full||busy||!settings} submit={submit}
         preset={field.unit==="GiB"?"Number row":"F1–F12"}/>}
-    <p>Use Simulate to preview a meter. Check real readings in the source panel.</p>
+    <p>Start live preview for approved commands or simulate a value in the editor.</p>
+  </div>;
+}
+
+function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,removed,keys,bind,edit,close,error}:Props&{
+  signal:Draft["command_signals"][number];commandsList?:Commands;manage:()=>void;removed:()=>void
+}){
+  const [valid,validate]=useState(true);
+  const [pending,wait]=useState(false);
+  const [replacement,choose]=useState("");
+  const linked=draft.layers.filter(l=>l.meter?.signal===signal.id);
+  const source=commandsList?.sources.find(s=>s.connection_id===signal.key.connection_id);
+  const choices=commandsList?.sources.flatMap(s=>s.fields.map(f=>({
+    key:{connection_id:s.connection_id,field_id:f.field_id},label:s.name+" · "+fieldName(f)+" "+f.unit
+  })))??[];
+  const next=choices.find(f=>JSON.stringify(f.key)===replacement);
+  async function submit(action:Edit,done:()=>void){
+    wait(true);
+    if(await edit(action))done();
+    wait(false);
+  }
+  return <div className="source-detail">
+    <h2>Edit command signal</h2>
+    {source && <button className="link" onClick={manage}>{source.name} · {source.approved?"Manage live runs":"Review and approve"}</button>}
+    {commandsList && <div className="api-note">
+      {!source?.fields.some(f=>f.field_id===signal.key.field_id) && <p className="invalid">Missing field. Choose a saved field or add a command.</p>}
+      <label>Relink command field<select value={replacement} onChange={e=>choose(e.target.value)}>
+        <option value="">Keep current field</option>
+        {choices.map(f=><option key={JSON.stringify(f.key)} value={JSON.stringify(f.key)}
+          disabled={f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id}>{f.label}</option>)}
+      </select></label>
+      {next && <><p>Keep this range, unit and all linked meters. Check them against the replacement field.</p>
+        <button disabled={pending} onClick={()=>submit({kind:"relink-command-field",id:signal.id,key:next.key},()=>choose(""))}>Confirm relink</button></>}
+    </div>}
+    <EditFieldSignal signal={signal} draft={draft} edit={edit} change={validate}/>
+    <FieldPreview signal={signal} sample={commandSample(signal)} draft={draft} edit={edit}/>
+    {!linked.length && <button className="link remove" disabled={pending} onClick={()=>submit({kind:"delete-signal",id:signal.id},removed)}>Delete signal</button>}
+    {error && <p className="invalid" role="alert">{error}</p>}
+    {bind?<button className="primary" disabled={pending||!valid}
+      onClick={()=>submit({kind:"meter",id:bind.id,change:{kind:"bind",signal:signal.id}},close)}>Link to {bind.name}</button>:
+      <MeterTarget draft={draft} keys={keys} existing disabled={pending||!valid}
+        submit={target=>target && submit({kind:"add",signal:signal.id,keys:target},close)}/>}
   </div>;
 }

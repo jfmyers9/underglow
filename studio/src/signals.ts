@@ -74,7 +74,7 @@ export function idleBatteryLayers(draft: Draft, samples: Samples) {
   });
 }
 
-import type { ApiSignal, FieldSettings } from "./draft";
+import type { ApiSignal, CommandSignal, FieldSettings } from "./draft";
 import type { FieldKey, FieldReading } from "./liveSamples";
 
 // Parse decimal text one part at a time, including negative fractions.
@@ -99,18 +99,24 @@ export function firstKey(s:FieldSettings,n:number) {
   return s.min_milli+Math.ceil((s.max_milli-s.min_milli)/n);
 }
 
-export function fieldDemand(draft:Draft|undefined, focused?:string):FieldKey[] {
+export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, commands=true):FieldKey[] {
   const unique=new Map<string,FieldKey>();
-  for(const s of draft?.api_signals??[]){
-    if(!draft || override(draft,s.id)!==undefined) continue;
-    if(focused===s.id || draft.layers.some(l=>l.enabled && l.meter?.signal===s.id))
-      unique.set(JSON.stringify([s.key.connection_id,s.key.field_id]),s.key);
+  if(!draft)return [];
+  const collect=(signals:CommandSignal[],provider:"command"|"api")=>{
+    for(const s of signals){
+      if(override(draft,s.id)!==undefined) continue;
+      if(focused===s.id || draft.layers.some(l=>l.enabled && l.meter?.signal===s.id))
+        unique.set(JSON.stringify([provider,s.key.connection_id,s.key.field_id]),
+          provider==="command"?{...s.key,provider}:s.key);
+    }
   }
+  if(api)collect(draft.api_signals??[],"api");
+  if(commands)collect(draft.command_signals??[],"command");
   return [...unique.values()];
 }
 
 export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,enabled:boolean,fixture:boolean) {
-  const f=fields.find(f=>f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id);
+  const f=fields.find(f=>(f.provider??f.key.provider??"api")==="api" && f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id);
   const reason:Record<string,string>={
     missing:"Needs connection", disabled:"Updates off · Enable in Sources", units:"Units changed · Retest source",
     field:"Field unavailable · Retest source", retrying:"Request failed · Retrying", store:"Source store unavailable",
@@ -123,3 +129,36 @@ export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,
   return {status,value:enabled && engine==="connected" && f?.health==="ready"?f.value_milli:null};
 }
 export type ApiReading=ReturnType<typeof apiReading>;
+
+export function commandReading(signal:CommandSignal,fields:FieldReading[],engine:string,enabled:boolean,fixture:boolean,preview:boolean):ApiReading {
+  const f=fields.find(f=>(f.provider??f.key.provider)==="command" &&
+    f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id);
+  const reason:Record<string,string>={
+    missing:"Missing field · Relink in Sources", store:"Command store unavailable",
+    review_required:"Review and allow live runs in Sources", stopped:"Stopped · Review in Sources",
+    test_expired:"Test expired · Run once in Sources", changed:"Command changed · Review in Sources",
+    identity_changed:"Program or disk changed · Review in Sources",
+    missing_field:"No value for this field", running:"Running…",
+    waiting:preview||f?.hardware?"Waiting for scheduled run…":"Start live preview to request readings",
+  };
+  if(engine!=="connected" || !enabled)return {status:engine==="connected"?"Update the engine":"Engine offline",value:null};
+  if(!f)return {status:"Waiting for a reading…",value:null};
+  if(f.health==="ready")return {value:f.value_milli,status:
+    (fixture?"Example":preview||f.hardware?"Live":"Cached")+" · "+Math.floor((f.age_ms??0)/1000)+" s ago"};
+  const status=f.health==="stale"?"Reading expired":f.health==="disconnected"?"Connection lost · Retrying":
+    reason[f.reason??""]??"Run failed · Test again in Sources";
+  return {status,value:null};
+}
+
+export function reviewCommands(draft:Draft,list:import("./commandSources").Commands){
+  const ids=new Set(draft.command_signals.map(s=>s.key.connection_id));
+  return [...ids].map(id=>{
+    const source=list.sources.find(s=>s.connection_id===id);
+    const signals=draft.command_signals.filter(s=>s.key.connection_id===id);
+    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>s.id===l.meter?.signal));
+    const missing=signals.filter(s=>!source?.fields.some(f=>f.field_id===s.key.field_id));
+    const blocked=signals.filter(s=>(!source?.approved || missing.includes(s)) &&
+      layers.some(l=>l.meter?.signal===s.id));
+    return {id,source,signals,layers,missing,blocked};
+  });
+}

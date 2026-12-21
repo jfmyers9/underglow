@@ -159,6 +159,8 @@ pub struct FieldReading {
     pub provider: Option<crate::meter::FieldProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hardware: bool,
     pub key: FieldKey,
     pub revision: String,
     pub sequence: String,

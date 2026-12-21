@@ -7,6 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const FEATURE: &str = "command-sources-v1";
+pub const ACTIVATION: &str = "studio-command-activation-v1";
 pub const READINGS: &str = "studio-readings-v2";
 pub const FIXTURES: &str = "command-fixtures-v1";
 
@@ -94,6 +95,16 @@ pub fn readings(
     metrics: &[Metric],
     fields: &[Key],
 ) -> Result<SampleBatch, ControlError> {
+    studio_readings(dir, generation, metrics, fields, false)
+}
+
+pub fn studio_readings(
+    dir: &std::path::Path,
+    generation: &str,
+    metrics: &[Metric],
+    fields: &[Key],
+    observe_commands: bool,
+) -> Result<SampleBatch, ControlError> {
     validate_keys(metrics, fields).map_err(|_| ControlError::Invalid)?;
     let reply = super::request(
         dir,
@@ -101,6 +112,7 @@ pub fn readings(
             generation: generation.into(),
             metrics: metrics.to_vec(),
             fields: fields.to_vec(),
+            observe_commands,
         },
     )?;
     let batch = super::api::parse_readings(reply, generation, metrics)?;

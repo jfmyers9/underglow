@@ -752,6 +752,7 @@ impl LivePreview {
 }
 
 struct Runtime {
+    commands: command_sources::Studio,
     sources: crate::ingress::SharedSources,
     preview: LivePreview,
     next_preview: Instant,
@@ -778,6 +779,7 @@ impl Runtime {
             control::api::FEATURE.into(),
             control::command::FEATURE.into(),
             control::command::BUILDER.into(),
+            control::command::ACTIVATION.into(),
             control::command::READINGS.into(),
             control::api::READINGS.into(),
             control::api::ACTIVATION.into(),
@@ -848,10 +850,7 @@ impl Runtime {
                 document.has_fields(FieldProvider::Api),
                 document.has_fields(FieldProvider::Command),
             ),
-            Action::StudioResume { .. } if needs_command(&self.config) => {
-                return Err((SourceUnavailable, command_sources::UNAVAILABLE.into()));
-            }
-            Action::StudioResume { .. } => (needs_api(&self.config), false),
+            Action::StudioResume { .. } => (needs_api(&self.config), needs_command(&self.config)),
             _ => (false, false),
         };
         let changed = || {
@@ -917,10 +916,17 @@ impl Runtime {
                             Error::from("Repair or enable the required API sources."),
                         )
                     })?;
+                if command {
+                    self.commands
+                        .arm(&self.dir, current)
+                        .map_err(|e| (SourceUnavailable, e))?;
+                }
                 if crate::sdk::hardware_disabled() {
+                    self.commands.disarm();
                     return Err((HardwareDisabled, crate::sdk::SIMULATION_NOTICE.into()));
                 }
                 self.resume(pins).map_err(|e| {
+                    self.commands.disarm();
                     (
                         if self.saved.enabled {
                             ActivationFailed
@@ -1118,7 +1124,7 @@ impl Runtime {
             setup_library: Some(library),
             ..self.saved.clone()
         };
-        save(&self.dir, &candidate)?;
+        self.persist(&candidate)?;
         self.saved = candidate;
         Ok(())
     }
@@ -1154,7 +1160,7 @@ impl Runtime {
         table.insert("setup".into(), toml::Value::try_from(&document)?);
         let config = toml::to_string(&value)?;
         let parsed = validate(&config)?;
-        if self.saved.enabled && needs_command(&parsed) {
+        if self.saved.enabled && (needs_command(&parsed) || needs_command(&self.config)) {
             return Err(command_sources::UNAVAILABLE.into());
         }
         if self.saved.enabled && (needs_api(&parsed) || needs_api(&self.config)) {
@@ -1317,6 +1323,7 @@ impl Runtime {
         }
     }
     fn release(&mut self) -> ProgramResult {
+        self.commands.disarm();
         if let Some(mut active) = self.active.take()
             && let Err(error) = active.close()
         {
@@ -1337,6 +1344,7 @@ impl Runtime {
         if self.saved.enabled
             && !cleanup_failed
             && !self.config.runs_commands()
+            && !needs_command(&self.config)
             && self.retry_attempt < RETRIES
         {
             self.retry_at = Some(Instant::now() + Duration::from_secs(1 << self.retry_attempt));
@@ -1344,7 +1352,9 @@ impl Runtime {
         }
     }
     fn start(&mut self) {
-        match Active::open(&self.config, self.sdk.as_deref(), self.sources.clone()) {
+        let mut sources = self.sources.clone();
+        self.commands.attach(&mut sources, true);
+        match Active::open(&self.config, self.sdk.as_deref(), sources) {
             Ok(active) => {
                 self.active = Some(active);
                 self.retry_at = None;
@@ -1355,12 +1365,24 @@ impl Runtime {
             Err(error) => self.failed(error.to_string()),
         }
     }
+    // Command output is session-only. Even an unrelated library/settings
+    // write during playback must leave a paused snapshot for crash recovery.
+    fn persist(&self, candidate: &Saved) -> ProgramResult {
+        if candidate.enabled && needs_command(&self.config) {
+            let mut paused = candidate.clone();
+            paused.enabled = false;
+            paused.api_activation.clear();
+            save(&self.dir, &paused)
+        } else {
+            save(&self.dir, candidate)
+        }
+    }
     fn resume(&mut self, pins: std::collections::BTreeMap<String, u64>) -> ProgramResult {
         if self.active.is_none() {
             let mut candidate = self.saved.clone();
             candidate.enabled = true;
             candidate.api_activation = pins;
-            save(&self.dir, &candidate)?;
+            self.persist(&candidate)?;
             self.saved = candidate;
             self.retry_attempt = 0;
             self.start();
@@ -1484,7 +1506,7 @@ impl Runtime {
                 };
                 migrate_saved(&mut candidate)?;
                 let parsed = validate(&candidate.config)?;
-                if candidate.enabled && needs_command(&parsed) {
+                if candidate.enabled && (needs_command(&parsed) || needs_command(&self.config)) {
                     return Err(command_sources::UNAVAILABLE.into());
                 }
                 if candidate.enabled && needs_api(&parsed) {
@@ -1562,7 +1584,7 @@ impl Runtime {
                     config,
                     ..self.saved.clone()
                 };
-                save(&self.dir, &candidate)?;
+                self.persist(&candidate)?;
                 self.saved = candidate;
                 self.config = parsed;
                 if let Some(active) = &mut self.active {
@@ -1694,8 +1716,8 @@ pub fn run(
     let mut sources = crate::ingress::SharedSources::default();
     let mut live_api = crate::api_sources::Live::new(&dir);
     live_api.attach(&mut sources);
-    let mut commands = command_sources::Studio::default();
-    commands.attach(&mut sources);
+    let commands = command_sources::Studio::default();
+    commands.attach(&mut sources, false);
     let mut ingress = crate::ingress::Server::bind(&dir, sources.clone())?;
     save(&dir, &saved)?;
     let connectors = Some(crate::managed_connectors::Supervisor::start(
@@ -1703,6 +1725,7 @@ pub fn run(
         sources.clone(),
     )?);
     let mut runtime = Runtime {
+        commands,
         preview: LivePreview::new(&config, &sources.observe(0)?)?,
         next_preview: Instant::now(),
         sources,
@@ -1755,7 +1778,7 @@ pub fn run(
             next_api_demand = Instant::now() + Duration::from_millis(500);
         }
         live_api.advance(Instant::now());
-        commands.advance(&runtime.dir);
+        runtime.commands.advance(&runtime.dir);
         runtime.sources.expire()?;
         ingress.poll()?;
         // Bounded work per loop prevents a flood of local requests starving frames.
@@ -1805,15 +1828,16 @@ pub fn run(
                     {
                         return Err("The engine restarted. Review again.".into());
                     }
-                    command_reply = Some(commands.handle(
+                    command_reply = Some(runtime.commands.handle(
                         &runtime.dir,
                         runtime.config.setup.as_ref(),
-                        runtime.library().ok(),
+                        runtime.saved.setup_library.as_ref(),
                         command,
                     )?);
                     return Ok(());
                 }
                 if let Action::StudioReadingsV2 {
+                    observe_commands,
                     generation: expected,
                     metrics,
                     fields,
@@ -1847,7 +1871,9 @@ pub fn run(
                     let mut command_values = if command_keys.is_empty() {
                         vec![]
                     } else {
-                        commands.read(&runtime.dir, &command_keys)
+                        runtime
+                            .commands
+                            .read(&runtime.dir, &command_keys, *observe_commands)
                     }
                     .into_iter();
                     for key in fields {
@@ -2084,9 +2110,9 @@ pub fn run(
         };
         std::thread::sleep(delay);
     }
-    drop(commands);
-    // SIGTERM preserves enabled intent; an explicit pause/stop persists disabled.
+    // Command setups already have a paused snapshot, even on abrupt exit.
     let released = runtime.release();
+    drop(runtime.commands);
     let stopped = runtime
         .connectors
         .as_mut()
@@ -2958,6 +2984,7 @@ zones = ['function']
         let sources = crate::ingress::SharedSources::default();
         let config = validate(&text).unwrap();
         Runtime {
+            commands: Default::default(),
             preview: LivePreview::new(&config, &sources.observe(0).unwrap()).unwrap(),
             next_preview: Instant::now(),
             sources,

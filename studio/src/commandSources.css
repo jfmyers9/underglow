@@ -14,3 +14,10 @@
   .command-work .api-footer button { padding:7px 9px }
   .command-work .api-value { padding:9px }
 }
+.command-preview {
+  max-width:1040px; margin:0 auto 12px;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
+  padding:8px 12px; background:#211f30; border:1px solid #393450; border-radius:10px;
+  font-size:12px; color:#d1c8eb;
+}
+.command-preview button { padding:6px 10px; font-size:12px }

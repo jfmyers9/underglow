@@ -2,10 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { advanceField, sameField, type FieldReading, type FieldKey, advance, type Batch, type LiveMetric, type Samples } from "./liveSamples";
 
-export function useLiveSamples(generation: string | null, batch: boolean, requested: LiveMetric[], requestedFields:FieldKey[]) {
+export function useLiveSamples(generation: string | null, batch: boolean, requested: LiveMetric[], requestedFields:FieldKey[], commandPreview:boolean) {
   // Depend only on membership so sample updates never restart the poll.
   const demand = requested.join(",");
-  const fieldDemand=JSON.stringify(requestedFields);
+  const fieldDemand=JSON.stringify(requestedFields.map(key=>({provider:"api",...key})));
   const [last, setLast] = useState<Batch | null>(null);
   // Keep these across demand changes so a quick tab switch cannot start a
   // second concurrent request or exceed the two requests per second budget.
@@ -67,12 +67,14 @@ export function useLiveSamples(generation: string | null, batch: boolean, reques
       pending.current = true;
       next.current = started + 500;
       try {
-        const result = await invoke<Batch>("live_samples", { generation:engine,metrics,fields,legacy:!batch });
+        const result = await invoke<Batch>("live_samples", { generation:engine,metrics,fields,legacy:!batch,observeCommands:!commandPreview });
         if (disposed || request !== epoch) return;
         if (result.generation !== engine || Math.abs(Date.now() - wallStart - (performance.now() - started)) >= 1000) {
           clear();
           return;
         }
+        // V1 omits the provider and only supports API keys. V2 tags the reading.
+        for (const field of result.fields??[]) field.key.provider=field.provider??"api";
         update(result);
       } catch {
         if (!disposed && request === epoch) {
@@ -111,7 +113,7 @@ export function useLiveSamples(generation: string | null, batch: boolean, reques
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [generation, batch, demand, fieldDemand]);
+  }, [generation, batch, demand, fieldDemand, commandPreview]);
   const current=last?.generation===generation?last:undefined;
   return {samples:current?.samples??{},fields:current?.fields?.filter(f=>requestedFields.some(key=>sameField(f.key,key)))??[]};
 }

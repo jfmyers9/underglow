@@ -151,7 +151,7 @@ fn review_text(review: &Value, purpose: Purpose) -> Result<String> {
     ));
     if purpose == Purpose::Live {
         lines.push(format!(
-            "Every {} s while requested. Approval ends when the engine stops.",
+            "Every {} s while requested by a preview or active keyboard. Lighting can keep this program running after Studio closes. Approval ends when the engine stops.",
             review["interval_seconds"]
         ));
         for field in review["fields"].as_array().ok_or("Missing fields")? {

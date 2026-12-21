@@ -33,10 +33,16 @@ pub(super) struct Live {
 }
 
 impl Live {
-    pub fn attach(&self, sources: &mut crate::ingress::SharedSources) {
+    pub fn attach(&self, sources: &mut crate::ingress::SharedSources, hardware: bool) {
         let state = self.state.clone();
         sources.command_reader = Some(Arc::new(move |id| {
-            state.try_lock().ok()?.entries.get(id)?.peek(Instant::now())
+            let scheduler = state.try_lock().ok()?;
+            let entry = scheduler.entries.get(id)?;
+            // A later preview grant cannot revive a stopped hardware binding.
+            if hardware && !entry.hardware {
+                return None;
+            }
+            entry.peek(Instant::now())
         }));
     }
     pub fn scheduler(&self) -> std::sync::MutexGuard<'_, Scheduler> {

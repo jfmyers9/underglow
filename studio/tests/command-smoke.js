@@ -27,6 +27,11 @@
   }
   try {
     await wait("connection",()=>find(".connection.connected"));
+    await wait("active draft",()=>find(".toolbar .lighting"));
+    await click("New setup");
+    const blank=await wait("blank setup",()=>Array.from(document.querySelectorAll(".starter b")).find(b=>b.textContent==="Blank setup"));
+    blank.closest("button").click();
+    await wait("blank",()=>find(".empty"));
     await click("Sources");
     await click("+ Add command");
     await click("Try example data");
@@ -36,10 +41,31 @@
     available.click();
     await click("Save source");
     await click("Allow live runs");
+    await click("Use field");
+    await click("Add meter");
+    await wait("passive draft",()=>find(".field-monitor")?.textContent.includes("Start live preview"));
+    await click("Start live preview");
+    const mask=()=>Array.from(document.querySelectorAll(".cap.lit[data-key]"),el=>el.dataset.key).join();
+    await wait("five disk keys",()=>mask()==="f1,f2,f3,f4,f5" && find(".field-monitor")?.textContent.includes("44%"));
+    await click("Simulate");
+    await click("50%");
+    await wait("six simulated keys",()=>mask()==="f1,f2,f3,f4,f5,f6");
+    await click("Live");
+    await wait("back to disk",()=>mask()==="f1,f2,f3,f4,f5");
+    await click("Stop live preview");
+    await click("Save setup");
+    await wait("command review",()=>find(".binding-review")?.textContent.includes("Approved this session"));
+    await click("Save and select");
+    await wait("saved",()=>find(".toolbar .badge")?.textContent==="Saved");
+    await click("Sources");
+    const saved=await wait("saved disk",()=>find(".source-list button span") && Array.from(document.querySelectorAll(".source-list button span"))
+      .find(s=>s.textContent.startsWith("Disk utilization")));
+    saved.closest("button").click();
     await click("Show readings");
     await wait("both readings",()=>find(".command-work .api-card")?.textContent.includes("507.355 GiB")&&find(".command-work .api-card")?.textContent.includes("44%"));
     await click("Stop live runs");
     await wait("stopped",()=>find(".command-work .api-status")?.textContent==="Runs off");
+    await wait("revocation clears preview",()=>mask()==="" && find(".field-monitor")?.textContent.includes("Stopped"));
     await click("+ Add command");
     await click("Custom program");
     const path=await wait("program",()=>find('.command-work #command-program'));

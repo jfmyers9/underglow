@@ -26,6 +26,8 @@ pub(super) struct Entry {
     pub approved: bool,
     pub pending: Option<u64>,
     pub reason: Option<String>,
+    // Hardware demand belongs to this grant, independent of preview leases.
+    pub hardware: bool,
     lease: Option<Instant>,
     next: Instant,
     sequence: u64,
@@ -40,6 +42,7 @@ impl Entry {
             approved: false,
             pending: None,
             reason: None,
+            hardware: false,
             lease: None,
             next: now,
             sequence: 0,
@@ -48,6 +51,7 @@ impl Entry {
     }
     pub fn stop(&mut self, reason: &str) {
         self.approved = false;
+        self.hardware = false;
         self.test = None;
         self.pending = None;
         self.lease = None;
@@ -75,6 +79,8 @@ impl Entry {
         }
         if self.lease.is_some_and(|until| wake || now >= until) {
             self.lease = None;
+        }
+        if self.approved && (wake || (!self.hardware && self.lease.is_none())) {
             self.pending = None;
         }
         if wake {
@@ -84,7 +90,7 @@ impl Entry {
     fn due(&self, now: Instant) -> bool {
         self.approved
             && self.pending.is_none()
-            && self.lease.is_some_and(|end| now < end)
+            && (self.hardware || self.lease.is_some_and(|end| now < end))
             && now >= self.next
     }
     pub fn peek(&self, now: Instant) -> Option<FieldBatch> {
@@ -123,6 +129,7 @@ impl Entry {
             );
             return r;
         }
+        r.hardware = self.hardware;
         r.next_run_ms = Some(self.next.saturating_duration_since(now).as_millis() as u64);
         if let Some((received, batch)) = &self.last {
             let age = now.saturating_duration_since(*received).as_millis() as u64;
@@ -161,6 +168,7 @@ pub(super) fn empty(key: &FieldKey) -> FieldReading {
         age_ms: None,
         max_age_ms: 0,
         next_run_ms: None,
+        hardware: false,
         health: Health::Unavailable,
         value_milli: None,
         reason: Some("missing".into()),
@@ -256,7 +264,7 @@ impl Scheduler {
             t.result = Some(result);
             return;
         }
-        if !e.approved || e.lease.is_none() {
+        if !e.approved || (!e.hardware && e.lease.is_none()) {
             return;
         }
         match result {
@@ -346,6 +354,37 @@ mod tests {
         s.expire(later, false);
         assert!(s.admit(later, |_| false).is_none());
         assert!(s.entries[&source.connection_id].peek(later).is_none());
+    }
+
+    #[test]
+    fn keyboard_demand_outlives_preview_but_never_survives_revocation() {
+        let now = Instant::now();
+        let source = source();
+        let id = &source.connection_id;
+        let mut s = Scheduler::default();
+        s.configure(std::slice::from_ref(&source), now);
+        approved(&mut s, &source, now);
+        s.entries.get_mut(id).unwrap().hardware = true;
+        demand(&mut s, &source, now);
+        let (_, first) = s.admit(now, |_| false).unwrap();
+        s.finish(id, first, now, disk());
+        let later = now + Duration::from_secs(source.interval_seconds);
+        s.expire(later, false);
+        let (_, second) = s.admit(later, |_| false).unwrap();
+        assert!(s.admit(later, |_| false).is_none());
+        s.finish(id, second, later, disk());
+        assert_eq!(s.entries[id].peek(later).unwrap().sequence, 2);
+        let due = later + Duration::from_secs(source.interval_seconds);
+        let (_, pending) = s.admit(due, |_| false).unwrap();
+        s.entries.get_mut(id).unwrap().hardware = false;
+        s.expire(due, false);
+        s.finish(id, pending, due, disk());
+        assert_eq!(s.entries[id].peek(due).unwrap().sequence, 2);
+        s.entries.get_mut(id).unwrap().hardware = true;
+        s.entries.get_mut(id).unwrap().stop("stopped");
+        approved(&mut s, &source, due);
+        assert!(!s.entries[id].hardware);
+        assert!(s.admit(due + Duration::from_secs(300), |_| false).is_none());
     }
 
     #[test]

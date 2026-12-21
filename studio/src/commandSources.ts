@@ -9,7 +9,7 @@ export type CommandForm={
 export type CommandField={field_id:string;selector:string;unit:string};
 export type CommandSource={
   connection_id:string;name:string;revision:string;execution_revision:string;fields:CommandField[];
-  format:Format["kind"];approved:boolean;tested:boolean;running:boolean;reason:string|null;
+  format:Format["kind"];approved:boolean;hardware?:boolean;tested:boolean;running:boolean;reason:string|null;
   interval_seconds:number;timeout_seconds:number;references:string[];
 };
 export type Commands={revision:string;library_revision:string;sources:CommandSource[];fixture:boolean};

@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
-use underglow::control::{SampleBatch, api::FieldKey};
+use underglow::control::{SampleBatch, command::Key};
 use underglow::device::DeviceInfo;
 use underglow::external::Registry;
 use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::{KeyboardLayout, MatrixCoord};
+use underglow::meter::FieldProvider;
 use underglow::meter::{FieldBatch, FieldSample, Milli};
 use underglow::meter::{MetricObservation, MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
@@ -19,8 +20,8 @@ use underglow::setup::{Metric, SetupDocument};
 
 pub struct Editor {
     draft: Draft,
-    // A local frame can name a publication but cannot supply a live API value.
-    fields: BTreeMap<String, (Instant, FieldKey, u64, Milli)>,
+    // A local frame can name a publication but cannot supply a live field value.
+    fields: BTreeMap<String, (Instant, Key, u64, Milli)>,
     operation: Weak<()>,
     runtime: CompiledSetup,
     info: DeviceInfo,
@@ -159,7 +160,7 @@ impl Editor {
                 continue;
             };
             let batch = groups
-                .entry(key.connection_id.clone())
+                .entry((key.provider, key.connection_id.clone()))
                 .or_insert_with(|| FieldBatch {
                     sequence: *sequence,
                     age: Duration::ZERO,
@@ -169,19 +170,18 @@ impl Editor {
             Arc::make_mut(&mut batch.fields)
                 .insert(key.field_id.clone(), FieldSample::Ready(*value));
         }
-        self.frame_with_fields(generation, values, brightness, |id| groups.remove(id))
+        self.frame_with_fields(generation, values, brightness, |provider, id| {
+            groups.remove(&(provider, id.to_owned()))
+        })
     }
 
-    pub fn accepts(&self, keys: &[FieldKey]) -> bool {
+    pub fn accepts(&self, keys: &[Key]) -> bool {
         keys.iter().all(|k| {
-            self.draft
-                .doc
-                .fields_for(underglow::meter::FieldProvider::Api)
-                .any(|s| {
-                    s.connection_id == k.connection_id
-                        && s.field_id == k.field_id
-                        && self.draft.sample(&s.id).is_none()
-                })
+            self.draft.doc.fields_for(k.provider).any(|s| {
+                s.connection_id == k.connection_id
+                    && s.field_id == k.field_id
+                    && self.draft.sample(&s.id).is_none()
+            })
         })
     }
 
@@ -195,12 +195,21 @@ impl Editor {
                 && let Some(until) =
                     now.checked_add(Duration::from_millis(f.max_age_ms.saturating_sub(age)))
             {
+                let provider = f.provider.unwrap_or(FieldProvider::Api);
+                let prefix = match provider {
+                    FieldProvider::Api => "api",
+                    FieldProvider::Command => "command",
+                };
                 let token = format!(
-                    "api:{}:{}:{}:{}:{}",
+                    "{prefix}:{}:{}:{}:{}:{}",
                     batch.generation, f.key.connection_id, f.key.field_id, f.revision, f.sequence
                 );
-                self.fields
-                    .insert(token, (until, f.key.clone(), seq, value));
+                let key = Key {
+                    provider,
+                    connection_id: f.key.connection_id.clone(),
+                    field_id: f.key.field_id.clone(),
+                };
+                self.fields.insert(token, (until, key, seq, value));
             }
         }
     }
@@ -210,7 +219,7 @@ impl Editor {
         generation: String,
         values: Values,
         brightness: u8,
-        mut read_api: impl FnMut(&str) -> Option<underglow::meter::FieldBatch>,
+        read: impl FnMut(FieldProvider, &str) -> Option<underglow::meter::FieldBatch>,
     ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
         let cpu = values.cpu.map(MetricSample::ready).transpose()?;
@@ -233,11 +242,7 @@ impl Editor {
                 ..Default::default()
             }
         });
-        self.runtime
-            .set_readings(snapshot, |provider, id| match provider {
-                underglow::meter::FieldProvider::Api => read_api(id),
-                underglow::meter::FieldProvider::Command => None,
-            });
+        self.runtime.set_readings(snapshot, read);
         let elapsed = self.start.elapsed();
         let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
         self.previous = elapsed;
@@ -377,6 +382,7 @@ pub async fn resume_lighting(
     generation: String,
     expected: Origin,
     source_revision: Option<String>,
+    command_revision: Option<String>,
 ) -> Result<(), String> {
     let (reservation, mut expected) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
@@ -385,6 +391,9 @@ pub async fn resume_lighting(
             editor.draft.resume_base(&expected)?,
         )
     };
+    expected.command_revision = command_revision
+        .map(|r| r.parse().map_err(|_| "Invalid command revision."))
+        .transpose()?;
     expected.source_revision = source_revision
         .map(|r| r.parse().map_err(|_| "Invalid source revision."))
         .transpose()?;
@@ -594,7 +603,14 @@ mod tests {
         assert_eq!(view["command_signals"][0]["name"], "Disk");
         assert_eq!(view["api_signals"], json!([]));
         assert_eq!(view["overrides"], json!({}));
-        assert!(!editor.accepts(&[serde_json::from_value(key.clone()).unwrap()]));
+        let mut request = Key {
+            provider: FieldProvider::Api,
+            connection_id: "same".into(),
+            field_id: "same".into(),
+        };
+        assert!(!editor.accepts(&[request.clone()]));
+        request.provider = FieldProvider::Command;
+        assert!(editor.accepts(&[request]));
         let relink =
             serde_json::from_value(json!({"kind":"relink-field","id":id,"key":key})).unwrap();
         assert!(editor.draft.candidate(&relink).is_err());
@@ -630,6 +646,83 @@ mod tests {
         assert_eq!(editor.draft.doc.schema_version, 1);
         apply(&mut editor, Edit::Undo);
         assert_eq!(editor.draft.doc.schema_version, 5);
+    }
+
+    #[test]
+    fn command_and_api_publications_are_independent_across_simulation_and_relink() {
+        use serde_json::json;
+        let mut editor = Editor::new().unwrap();
+        let key = json!({"connection_id":"same","field_id":"same"});
+        for (kind, name, keys) in [
+            (
+                "create-command-field",
+                "Disk",
+                (1..=12).map(|i| format!("F{i}")).collect::<Vec<_>>(),
+            ),
+            ("create-field", "Wind", vec!["1".to_owned(), "2".to_owned()]),
+        ] {
+            apply(
+                &mut editor,
+                serde_json::from_value(json!({"kind":kind,"key":key,
+                "settings":{"name":name,"unit":"%","min_milli":0,"max_milli":100000},
+                "destination":{"kind":"meter","keys":keys}}))
+                .unwrap(),
+            );
+        }
+        let batch = serde_json::from_value(json!({"generation":"gen","samples":{},"fields":
+            (["api","command"]).map(|provider|json!({"provider":provider,"key":key,"revision":"1",
+            "sequence":"1","health":"ready","age_ms":10,"max_age_ms":60000,
+            "value_milli":if provider=="api"{100000}else{44000}}))}))
+        .unwrap();
+        editor.cache(&batch);
+        let render = |e: &mut Editor| {
+            e.frame(
+                e.draft.view().generation,
+                Values {
+                    fields: vec![
+                        "api:gen:same:same:1:1".into(),
+                        "command:gen:same:same:1:1".into(),
+                    ],
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap()
+        };
+        let frame = render(&mut editor);
+        assert_eq!(frame.meters["meter-1"].lit, 5);
+        assert_eq!(frame.meters["meter-2"].lit, 2);
+        let id = editor.draft.doc.field_signals[0].id.clone();
+        apply(
+            &mut editor,
+            Edit::SimulateField {
+                id: id.clone(),
+                value_milli: Some(50000),
+            },
+        );
+        assert_eq!(render(&mut editor).meters["meter-1"].lit, 6);
+        apply(&mut editor, Edit::AllLive);
+        assert_eq!(render(&mut editor).meters["meter-1"].lit, 5);
+        editor
+            .fields
+            .get_mut("command:gen:same:same:1:1")
+            .unwrap()
+            .0 = Instant::now() - Duration::from_secs(1);
+        assert_eq!(render(&mut editor).meters["meter-1"].value_milli, None);
+        editor.cache(&batch);
+        apply(
+            &mut editor,
+            Edit::RelinkCommandField {
+                id,
+                key: underglow::control::api::FieldKey {
+                    connection_id: "other".into(),
+                    field_id: "same".into(),
+                },
+            },
+        );
+        let frame = render(&mut editor);
+        assert_eq!(frame.meters["meter-1"].value_milli, None);
+        assert_eq!(frame.meters["meter-2"].lit, 2);
     }
 
     #[test]
@@ -763,7 +856,7 @@ mod tests {
             &mut editor,
             Edit::RelinkField {
                 id: "temperature".into(),
-                key: FieldKey {
+                key: underglow::control::api::FieldKey {
                     connection_id: "replacement".into(),
                     field_id: "reading".into(),
                 },
@@ -796,7 +889,7 @@ mod tests {
                         ..Default::default()
                     },
                     128,
-                    |id| case.provider.read(id),
+                    |_, id| case.provider.read(id),
                 )
                 .unwrap();
             assert_eq!(case.provider.reads(), 1);

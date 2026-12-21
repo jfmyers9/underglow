@@ -1,11 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { cadence, reviewBindings, type List } from "./apiSources";
+import { reviewCommands } from "./signals";
+import type { Commands } from "./commandSources";
 import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  commands:boolean; commandRevision: string | null;
+  commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -56,6 +58,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const compatible = (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const [list,setList]=useState<List>();
+  const [commands,setCommands]=useState<Commands>();
   const [problem,report]=useState("");
   useEffect(()=>{
     if(!confirm || confirm.action==="library" || !hasApi)return;
@@ -67,22 +70,36 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     }).catch(e=>{if(valid)report(String(e));});
     return ()=>{valid=false;};
   },[confirm,hasApi]);
+  const reviewCommand=!!output?.commands && hasCommand && (confirm?.action==="save" || needsCommand);
+  useEffect(()=>{
+    if(!confirm || confirm.action==="library" || !reviewCommand)return;
+    let valid=true;
+    invoke<Commands>("command_list",{generation:confirm.expected.generation}).then(data=>{
+      if(!valid)return;
+      if(data.library_revision!==confirm.expected.library_revision || data.revision!==confirm.commandRevision)
+        report("Command settings changed. Reopen this dialog.");
+      else setCommands(data);
+    }).catch(e=>{if(valid)report(String(e));});
+    return ()=>{valid=false;};
+  },[confirm,reviewCommand]);
   const bindings=hasApi && list?reviewBindings(draft,list):[];
-  const pending=hasApi && !list;
-  const blocked=pending || bindings.some(b=>b.blocked.length);
+  const commandBindings=commands?reviewCommands(draft,commands):[];
+  const pending=(hasApi && !list) || (reviewCommand && !commands);
+  const blocked=pending || bindings.some(b=>b.blocked.length) || commandBindings.some(b=>b.blocked.length);
+  const commandUnsupported=needsCommand && (!output?.commandActivation || !output.commands || !output.commandRevision);
   const saved = draft.selected && !draft.dirty && !changed;
   const show = (action: Confirmation["action"]) => {
     if (!active || !output) return;
-    setList(undefined);report("");
+    setList(undefined);setCommands(undefined);report("");
     setName((draft.name + " copy").slice(0,128));
     setCopy(changed);
-    setConfirm({ action, commandRevision: hasCommand ? output.commandRevision ?? undefined : undefined, expected: active, pause: running, brightness: output.brightness });
+    setConfirm({ action, commandRevision: (action==="save"?hasCommand:needsCommand) ? output.commandRevision ?? undefined : undefined, expected: active, pause: running, brightness: output.brightness });
   };
   function perform(action: Edit) {
     close();
     edit(action);
   }
-  const expired = confirm && ((confirm.action==="save" && hasCommand && confirm.commandRevision!==output?.commandRevision) || !active || !sameOrigin(confirm.expected, active)
+  const expired = confirm && ((confirm.action!=="library" && confirm.commandRevision!==undefined && confirm.commandRevision!==output?.commandRevision) || !active || !sameOrigin(confirm.expected, active)
     || (confirm.action !== "library" && running !== confirm.pause)
     || (confirm.action === "resume" && output?.brightness !== confirm.brightness));
   const reason = !output ? "Connect to an engine to save." : !output.canSave ? "Update the engine to save."
@@ -104,15 +121,31 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
         </span>
         {running ? <button onClick={() => edit({kind:"pause",expected:active})}>Pause lighting</button>
           : output.canResume && (saved && !live ? <span className="action-hint">Return all to Live to resume</span> :
-            <button className="resume" disabled={!saved || !compatible || needsCommand} title={needsCommand ? "Disable command layers before resuming" : saved ? "Run the saved setup" : "Save and select the setup first"}
+            commandUnsupported ? <span className="action-hint">Check command settings and update the engine to resume</span> :
+            <button className="resume" disabled={!saved || !compatible} title={saved ? "Run the saved setup" : "Save and select the setup first"}
               onClick={() => show("resume")}>Resume lighting</button>)}
       </>}
     {confirm && <Dialog title={confirm.action === "library" ? "Saved setups" :
       confirm.action === "resume" ? "Resume lighting?" : "Save setup"} close={close}>
-      {confirm.action==="save" && !!draft.command_signals.length && <p>Command meters support simulation. Saving runs no commands.</p>}
+      {!expired && confirm.action!=="library" && pending && <p role="status">{problem || "Checking sources…"}</p>}
+      {!expired && confirm.action!=="library" && reviewCommand && <div className="binding-review">
+        <b>Local commands</b>
+        {commandBindings.map(({id,source,signals,layers,missing,blocked})=><section key={id}>
+          <strong>{source?.name??"Missing command"}</strong>
+          {source && <p>{commands?.fixture?"Example data":source.format==="disk"?"Disk usage":"Custom program"} · Every {cadence(source.interval_seconds)} · {source.approved?"Approved this session":"Runs off"}</p>}
+          <p>Signals · {signals.map(s=>s.name).join(", ")}</p>
+          <p>{layers.length?"Enabled meters · "+layers.map(l=>l.name).join(", "):"No enabled meters"}</p>
+          {!!missing.length && <p className="invalid">Relink missing fields · {missing.map(s=>s.name).join(", ")}</p>}
+          {!!blocked.length && <div className="shared">
+            <p>Repair or approve before resuming · {blocked.map(s=>s.name).join(", ")}</p>
+            <button className="link" onClick={()=>{close();repair(blocked[0].id);}}>Review in Sources</button>
+          </div>}
+        </section>)}
+        <p>{confirm.action==="save"?"Saving keeps permissions unchanged. Copies share these local commands.":
+          "Enabled meters request runs even after Studio closes. Pause ends keyboard demand. Stop live runs in Sources to revoke approval."}</p>
+      </div>}
       {!expired && confirm.action!=="library" && hasApi && <div className="binding-review">
         <b>Web API connections</b>
-        {pending && <p role="status">{problem || "Checking sources…"}</p>}
         {bindings.map(({id,source,layers,missing,blocked})=><section key={id}>
           <strong>{source?.name??"Missing connection"}</strong>
           {source && <p>{source.host} · Every {cadence(source.interval_seconds)} · {source.enabled?"Enabled":"Updates off"}</p>}
@@ -140,7 +173,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           {batteryWarning && <p className="shared">{batteryWarning}</p>}
           <p>Underglow takes control of RGB lighting and keeps running after Studio closes. Pause to release the keyboard.</p>
           <div className="actions"><button onClick={close}>Cancel</button>
-            <button className="primary" disabled={!saved || !live || blocked} onClick={() => perform({kind:"resume",expected:confirm.expected,sourceRevision:list?.store_revision})}>Resume lighting</button></div>
+            <button className="primary" disabled={!saved || !live || blocked || commandUnsupported} onClick={() => perform({kind:"resume",expected:confirm.expected,commandRevision:commands?.revision,sourceRevision:list?.store_revision})}>Resume lighting</button></div>
         </> : <SaveDialog pending={pending} draft={draft} copy={copy || saved} setCopy={changed || saved ? undefined : setCopy}
           pause={confirm.pause} name={name} setName={setName} close={close}
           save={copyName => perform({kind:"save",commandRevision:confirm.commandRevision,sourceRevision:list?.store_revision,expected:confirm.expected,pause:confirm.pause,copy:copyName})}/>}

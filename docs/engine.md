@@ -110,6 +110,14 @@ Thirty seconds of stable rendering resets the retry budget. Pause cancels
 pending retries. The same path handles a device returning after disconnection;
 physical reconnect/sleep behavior still needs platform validation.
 
+For [Studio command meters](command-sources.md#preview-and-activate-a-meter),
+Resume checks every enabled command field against its session approval and
+the reviewed store revision before opening RGB. The keyboard and visible
+previews share one schedule per source. A failed SDK session releases
+keyboard demand and requires a manual resume. Restart clears approvals
+and leaves command lighting paused. Regular preview requests read only
+the latest cached publication.
+
 Presets containing command-pulse (including notification sources) never retry
 automatically and always load paused after a process restart: a build/deploy
 must not be replayed just because USB failed. Explicit resume authorizes a new run.

@@ -6,9 +6,9 @@ import { Field, Inspector } from "./Inspector";
 
 import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
-import { type ApiSignal } from "./draft";
+import { type ApiSignal, type CommandSignal } from "./draft";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { fieldDemand,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
@@ -26,7 +26,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const field=draft?.api_signals.find(s=>s.id===meter?.signal);
   const command=draft?.command_signals.find(s=>s.id===meter?.signal);
   const [inspect,focus]=useState<string>();
-  const fields=output?.apiReadings ? fieldDemand(draft,modal==="sources"?inspect:undefined):[];
+  const fields=fieldDemand(draft,modal==="sources"?inspect:undefined,!!output?.apiReadings,!!output?.commandActivation);
+  // Opening a saved draft only observes the cache. Preview demand is private
+  // to this draft and engine session, independent of hardware playback.
+  const [watch,setWatch]=useState<string>();
+  const previewId=JSON.stringify([generation,formEpoch]);
+  const watching=watch===previewId;
   const supported = output?.liveMetrics ?? [];
   const requested = metrics.filter(m => supported.includes(m) &&
     needsReading(draft, m, signal?.id, modal === "sources" || (modal === "new" && m !== "battery.charging")));
@@ -34,7 +39,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const priority=(m:Metric)=>needsReading(draft,m,undefined,false)?2:
     Number(needsReading(draft,m,signal?.id,false));
   const demand=requested.sort((a,b)=>priority(b)-priority(a)).slice(0,16-fields.length);
-  const {samples,fields:readings} = useLiveSamples(visible ? generation : null, !!output?.batch, demand, fields);
+  const {samples,fields:readings} = useLiveSamples(visible ? generation : null, !!output?.batch, demand, fields, watching);
+  const commandSample=(s:CommandSignal)=>commandReading(s,readings,engine,!!output?.commandActivation,
+    !!output?.commandFixtures,watching);
+  const commandFields=readings.filter(r=>r.provider==="command");
+  const hardware=commandFields.length>0 && commandFields.every(r=>r.hardware);
+  const approved=commandFields.some(r=>r.next_run_ms!=null);
   const apiSample=(s:ApiSignal)=>apiReading(s,readings,engine,!!output?.apiReadings,!!output?.apiFixtures);
   const sample = (metric: Metric) => sourceReading(metric, engine, supported, samples);
   const overrides = Object.keys(draft?.overrides ?? {});
@@ -66,8 +76,18 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const idleApi=draft.layers.flatMap(l=>{
     const s=draft.api_signals.find(s=>l.meter?.signal===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
-    const reading=readings.find(r=>r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
+    const reading=readings.find(r=>r.provider!=="command" && r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
     return reading && reading.health!=="warming" && reading.health!=="ready"?[l.name+" · "+apiSample(s).status]:[];
+  });
+  const idleCommands=draft.layers.flatMap(l=>{
+    const s=draft.command_signals.find(s=>l.meter?.signal===s.id);
+    if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
+    const field=commandFields.find(f=>f.key.connection_id===s.key.connection_id && f.key.field_id===s.key.field_id);
+    if(field?.health==="unavailable" || field?.health==="stale" || !output?.commandActivation)
+      return [{id:s.id,layer:l.name,key:l.id,status:commandSample(s).status}];
+    if(field && !field.hardware && output.state==="active" && draft.selected && !draft.dirty)
+      return [{id:s.id,layer:l.name,key:l.id,status:"Keyboard meter off · Pause and resume after approval"}];
+    return [];
   });
   const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
   const issue = error || (failed ? "Could not render this frame." : "");
@@ -130,15 +150,30 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               current.value!==null?(output?.apiFixtures?"Example · ":"Live · ")+nativeValue(current.value,s.unit):"API · "+nativeBounds(s)}</small></span>
           </button>;
         })}
-        {draft.command_signals.map(s=><button className="signal-row" key={s.id} onClick={()=>sources(s.id)}
-          data-simulated={override(draft,s.id)!==undefined}>
-          <span>{s.name}<small>{override(draft,s.id)===undefined?"Command · Preview off":"Simulated · "+nativeValue(override(draft,s.id),s.unit)}</small></span>
-        </button>)}
+        {draft.command_signals.map(s=>{
+          const sim=override(draft,s.id);
+          const current=commandSample(s);
+          return <button className="signal-row" key={s.id} onClick={()=>sources(s.id)}
+            title={current.status} data-simulated={sim!==undefined}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m4 5 6 6-6 6m9 1h8"/></svg>
+            <span>{s.name}<small>{sim!==undefined?"Simulated · "+nativeValue(sim,s.unit):
+              current.value!==null?current.status.split(" · ")[0]+" · "+nativeValue(current.value,s.unit):"Command · "+nativeBounds(s)}</small></span>
+          </button>;
+        })}
         {!draft.signals.length && !draft.api_signals.length && !draft.command_signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
-        <p className="privacy">{draft.command_signals.length?"Command signals are saved locally. Disable command layers to resume other lighting.":draft.api_signals.length?"Save selects this setup with lighting paused. Resume uses approved API sources and keeps running after Studio closes.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
+        <p className="privacy">{draft.command_signals.length?"Live preview requests approved commands while visible. Resume keeps them running after Studio closes.":draft.api_signals.length?"Save selects this setup with lighting paused. Resume uses approved API sources and keeps running after Studio closes.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
       </aside>
       <div className="canvas">
+        {output?.commandActivation && (watching || fields.some(k=>k.provider==="command")) && <div className="command-preview">
+          <span>{watching?"Live preview · Approved commands":hardware?"Command readings from keyboard output":
+            approved?"Command preview · Cached readings only":"Command preview · Waiting for approval"}</span>
+          {(watching||(!hardware && approved)) && <button aria-pressed={watching} onClick={()=>setWatch(watching?undefined:previewId)}>
+            {watching?"Stop live preview":"Start live preview"}</button>}
+        </div>}
+        {idleCommands.map(c=><p className="context" key={c.key} role="status">
+          {c.layer} · {c.status} <button className="link" onClick={()=>sources(c.id)}>Review signal</button>
+        </p>)}
         {!!idleApi.length && <p className="context" role="status">Idle API meters · {idleApi.join(" / ")}</p>}
         {warning && <p className="context" role="status">{warning}</p>}
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
@@ -161,7 +196,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         </div>
         {field && meter && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
           normalized={reading?.normalized} keys={meter.keys.length}/>}
-        {command && meter && <FieldPreview key={command.id} draft={draft} signal={command} edit={edit}
+        {command && meter && <FieldPreview key={command.id} draft={draft} signal={command} sample={commandSample(command)} edit={edit}
           normalized={reading?.normalized} keys={meter.keys.length}/>}
         {signal && meter && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
           <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>
@@ -178,7 +213,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       {layer && meter ? <Inspector key={formEpoch + ":" + layer.id} draft={draft} layer={layer} edit={edit}
         sources={bind => sources(bind ? undefined : meter.signal, bind)}/>
         : <aside className="inspector"><div className="block">
-            <b>Signal sources</b><p>Choose a system reading or web API field to create a reusable signal.</p>
+            <b>Signal sources</b><p>Choose a system reading, command or web API field to create a reusable signal.</p>
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
@@ -209,7 +244,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources key={generation} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "sources" && <Sources key={generation} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

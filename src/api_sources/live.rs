@@ -121,6 +121,7 @@ impl Live {
                 let mut reading = FieldReading {
                     provider: None,
                     next_run_ms: None,
+                    hardware: false,
                     key: key.clone(),
                     revision: "0".into(),
                     sequence: "0".into(),

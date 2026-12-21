@@ -11,7 +11,7 @@ mod studio;
 pub(crate) use studio::Studio;
 
 pub(crate) const UNAVAILABLE: &str =
-    "Command lighting is unavailable. Disable command layers before resuming lighting.";
+    "Review and approve the commands used by enabled meters, then resume in Studio.";
 
 pub(crate) fn required(doc: &SetupDocument) -> bool {
     doc.required_fields(underglow::meter::FieldProvider::Command)

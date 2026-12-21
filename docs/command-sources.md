@@ -1,11 +1,9 @@
 # Command sources in Underglow Studio
 
 Open **Sources → + Add command** with matching Studio and engine builds.
-Phase 9.4 lets you test, save and approve commands, inspect scheduled readings
-and use selected fields in a setup. Live readings appear in the source panel.
-The keyboard editor supports simulation. Disable command layers before
-resuming other lighting. Live command meters and keyboard activation are
-planned for Phase 9.5.
+Use one local command to drive multiple signals and gradient meters. The
+editor can simulate values offline, show cached readings or request live
+updates. Keyboard output uses the saved setup and approved live sources.
 
 ## Build a disk source
 
@@ -21,13 +19,43 @@ planned for Phase 9.5.
    fields and leaves scheduled runs off. Closing a draft discards its test.
 4. Choose **Allow live runs** and review the native prompt for the program,
    arguments, selected fields, frequency and saved setups. **Show readings**
-   starts demand. Both fields share one invocation. **Hide readings** or
-   leaving the panel lets the five-second lease expire. **Stop live runs**
-   immediately revokes the grant for all clients and clears the values.
-5. **Use field** opens the signal editor. Set a name, unit and range, then
-   **Create signal** or **Add meter**. Simulate 50% on F1–F12 to see F1–F6.
-   Save your setup separately. Saving a setup or opening it never approves
-   or starts a program.
+   requests updates for the panel. Both fields share one invocation. You
+   can skip this step when you only want to simulate readings.
+5. Choose **Use field** beside **Space used**, keep the 0–100% range, pick
+   **F1–F12** and choose **Add meter**. **Create signal** saves the signal
+   in the draft without a layer. Select the signal in Sources to add a meter
+   later or relink a missing command field.
+
+## Preview and activate a meter
+
+1. Choose **Start live preview** above the keyboard. It requests readings
+   from approved commands used by live meters and inspected signals while
+   the editor is visible. Opening a setup only observes cached values.
+   A test result never supplies live pixels. The recorded 44% example lights
+   F1–F5, with Escape and F6–F12 dark. Your actual fill depends on your disk.
+2. Choose **Simulate** and try **50%**. The preview fills six keys.
+   **Live** restores the measured reading. Simulations stay in the editor
+   even if lighting is already running. **Stop live preview** ends preview
+   requests. A fresh cached reading may remain visible with its age.
+3. **Save setup** shows the commands and enabled meters. Saving leaves
+   lighting paused and permissions unchanged. Missing bindings can be saved.
+   To fix one, open its signal in Sources and select **Relink command field**.
+   Check the replacement unit and range before confirming.
+4. Return all signals to **Live**, then **Resume lighting**. Check the
+   programs, intervals and enabled meters. **Review in Sources** takes you
+   to any signal that needs a field or approval. Disabled and unused signals
+   do not require approval. Confirm to start the saved lighting on the 80HE.
+5. Close Studio and the engine continues requesting readings for the keyboard.
+   **Pause lighting** releases RGB and ends keyboard demand. **Hide readings**
+   and **Stop live preview** end the other requests. Preview demand expires
+   after five seconds. Use **Stop live runs** in Sources to immediately revoke
+   permission for all clients and clear that command’s meters. Other sources
+   continue. After reapproval, pause and resume to reconnect those meters.
+
+Keyboard activation is session-only. Restarting the engine leaves a command
+setup paused, even after a crash. Review and approve the source again before
+resuming. A metadata rename preserves permission. A changed program, disk
+identity or invocation, or a failed run, clears it.
 
 A successful reviewed test is required before allowing live runs. If the
 test has expired, choose **Run once** again. Engine restart clears grants.
@@ -169,7 +197,10 @@ cancel all jobs with the second. The third shuts down this temporary engine.
   can request a native review. It cannot accept the dialog or launch a process
   itself. The developer CLI can still review and confirm saved sources.
 - Schema 1 advertises `studio-command-builder-v1`, `command-sources-v1` and
-  `studio-readings-v2`.
+  `studio-readings-v2`. Check `studio-command-activation-v1` before using
+  passive reads or resuming command meters. Set `observe_commands: true`
+  on v2 requests to observe command publications without scheduling work.
+  A command reading with `hardware: true` has active keyboard demand.
   `command-fixtures-v1` identifies recorded data. A v2 request names the
   engine generation and up to 16 distinct system metrics and fields combined.
   Each field key contains `provider` (`command` or `api`), `connection_id`
@@ -182,7 +213,8 @@ cancel all jobs with the second. The third shuts down this temporary engine.
 - Two workers can run at once, including at most one test. Each connection
   has one shared schedule. Starts reserve the next interval even if demand
   expires or a job is cancelled. Hidden previews should stop requesting
-  readings. After five seconds without demand pending work is cancelled.
+  readings. Hardware holds independent demand until pause, release or
+  revocation. Pending work is cancelled once all demand has ended.
   Successful values age out at twice the interval. Missing fields stay
   unavailable. Process or parsing failures clear the batch and require a
   successful new test and live approval.
@@ -291,6 +323,9 @@ fixture must be explicit. Live runs are disabled when `CI` or
 ```sh
 cargo test --locked --bin underglow -- command_sources:: studio_direct_v5
 cargo test --locked --test setup_edits_cli -- studio_command_
+cargo test --locked --test studio_keyboard -- studio_command_keyboard
+cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
+npm --prefix studio test
 cargo test --locked --test disk_command --test managed_connectors --test gradient_meter --test api_sources
 ```
 

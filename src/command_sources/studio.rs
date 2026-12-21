@@ -57,8 +57,44 @@ pub(crate) struct Studio {
 }
 
 impl Studio {
-    pub fn attach(&self, sources: &mut crate::ingress::SharedSources) {
-        self.live.attach(sources);
+    pub fn attach(&self, sources: &mut crate::ingress::SharedSources, hardware: bool) {
+        self.live.attach(sources, hardware);
+    }
+
+    // Called under the setup/source review lock. Validate the entire set
+    // before arming any entry. No workers start until the next engine tick.
+    pub fn arm(&mut self, dir: &Path, doc: &SetupDocument) -> Result<(), Error> {
+        let now = Instant::now();
+        self.expire(now, SystemTime::now());
+        self.refresh(dir, now)?;
+        let mut state = self.live.scheduler();
+        for signal in doc.required_fields(FieldProvider::Command) {
+            if !state.entries.get(&signal.connection_id).is_some_and(|e| {
+                e.approved
+                    && e.source
+                        .fields
+                        .iter()
+                        .any(|f| f.field_id == signal.field_id)
+            }) {
+                return Err(super::UNAVAILABLE.into());
+            }
+        }
+        for signal in doc.required_fields(FieldProvider::Command) {
+            state
+                .entries
+                .get_mut(&signal.connection_id)
+                .unwrap()
+                .hardware = true;
+        }
+        Ok(())
+    }
+
+    pub fn disarm(&self) {
+        let mut state = self.live.scheduler();
+        for e in state.entries.values_mut() {
+            e.hardware = false;
+        }
+        state.expire(Instant::now(), false);
     }
 
     fn stop(&mut self, id: Option<&str>) {
@@ -198,7 +234,7 @@ impl Studio {
         self.live.admit(dir, now);
     }
 
-    pub fn read(&mut self, dir: &Path, keys: &[FieldKey]) -> Vec<FieldReading> {
+    pub fn read(&mut self, dir: &Path, keys: &[FieldKey], observe: bool) -> Vec<FieldReading> {
         let now = Instant::now();
         self.expire(now, SystemTime::now());
         if self.refresh(dir, now).is_err() {
@@ -210,19 +246,26 @@ impl Studio {
                 })
                 .collect();
         }
-        self.demand(dir, keys, now)
+        self.read_fields(dir, keys, now, observe)
     }
 
-    fn demand(&mut self, dir: &Path, keys: &[FieldKey], now: Instant) -> Vec<FieldReading> {
-        {
+    fn read_fields(
+        &mut self,
+        dir: &Path,
+        keys: &[FieldKey],
+        now: Instant,
+        observe: bool,
+    ) -> Vec<FieldReading> {
+        if !observe {
             let mut state = self.live.scheduler();
             for k in keys {
                 if let Some(e) = state.entries.get_mut(&k.connection_id) {
                     e.demand(&k.field_id, now);
                 }
             }
+            drop(state);
+            self.live.admit(dir, now);
         }
-        self.live.admit(dir, now);
         let state = self.live.scheduler();
         keys.iter()
             .map(|k| match state.entries.get(&k.connection_id) {
@@ -343,6 +386,7 @@ impl Studio {
                             "execution_revision": s.execution_revision.to_string(),
                             "fields": s.fields,
                             "approved": e.approved,
+                            "hardware": e.hardware,
                             "interval_seconds":s.interval_seconds,"timeout_seconds":s.timeout_seconds,
                             "format":s.format.kind_name(),
                             "references":references(&s.connection_id),
@@ -595,7 +639,7 @@ impl Studio {
                         field_id: f.field_id.clone(),
                     })
                     .collect::<Vec<_>>();
-                Ok(json!({"fixture":fixture,"fields":self.demand(dir,&keys,now)}))
+                Ok(json!({"fixture":fixture,"fields":self.read_fields(dir,&keys,now,false)}))
             }
             Operation::Cancel { .. } | Operation::Stop { .. } => unreachable!(),
         }

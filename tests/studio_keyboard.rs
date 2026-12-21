@@ -590,3 +590,118 @@ fn studio_api_output_is_guarded_persistent_and_independent_of_the_window() {
     h.wait_frame(h.frames().len() + 1, |rgb| rgb.iter().all(|v| *v == 0));
     h.stop();
 }
+
+#[path = "fixtures/command_sources.rs"]
+mod command_sources;
+
+#[test]
+fn studio_command_keyboard_requires_session_approval_and_runs_without_preview() {
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    let mut h = Harness::new();
+    let dir = h.dir.join("runtime");
+    let mut engine = h.command();
+    engine.env("CI", "1");
+    h.start_with(engine, PROFILE);
+    let store = command_sources::command_store();
+    let path = dir.join("command-sources.json");
+    fs::write(&path, store.to_string()).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let source = &store["sources"][0];
+    let id = source["connection_id"].as_str().unwrap();
+    let call = |action| control::request(&dir, action).unwrap();
+    let inspect = || {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let active = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: active.id,
+            revision: active.revision,
+            library_revision: info.library_revision,
+            command_revision: info.command_revision,
+            source_revision: None,
+        }
+    };
+    let mut doc: Value = serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    doc["schema_version"] = json!(5);
+    doc["signals"][0] = json!({"id":"load","name":"Disk used","source":"command","connection_id":id,
+        "field_id":source["fields"][0]["field_id"],"unit":"%","min_milli":0,"max_milli":100000});
+    // An unused command must not prevent activation or create demand.
+    doc["signals"].as_array_mut().unwrap().push(json!({"id":"unused","name":"Unused","source":"command",
+        "connection_id":"missing","field_id":"missing","unit":"","min_milli":0,"max_milli":100000}));
+    let save = call(Action::StudioSave {
+        expected: inspect(),
+        mode: SaveMode::Create,
+        document: serde_json::from_value(doc).unwrap(),
+    });
+    assert_eq!(save["ok"], true, "{save}");
+    let resume = || {
+        call(Action::StudioResume {
+            expected: inspect(),
+        })
+    };
+    assert_eq!(resume()["reason"], "source_unavailable");
+    let command =
+        |args: &[&str]| h.cli(&[&["control", "command"][..], args].concat())["command"].clone();
+    let confirm = |purpose| {
+        let review = command(&["review", id, purpose]);
+        assert_eq!(review["fixture"], true);
+        command(&["confirm", review["ticket"].as_str().unwrap()])
+    };
+    let test = confirm("test");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while command(&["result", test["job"].as_str().unwrap()])["state"] != "ready" {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(resume()["reason"], "source_unavailable");
+    assert_eq!(confirm("live")["state"], "approved");
+    for revision in [None, Some(0)] {
+        let stale = StudioBase {
+            command_revision: revision,
+            ..inspect()
+        };
+        assert_eq!(
+            call(Action::StudioResume { expected: stale })["reason"],
+            "source_changed"
+        );
+    }
+    assert_eq!(call(Action::Resume)["ok"], false);
+    assert!(h.log().is_empty());
+    let result = resume();
+    assert_eq!(result["status"]["state"], "active", "{result}");
+    // No explicit reading or preview request. SDK column zero is Escape.
+    let written = h.wait_frame(0, |rgb| {
+        rgb.chunks_exact(3)
+            .enumerate()
+            .all(|(col, c)| (c != [0; 3]) == (1..=5).contains(&col))
+    });
+    let preview = call(Action::Preview);
+    assert_eq!(preview["preview"]["meters"]["meter"]["value_milli"], 44000);
+    assert_eq!(
+        serde_json::to_value(written).unwrap(),
+        preview["preview"]["rgb"]
+    );
+    let snapshot: Value =
+        serde_json::from_slice(&fs::read(dir.join("state.json")).unwrap()).unwrap();
+    assert_eq!(snapshot["enabled"], false);
+    assert_eq!(command(&["list"])["sources"][0]["hardware"], true);
+    assert_eq!(
+        call(Action::StudioPause {
+            expected: inspect()
+        })["status"]["state"],
+        "paused"
+    );
+    assert_eq!(command(&["list"])["sources"][0]["hardware"], false);
+    assert_eq!(h.log().lines().last(), Some("close"));
+    assert_eq!(resume()["status"]["state"], "active");
+    command(&["stop", id]);
+    h.wait_frame(h.frames().len() + 1, |rgb| rgb.iter().all(|c| *c == 0));
+    assert_eq!(
+        call(Action::Preview)["preview"]["meters"]["meter"]["health"],
+        "unavailable"
+    );
+    assert_eq!(call(Action::Status)["status"]["state"], "active");
+    h.stop();
+}

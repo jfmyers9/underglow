@@ -6,7 +6,7 @@ import "./studio.css";
 import "./editor.css";
 
 type Details = {
-  command_builder:boolean; api_sources: boolean; api_readings:boolean; api_activation:boolean; api_fixtures: boolean;
+  command_activation:boolean; command_fixtures:boolean; command_builder:boolean; api_sources: boolean; api_readings:boolean; api_activation:boolean; api_fixtures: boolean;
   live_metrics: string[];
   batch: boolean;
   can_save: boolean;
@@ -167,6 +167,8 @@ function App() {
           output={connected ? {
             state: connection.state, error: connection.has_error, brightness: connection.brightness,
             commands: !!connection.studio?.command_builder,
+            commandActivation: !!connection.studio?.command_activation,
+            commandFixtures: !!connection.studio?.command_fixtures,
             apiSources: !!connection.studio?.api_sources, apiReadings:!!connection.studio?.api_readings,apiActivation:!!connection.studio?.api_activation, apiFixtures: !!connection.studio?.api_fixtures,
             commandRevision: connection.studio?.command_revision ?? null,
             setupVersions: connection.studio?.setup_versions ?? [],

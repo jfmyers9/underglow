@@ -129,10 +129,9 @@ inside setups. Sharing rejects command signals, including unused ones.
 
 Removing the final command signal lets Studio select the minimum earlier
 schema. Removing only its layer keeps the field and still requires v5.
-Missing local bindings can be saved for repair. [Reviewed live reads](command-sources.md#review-and-inspect-live-disk-readings)
-are available in Studio’s Sources panel and the paused engine preview. Enabled command meters still
-block Resume.
-Opening, editing and simulating a setup never runs a command.
+Missing local bindings can be saved for repair. Opening a setup only reads
+the command cache. [Start live preview or resume lighting](command-sources.md#preview-and-activate-a-meter)
+to request scheduled runs from approved sources. Simulation stays local.
 
 ### Live readings
 
@@ -209,10 +208,13 @@ records the required source revisions separately in engine state. Engine
 restart verifies those revisions before opening the keyboard. A user pause
 clears the activation record.
 
-For v5 saves pass `--command-revision` from `control studio-info`. Mixed
-API and command setups require both source revisions. The engine checks
-them under one lock before saving. The setup version advertises storage
-support only. It conveys no authority to execute a program.
+For v5 saves pass `--command-revision` from `control studio-info`. For
+Resume check `studio-command-activation-v1` and pass that revision whenever
+an enabled meter uses a command. Mixed setups require both revisions when
+both providers are involved. The engine checks both stores under one lock.
+Every required command field must exist and have a current session grant.
+Plain `control resume` cannot activate command meters. These setups persist
+paused, including mixed setups. No approvals or live readings enter a setup.
 
 Studio checks `setup_versions` and the save and pause features before
 requesting a pause. The engine checks the selected setup and the entire

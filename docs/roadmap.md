@@ -37,9 +37,10 @@ onboard profiles.
   [system dashboard results](studio-phase-7-testing.md) and
   [API dashboard results](studio-phase-8-testing.md).
 - **Command sources.** Studio can build, test and approve a disk preset or a
-  custom program with numeric, line count, table or JSON output. Inspect
-  readings in Sources and simulate linked meters in a v5 draft. Live meter
-  preview and physical command lighting are pending.
+  custom program with numeric, line count, table or JSON output. Use live or
+  simulated readings in a v5 draft and resume approved meters on the keyboard.
+  Preview and keyboard output share a schedule. Restart clears grants and
+  leaves command lighting paused.
   [Command builder](command-sources.md)
 - **MCP setup editing.** Codex can preview changes to a saved system meter
   and save a copy to the Studio library through the local stdio server.

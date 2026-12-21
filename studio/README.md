@@ -6,8 +6,9 @@ output state. The engine owns the library, system readings, API polling and the 
 
 Choose **Sources → + Add command** to configure disk usage or a custom
 program. [Review, test and approve a command](../docs/command-sources.md)
-before requesting live values in the source panel. Command meters support
-simulation in the editor.
+before choosing **Start live preview**. Add a meter for disk usage on F1–F12,
+then save the setup and **Resume lighting**. Closing Studio leaves the engine
+running. A command setup reopens paused after engine restart.
 
 ## Run from the repository root
 
@@ -182,7 +183,7 @@ window checks every two seconds, drops stale readings on failure and reconnects
 automatically. A pre-Studio engine can supply basic status with an upgrade
 notice. A protocol mismatch requires matching client and engine builds.
 
-The read-only `live_samples` host command polls at most twice a second
+The `live_samples` host command polls at most twice a second
 while the editor is visible. Studio requests readings for visible source cards,
 the selected live monitor and enabled live meters. The engine reads CPU
 every second, RAM every two seconds and both battery fields together every

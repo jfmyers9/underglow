@@ -88,6 +88,9 @@ pub enum Action {
         generation: String,
         metrics: Vec<Metric>,
         fields: Vec<command::Key>,
+        /// The editor can display a cached command value without renewing its lease.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        observe_commands: bool,
     },
     Api {
         generation: String,

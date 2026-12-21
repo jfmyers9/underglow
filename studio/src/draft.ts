@@ -37,7 +37,7 @@ export type Edit =
   | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
   | { kind: "save"; commandRevision?:string; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
-  | { kind: "resume" | "pause"; sourceRevision?:string; expected: Origin }
+  | { kind: "resume" | "pause"; commandRevision?:string; sourceRevision?:string; expected: Origin }
   | { kind: "start" }
   | { kind: "rename"; name: string }
   | { kind: "add"; signal: string; keys: string[] }
@@ -45,7 +45,7 @@ export type Edit =
   | { kind: "signal"; id: string; changes: Partial<Omit<Signal, "id">> }
   | { kind: "simulate"; id: string; value_bp: number | null }
   | {kind:"weather-dashboard";connection_id:string;fields:{field_id:string;unit:string;example:number|null}[]}
-  | {kind:"relink-field";id:string;key:FieldKey}
+  | {kind:"relink-field"|"relink-command-field";id:string;key:FieldKey}
   | {kind:"create-field"|"create-command-field";key:FieldKey;settings:FieldSettings;destination:Destination}
   | {kind:"update-field";id:string;settings:FieldSettings}
   | {kind:"simulate-field";id:string;value_milli:number|null}
@@ -110,7 +110,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             return;
           case "pause": case "resume":
             setLoading(true);
-            await invoke(edit.kind + "_lighting", { generation, expected: edit.expected, sourceRevision:edit.sourceRevision??null });
+            await invoke(edit.kind + "_lighting", { generation, expected: edit.expected, commandRevision:edit.commandRevision??null, sourceRevision:edit.sourceRevision??null });
             return;
           case "load":
             setLoading(true);

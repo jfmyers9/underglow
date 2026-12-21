@@ -127,7 +127,7 @@ export function Inspector({ draft, layer, edit, sources }: {
         onChange={e => e.currentTarget.value ? change({ kind:"bind", signal: e.currentTarget.value }) : sources(true)}>
         {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}{s.name !== labels[s.metric] && " · " + labels[s.metric]}</option>)}
         {draft.api_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Web API</option>)}
-        {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command (offline)</option>)}
+        {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command</option>)}
         <option value="">＋ New signal…</option>
       </select>
       {signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}

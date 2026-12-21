@@ -31,6 +31,8 @@ struct Details {
     live_metrics: Vec<Metric>,
     batch: bool,
     command_builder: bool,
+    command_activation: bool,
+    command_fixtures: bool,
     api_sources: bool,
     api_readings: bool,
     api_activation: bool,
@@ -64,6 +66,16 @@ impl From<Result<Discovery, ControlError>> for Connection {
                     Box::new(Details {
                         api_activation: info.features.iter().any(|f| f == control::api::ACTIVATION),
                         api_readings: info.features.iter().any(|f| f == control::api::READINGS),
+                        command_activation: [
+                            control::command::ACTIVATION,
+                            control::command::READINGS,
+                        ]
+                        .iter()
+                        .all(|feature| info.features.iter().any(|f| f == feature)),
+                        command_fixtures: info
+                            .features
+                            .iter()
+                            .any(|f| f == control::command::FIXTURES),
                         command_builder: info
                             .features
                             .iter()
@@ -110,14 +122,15 @@ async fn live_samples(
     smoke: tauri::State<'_, SmokeTest>,
     editor: tauri::State<'_, std::sync::Mutex<preview::Editor>>,
     generation: String,
-    fields: Vec<control::api::FieldKey>,
+    fields: Vec<control::command::Key>,
+    observe_commands: bool,
     metrics: Vec<Metric>,
     legacy: bool,
 ) -> Result<control::SampleBatch, ()> {
     if fields.is_empty() {
         control::requested_metrics(&metrics).map_err(|_| ())?;
     } else {
-        control::api::validate_keys(&metrics, &fields).map_err(|_| ())?;
+        control::command::validate_keys(&metrics, &fields).map_err(|_| ())?;
         if legacy || !editor.lock().map_err(|_| ())?.accepts(&fields) {
             return Err(());
         }
@@ -125,8 +138,22 @@ async fn live_samples(
     let start = std::time::Instant::now();
     let mut batch = tauri::async_runtime::spawn_blocking(move || {
         let dir = control::state_dir().map_err(|_| ())?;
-        if !fields.is_empty() {
-            control::api::readings(&dir, &generation, &metrics, &fields).map_err(|_| ())
+        if fields
+            .iter()
+            .any(|k| k.provider == underglow::meter::FieldProvider::Command)
+        {
+            control::command::studio_readings(
+                &dir,
+                &generation,
+                &metrics,
+                &fields,
+                observe_commands,
+            )
+            .map_err(|_| ())
+        } else if !fields.is_empty() {
+            // Keep API-only drafts compatible with v1 engines.
+            let keys: Vec<_> = fields.iter().map(control::command::Key::field).collect();
+            control::api::readings(&dir, &generation, &metrics, &keys).map_err(|_| ())
         } else if legacy {
             if metrics != [Metric::CpuUsage] {
                 return Err(());

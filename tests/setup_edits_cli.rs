@@ -1468,11 +1468,7 @@ fn studio_command_reviews_live_demand_and_emergency_stop_are_session_scoped() {
     for feature in [command::FEATURE, command::READINGS, command::FIXTURES] {
         assert!(info.features.iter().any(|v| v == feature));
     }
-    assert!(
-        !info
-            .features
-            .contains(&"studio-command-activation-v1".to_string())
-    );
+    assert!(info.features.iter().any(|f| f == command::ACTIVATION));
     let generation = &info.generation;
     let call = |h: &Harness, args: &[&str], ok| {
         h.call(&[&["command"][..], args].concat(), None, ok)["command"].clone()
@@ -1534,6 +1530,9 @@ fn studio_command_reviews_live_demand_and_emergency_stop_are_session_scoped() {
     let preview =
         |h: &Harness| h.call(&["preview"], None, true)["preview"]["meters"]["meter"].clone();
     assert_eq!(preview(&h)["health"], "unavailable");
+    let observed = command::studio_readings(&dir, generation, &[], &keys, true).unwrap();
+    assert_eq!(observed.fields[2].reason.as_deref(), Some("waiting"));
+    assert_eq!(observed.fields[2].sequence, "0");
     assert!(command::readings(&dir, "old", &[], &keys).is_err());
     let mut unknown = key(0);
     unknown.field_id = "missing".into();
