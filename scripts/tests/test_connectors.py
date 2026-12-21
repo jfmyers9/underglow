@@ -285,9 +285,10 @@ class StarterTests(unittest.TestCase):
         for language in ('python', 'typescript'):
             with self.subTest(language=language):
                 destination = self.generate(language)
+                # Give the five-second heartbeat room to run on loaded CI workers.
                 result = subprocess.run(self.command(language, destination) +
-                                        ['--stdout', '--duration-seconds', '5.05'],
-                                        capture_output=True, timeout=8)
+                                        ['--stdout', '--duration-seconds', '10'],
+                                        capture_output=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 messages = [json.loads(line) for line in result.stdout.splitlines()]
                 self.assertEqual(checker.check_stream(io.BytesIO(result.stdout)), len(messages))

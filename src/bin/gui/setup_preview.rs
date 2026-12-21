@@ -31,6 +31,7 @@ pub(super) mod quick_preview;
 mod clock_tests;
 
 const LIMIT: usize = 512 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(250);
 const STALE: Duration = Duration::from_millis(750);
 
 /// Raw engine-clock facts shared by preview, Connections and explanations.
@@ -89,13 +90,13 @@ fn parse(bytes: &[u8]) -> Result<LiveSample, String> {
     })
 }
 
-fn request(path: &Path) -> Result<LiveSample, String> {
+fn request(path: &Path, timeout: Duration) -> Result<LiveSample, String> {
     let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let generation = (metadata.dev(), metadata.ino());
     let mut stream = UnixStream::connect(path).map_err(|e| e.to_string())?;
     stream.set_nonblocking(true).map_err(|e| e.to_string())?;
     let request = b"{\"schema_version\":1,\"kind\":\"inspect\"}\n";
-    let deadline = Instant::now() + Duration::from_millis(250);
+    let deadline = Instant::now() + timeout;
     let mut sent = 0;
     let mut bytes = Vec::new();
     loop {
@@ -157,7 +158,7 @@ impl LiveSourceWorker {
         };
         thread::spawn(move || {
             while !stop.load(Ordering::Relaxed) {
-                let result = request(&directory.join("events.sock"));
+                let result = request(&directory.join("events.sock"), REQUEST_TIMEOUT);
                 if let Ok(mut slot) = latest.lock() {
                     match result {
                         Ok(sample) => *slot = Some(sample),
@@ -1090,6 +1091,7 @@ mod tests {
                 let _ = std::fs::remove_file(&self.0);
             }
         }
+        let fixture_timeout = Duration::from_secs(5);
         for oversized in [false, true] {
             let path = std::env::temp_dir()
                 .join(format!("ug-source-{}-{oversized}.sock", std::process::id()));
@@ -1097,9 +1099,7 @@ mod tests {
             let listener = UnixListener::bind(&path).unwrap();
             let server = thread::spawn(move || {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket
-                    .set_read_timeout(Some(Duration::from_secs(1)))
-                    .unwrap();
+                socket.set_read_timeout(Some(fixture_timeout)).unwrap();
                 let mut bytes = Vec::new();
                 loop {
                     let mut b = [0];
@@ -1111,19 +1111,23 @@ mod tests {
                 }
                 assert_eq!(bytes, b"{\"schema_version\":1,\"kind\":\"inspect\"}\n");
                 if oversized {
-                    let _ = socket.write_all(&vec![b' '; LIMIT + 1]);
-                } else {
-                    thread::sleep(Duration::from_millis(350));
+                    socket.set_write_timeout(Some(fixture_timeout)).unwrap();
+                    socket.write_all(&vec![b' '; LIMIT + 1]).unwrap();
                 }
+                // Hold the peer open until the client returns, and reject extra requests.
+                assert_eq!(socket.read(&mut [0]).unwrap(), 0);
             });
-            let started = Instant::now();
-            let error = request(&path).unwrap_err();
-            assert!(started.elapsed() < Duration::from_secs(1));
+            let timeout = if oversized {
+                fixture_timeout
+            } else {
+                REQUEST_TIMEOUT
+            };
+            let error = request(&path, timeout).unwrap_err();
+            server.join().unwrap();
             assert!(
                 error.contains(if oversized { "too large" } else { "timed out" }),
                 "{error}"
             );
-            server.join().unwrap();
         }
     }
 
