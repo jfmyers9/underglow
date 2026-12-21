@@ -1,36 +1,14 @@
 use serde_json::Value;
 use std::env;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-/// Process-wide cap: switching profiles cannot accumulate unbounded detached jobs.
-/// There is deliberately no queue; a saturated source retries admission next tick.
-const MAX_BACKGROUND_POLLS: usize = 4;
-
-#[derive(Debug)]
-struct WorkerBudget {
-    active: AtomicUsize,
-    limit: usize,
-}
-
-impl WorkerBudget {
-    fn reserve(self: &Arc<Self>) -> Option<WorkerPermit> {
-        self.active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
-                (active < self.limit).then_some(active + 1)
-            })
-            .ok()?;
-        Some(WorkerPermit(self.clone()))
-    }
-}
-
-struct WorkerPermit(Arc<WorkerBudget>);
-impl Drop for WorkerPermit {
-    fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::SeqCst);
-    }
-}
+#[cfg(test)]
+use crate::http_workers::MAX_BACKGROUND_POLLS;
+use crate::http_workers::{self, WorkerBudget};
 
 /// Construction is inert. Only try_start (called from a live tick) spawns work.
 /// Cancellation never joins a worker: an existing bounded request may finish,
@@ -44,18 +22,10 @@ pub struct BackgroundPoll<T> {
 
 impl<T> Default for BackgroundPoll<T> {
     fn default() -> Self {
-        static BUDGET: OnceLock<Arc<WorkerBudget>> = OnceLock::new();
         Self {
             receiver: None,
             cancelled: Arc::new(AtomicBool::new(false)),
-            budget: BUDGET
-                .get_or_init(|| {
-                    Arc::new(WorkerBudget {
-                        active: AtomicUsize::new(0),
-                        limit: MAX_BACKGROUND_POLLS,
-                    })
-                })
-                .clone(),
+            budget: http_workers::shared(),
         }
     }
 }

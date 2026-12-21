@@ -23,10 +23,12 @@ use std::time::Duration;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const SIGNAL_SCHEMA_VERSION: u32 = 2;
 pub const SYSTEM_METRICS_SCHEMA_VERSION: u32 = 3;
-pub const SUPPORTED_VERSIONS: [u32; 3] = [
+pub const API_SCHEMA_VERSION: u32 = 4;
+pub const SUPPORTED_VERSIONS: [u32; 4] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
+    API_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -36,27 +38,127 @@ pub const MAX_GROUPS: usize = 64;
 pub const MAX_KEYS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "SetupWire", into = "SetupWire")]
 pub struct SetupDocument {
     pub schema_version: u32,
-    /// Optimistic editing version; handwritten documents begin at zero.
-    #[serde(default)]
     pub revision: u64,
-    /// Stable identity, independent of the editable display name or file path.
     pub id: String,
     pub name: String,
-    /// Setup-local definitions, never observations or simulated values.
+    pub signals: Vec<SignalDefinition>,
+    pub api_signals: Vec<crate::meter::FieldSignal>,
+    /// Bottom to top. Higher layers blend over lower layers.
+    pub layers: Vec<Layer>,
+    pub groups: BTreeMap<String, Vec<String>>,
+}
+
+// Keep one strict "signals" array on disk. No endpoint, selector or authorization
+// belongs to a portable setup. Older system-only clients retain their exact shape.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetupWire {
+    schema_version: u32,
+    #[serde(default)]
+    revision: u64,
+    id: String,
+    name: String,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "parse_signals"
     )]
-    pub signals: Vec<SignalDefinition>,
-    /// Bottom to top; order, not the ID or name, determines visual precedence.
-    pub layers: Vec<Layer>,
-    /// Flat reusable key groups. References and physical key names are distinct.
+    signals: Vec<WireSignal>,
+    layers: Vec<Layer>,
     #[serde(default)]
-    pub groups: BTreeMap<String, Vec<String>>,
+    groups: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WireSignal {
+    System(SignalDefinition),
+    Api(ApiDefinition),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ApiSource {
+    Api,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiDefinition {
+    id: String,
+    name: String,
+    source: ApiSource,
+    connection_id: String,
+    field_id: String,
+    unit: String,
+    min_milli: i64,
+    max_milli: i64,
+}
+
+impl TryFrom<SetupWire> for SetupDocument {
+    type Error = &'static str;
+    fn try_from(w: SetupWire) -> Result<Self, Self::Error> {
+        use crate::meter::{FieldSignal, Milli, NumericRange};
+        let mut signals = vec![];
+        let mut api_signals = vec![];
+        for item in w.signals {
+            match item {
+                WireSignal::System(s) => signals.push(s),
+                WireSignal::Api(s) => api_signals.push(FieldSignal {
+                    id: s.id,
+                    name: s.name,
+                    connection_id: s.connection_id,
+                    field_id: s.field_id,
+                    unit: s.unit,
+                    range: NumericRange::new(Milli::new(s.min_milli)?, Milli::new(s.max_milli)?)?,
+                }),
+            }
+        }
+        Ok(Self {
+            schema_version: w.schema_version,
+            revision: w.revision,
+            id: w.id,
+            name: w.name,
+            signals,
+            api_signals,
+            layers: w.layers,
+            groups: w.groups,
+        })
+    }
+}
+
+impl From<SetupDocument> for SetupWire {
+    fn from(doc: SetupDocument) -> Self {
+        let signals = doc
+            .signals
+            .into_iter()
+            .map(WireSignal::System)
+            .chain(doc.api_signals.into_iter().map(|s| {
+                WireSignal::Api(ApiDefinition {
+                    id: s.id,
+                    name: s.name,
+                    source: ApiSource::Api,
+                    connection_id: s.connection_id,
+                    field_id: s.field_id,
+                    unit: s.unit,
+                    min_milli: s.range.min().get(),
+                    max_milli: s.range.max().get(),
+                })
+            }))
+            .collect();
+        Self {
+            schema_version: doc.schema_version,
+            revision: doc.revision,
+            id: doc.id,
+            name: doc.name,
+            signals,
+            layers: doc.layers,
+            groups: doc.groups,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,10 +254,8 @@ impl Metric {
 }
 
 // An explicit empty array must not silently introduce a new field in v1.
-fn parse_signals<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<Vec<SignalDefinition>, D::Error> {
-    let signals = Vec::<SignalDefinition>::deserialize(de)?;
+fn parse_signals<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Vec<WireSignal>, D::Error> {
+    let signals = Vec::<WireSignal>::deserialize(de)?;
     if signals.is_empty() {
         return Err(serde::de::Error::custom(
             "omit signals for a setup without numeric signals",
@@ -413,6 +513,9 @@ fn validate_keys(keys: &[String]) -> Result<(), String> {
 impl SetupDocument {
     /// Include unused definitions. Older readers deserialize the entire document.
     pub fn minimum_schema_version(&self) -> u32 {
+        if !self.api_signals.is_empty() {
+            return API_SCHEMA_VERSION;
+        }
         self.signals
             .iter()
             .map(|s| s.metric.minimum_schema_version())
@@ -435,7 +538,7 @@ impl SetupDocument {
     ) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2 or 3",
+                "unsupported setup schema_version {}; expected 1, 2, 3 or 4",
                 self.schema_version
             ));
         }
@@ -446,7 +549,7 @@ impl SetupDocument {
                 self.schema_version
             ));
         }
-        if self.signals.len() + fields.len() > MAX_SIGNALS {
+        if self.signals.len() + self.api_signals.len() + fields.len() > MAX_SIGNALS {
             return Err("at most 16 signals are supported".into());
         }
         let mut signals = BTreeSet::new();
@@ -472,7 +575,7 @@ impl SetupDocument {
                 ));
             }
         }
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in self.api_signals.iter().chain(fields).enumerate() {
             if !token(&field.id)
                 || !signals.insert(&field.id)
                 || !label(&field.name)

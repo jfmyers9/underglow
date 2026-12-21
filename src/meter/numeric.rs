@@ -103,6 +103,12 @@ pub struct NumericRange {
 }
 
 impl NumericRange {
+    pub fn min(self) -> Milli {
+        self.min
+    }
+    pub fn max(self) -> Milli {
+        self.max
+    }
     pub fn new(min: Milli, max: Milli) -> Result<Self, &'static str> {
         if min >= max {
             return Err("minimum must be less than maximum after rounding");

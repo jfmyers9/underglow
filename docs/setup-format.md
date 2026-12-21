@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v3)
+# Canonical lighting setup format (v1–v4)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -33,8 +33,9 @@ control protocol all remain at v1.
 | 1 | No signals. Omit the `signals` field. | [Layer setup](../examples/layer-setup.toml) |
 | 2 | CPU signals only | [CPU meter](../examples/cpu-meter.json) |
 | 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
+| 4 | At least one API field, optionally mixed with system signals | [Development harness](api-sources.md) |
 
-Versions 2 and 3 accept 1–16 signals. Each has a unique stable `id`, a
+Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
 One basis point is 0.01%.
 
@@ -86,6 +87,29 @@ For a separate one-key charging meter, charging lights the key in the high
 color. Both off and unknown leave the lower layer visible. Inspect
 `health` and `value_bp` to distinguish a ready zero from a missing reading.
 A level below 25% also fills no arrows. Use more keys for finer steps.
+
+### API signals in v4
+
+The same `signals` array can contain up to 16 definitions in total. System
+entries keep their earlier shape. An API entry looks like this, with
+illustrative IDs.
+
+```json
+{"id":"outside","name":"Outside temperature","source":"api",
+ "connection_id":"api-berlin","field_id":"field-temperature",
+ "unit":"°C","min_milli":-10000,"max_milli":30000}
+```
+
+Use the generated local IDs. The signed bounds are thousandths of the
+display unit, within ±1,000,000,000 whole units. The lower bound must be
+strictly smaller. Units are labels of up to 32 UTF-8 bytes. An empty label
+is valid. A field can drive different signals with different bounds.
+The setup contains no endpoint, query, JSON path, approval or readings.
+
+The Phase 8.2 [development harness](api-sources.md) can resolve v4 fields.
+The current Studio editor advertises versions 1–3. The engine keeps setups
+with enabled API meters paused until source-aware activation is available.
+The v1 sharing restriction still applies.
 
 ### Live readings
 
@@ -164,12 +188,15 @@ snapshots next to `state.json`, including when running in simulation.
 | v1 → v2 | `state.before-signals.json` |
 | v2 → v3 | `state.before-system-metrics.json` |
 | v1 → v3 | Both files contain the same previous v1 state |
+| v3 → v4 | `state.before-api-signals.json` |
+| v1 or v2 → v4 | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
 
-To roll back, pause lighting, stop the engine and ensure a service will not
+To roll back, disable API updates and preserve the private `api-sources.json`
+separately. Pause lighting, stop the engine and ensure a service will not
 restart it. Preserve the newer `state.json` separately. Copy the appropriate
 pre-upgrade snapshot to `state.json` with private permissions (0600), leaving
 the original backup and `connections.json` intact. Start the older engine

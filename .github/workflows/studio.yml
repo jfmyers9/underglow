@@ -1,9 +1,9 @@
 name: Underglow Studio
 on:
   push:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   pull_request:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/matrix_pi.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,9 +36,9 @@ jobs:
       - run: cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
       - run: cargo clippy --locked --manifest-path studio/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --lib -- layer_runtime::tests::metric meter::numeric control::tests
-      - run: cargo test --locked --bin underglow -- cpu::tests monitor::tests memory::tests battery:: studio_direct_v3 studio_dashboard_control studio_weather_ frame_deadlines
+      - run: cargo test --locked --bin underglow -- cpu::tests monitor::tests memory::tests battery:: studio_direct_v api_sources:: studio_dashboard_control studio_weather_ frame_deadlines
       - run: cargo test --locked --test setup_edits_cli --test matrix_pi studio_
-      - run: cargo test --locked --test gradient_meter
+      - run: cargo test --locked --test gradient_meter --test api_sources
 
   package-smoke:
     # Temporary local-test packages only. No credentials, uploads or hardware.

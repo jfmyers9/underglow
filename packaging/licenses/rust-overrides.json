@@ -620,6 +620,17 @@
       "selected_license": "MIT",
       "upstream_files": []
     },
+    "deranged@0.5.9": {
+      "crate_sha256": "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-Apache": "edd65bdd88957a205c47d53fa499eed8865a70320f0f03f6391668cb304ea376",
+        "LICENSE-MIT": "231c837c45eb53f108fb48929e488965bc4fcc14e9ea21d35f50e6b99d98685b"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
     "dispatch2@0.3.1": {
       "commit_evidence": "Registry archive .cargo_vcs_info.json git.sha1",
       "crate_sha256": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38",
@@ -1309,6 +1320,28 @@
       "selected_license": "MIT",
       "upstream_files": []
     },
+    "httparse@1.10.1": {
+      "crate_sha256": "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "LICENSE-MIT": "391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
+    "httpdate@1.0.3": {
+      "crate_sha256": "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-APACHE": "4d10fe5f3aa176b05b229a248866bad70b834c173f1252a814ff4748d8a13837",
+        "LICENSE-MIT": "934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
     "icu_collections@2.2.0": {
       "crate_sha256": "2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c",
       "declared_license": "Unicode-3.0",
@@ -1735,6 +1768,17 @@
       "required_files": {
         "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
         "LICENSE-MIT": "ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
+    "num-conv@0.2.2": {
+      "crate_sha256": "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "LICENSE-MIT": "e2e245f2b566d0bfafb0f6a04c16b82d710c4e6e7d799e39bb4ef6e541b85b98"
       },
       "selected_license": "MIT",
       "upstream_files": []
@@ -2245,6 +2289,17 @@
         "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
       },
       "selected_license": "Unicode-3.0",
+      "upstream_files": []
+    },
+    "powerfmt@0.2.1": {
+      "crate_sha256": "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-Apache": "155420c6403d4e0fca34105e3c03fdd6939b64c393c7ec6f95f5b72c5474eab0",
+        "LICENSE-MIT": "070dbc7dda03a29296f2d58bdb9b7331af90f2abc9f31df22875d1eabaf29852"
+      },
+      "selected_license": "MIT",
       "upstream_files": []
     },
     "proc-macro2@1.0.103": {
@@ -2798,6 +2853,28 @@
       "required_files": {
         "LICENSE": "20c097d0de27e2adc179140a3d542091951a030699c7e1c78655f2a2d08d4e3e",
         "tests/COPYRIGHT": "c6d1d56bb6e2fe4f0aed4aa8553261dd65247db6db50c87c9e9f3fbe095e2202"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
+    "time-core@0.1.9": {
+      "crate_sha256": "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "LICENSE-MIT": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
+      },
+      "selected_license": "MIT",
+      "upstream_files": []
+    },
+    "time@0.3.55": {
+      "crate_sha256": "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134",
+      "declared_license": "MIT OR Apache-2.0",
+      "policy_kind": "verbatim-license-text",
+      "required_files": {
+        "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "LICENSE-MIT": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
       },
       "selected_license": "MIT",
       "upstream_files": []

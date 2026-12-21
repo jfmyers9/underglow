@@ -414,6 +414,7 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
     for (version, name) in [
         (SIGNAL_SCHEMA_VERSION, "before-signals"),
         (SYSTEM_METRICS_SCHEMA_VERSION, "before-system-metrics"),
+        (underglow::setup::API_SCHEMA_VERSION, "before-api-signals"),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -458,7 +459,24 @@ fn publish_backup(dir: &Path, name: &str, bytes: &str) -> ProgramResult {
     result
 }
 
+// Hardware activation needs the source-revision handshake. Until it is
+// negotiated, a stored v4 document is inspectable but cannot authorize I/O.
+fn needs_api(config: &AppConfig) -> bool {
+    config.setup.as_ref().is_some_and(|doc| {
+        doc.layers.iter().any(|layer| {
+            let underglow::setup::Renderer::GradientMeter { signal_id, .. } = &layer.renderer
+            else {
+                return false;
+            };
+            layer.enabled && doc.api_signals.iter().any(|s| s.id == *signal_id)
+        })
+    })
+}
+
 fn save(dir: &Path, state: &Saved) -> ProgramResult {
+    if state.enabled && needs_api(&toml::from_str(&state.config)?) {
+        return Err("Pause lighting. API meters require source-aware activation.".into());
+    }
     if let Some(library) = &state.setup_library {
         library.validate()?;
     }
@@ -737,7 +755,12 @@ impl Runtime {
         }
         Ok(StudioInfo {
             generation: generation.into(),
-            setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
+            // Enable v4 discovery when Studio can negotiate API revisions.
+            setup_versions: vec![
+                SCHEMA_VERSION,
+                SIGNAL_SCHEMA_VERSION,
+                SYSTEM_METRICS_SCHEMA_VERSION,
+            ],
             supported_metrics: control::LIVE_METRICS.to_vec(),
             features,
             active_setup: self.config.setup.as_ref().map(|setup| ActiveSetup {
@@ -1544,7 +1567,11 @@ pub fn run(
     let config = validate(&saved.config)?;
     initialize_library(&mut saved)?;
     // Never automatically rerun a command after service/process restart.
-    if options.paused || crate::sdk::hardware_disabled() || config.runs_commands() {
+    if options.paused
+        || crate::sdk::hardware_disabled()
+        || config.runs_commands()
+        || needs_api(&config)
+    {
         saved.enabled = false;
     }
     let path = dir.join("control.sock");
@@ -2077,6 +2104,52 @@ mod tests {
         assert!(!runtime.saved.enabled);
         assert!(runtime.active.is_none() && runtime.connectors.is_none());
         assert_eq!(runtime.sources.observe(0).unwrap().snapshot, before_sources);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn studio_direct_v4_upgrade_includes_inactive_entries_and_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("ug-v4-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut old = runtime(
+            include_str!("../examples/layers-profile.toml").into(),
+            dir.clone(),
+        )
+        .saved;
+        save(&dir, &old).unwrap();
+        let prior = fs::read(dir.join("state.json")).unwrap();
+        let (mut doc, fields) = dashboard::weather::mixed();
+        doc.api_signals = fields;
+        doc.schema_version = 4;
+        let mut next = old.clone();
+        next.setup_library
+            .as_mut()
+            .unwrap()
+            .documents
+            .push(doc.clone());
+        let backup = dir.join("state.before-api-signals.json");
+        fs::create_dir(&backup).unwrap();
+        assert!(save(&dir, &next).is_err());
+        assert_eq!(fs::read(dir.join("state.json")).unwrap(), prior);
+        fs::remove_dir(&backup).unwrap();
+        next.enabled = true;
+        assert!(save(&dir, &next).is_err());
+        next.enabled = false;
+        save(&dir, &next).unwrap();
+        for name in ["signals", "system-metrics", "api-signals"] {
+            let path = dir.join(format!("state.before-{name}.json"));
+            assert_eq!(fs::read(&path).unwrap(), prior);
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let reopened: Saved =
+            serde_json::from_slice(&fs::read(dir.join("state.json")).unwrap()).unwrap();
+        assert_eq!(reopened.setup_library.unwrap().get(&doc.id).unwrap(), &doc);
+        old.enabled = true;
+        old.config = toml::to_string(&std::collections::BTreeMap::from([("setup", &doc)])).unwrap();
+        assert!(save(&dir, &old).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

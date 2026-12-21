@@ -145,6 +145,9 @@ pub fn load(
     let section = if active { "setup" } else { "library" };
     let doc: SetupDocument = serde_json::from_value(reply[section]["document"].take())
         .map_err(|_| "This setup requires a newer Studio version.")?;
+    if !doc.api_signals.is_empty() {
+        return Err("This setup requires a Studio version with API editing.".into());
+    }
     if doc.id != id
         || (active && doc.revision.to_string() != before.revision)
         || (!active && reply["library"]["revision"] != before.guard()?.library_revision)
@@ -209,6 +212,7 @@ fn blank() -> SetupDocument {
         name: "Untitled setup".into(),
         layers: vec![],
         signals: vec![],
+        api_signals: vec![],
         groups: Default::default(),
     }
 }

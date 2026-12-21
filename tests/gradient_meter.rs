@@ -787,3 +787,56 @@ mod numeric {
         assert!(CompiledSetup::compile_with_fields(&doc, &fields).is_err());
     }
 }
+
+#[test]
+fn v4_has_local_bindings_only_and_compiles_like_the_in_memory_meter() {
+    let (mut doc, fields) = dashboard::weather::mixed();
+    doc.api_signals = fields;
+    doc.schema_version = doc.minimum_schema_version();
+    assert_eq!(doc.schema_version, 4);
+    let wire = serde_json::to_value(&doc).unwrap();
+    assert_eq!(
+        wire["signals"][1],
+        json!({"id":"temperature","name":"temperature","source":"api","connection_id":"berlin","field_id":"temperature_2m","unit":"°C","min_milli":-10000,"max_milli":30000})
+    );
+    assert_eq!(wire["signals"][0]["metric"], "cpu.usage");
+    assert!(wire.get("api_signals").is_none());
+    assert_eq!(
+        serde_json::from_value::<SetupDocument>(wire.clone()).unwrap(),
+        doc
+    );
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+    assert!(export_document(&doc, Format::Json).is_err());
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    let provider = dashboard::weather::Provider::new([-3500, 95000, 0]);
+    runtime.set_readings(Default::default(), |id| provider.read(id));
+    assert_eq!(runtime.meter_reading("temperature").unwrap().lit_count, 1);
+    for (key, value) in [
+        ("source", json!("system")),
+        ("metric", json!("cpu.usage")),
+        ("min_bp", json!(0)),
+        ("endpoint", json!("https://example.org")),
+        ("path", json!([])),
+        ("approved", json!(true)),
+        ("max_milli", json!(-10000)),
+        ("min_milli", json!(-1000000000001_i64)),
+        ("id", json!("load")),
+    ] {
+        let mut bad = wire.clone();
+        bad["signals"][1][key] = value;
+        assert!(
+            serde_json::from_value::<SetupDocument>(bad)
+                .map_or(true, |doc| doc.validate().is_err()),
+            "{key}"
+        );
+    }
+    doc.layers.clear();
+    assert_eq!(doc.minimum_schema_version(), 4);
+    doc.api_signals.clear();
+    assert_eq!(doc.minimum_schema_version(), 2);
+    doc.signals.clear();
+    assert_eq!(doc.minimum_schema_version(), 1);
+}

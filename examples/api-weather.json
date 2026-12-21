@@ -1,0 +1,30 @@
+{
+  "name": "Berlin weather",
+  "operation_id": "berlin-weather-1",
+  "request": {
+    "endpoint": "https://api.open-meteo.com/v1/forecast",
+    "query": [
+      ["latitude", "52.52"],
+      ["longitude", "13.41"],
+      ["current", "temperature_2m,relative_humidity_2m,precipitation"],
+      ["timezone", "UTC"]
+    ],
+    "auth": "none",
+    "weather": true,
+    "interval_seconds": 900
+  },
+  "fields": [
+    {
+      "path": [{"key":"current"}, {"key":"temperature_2m"}],
+      "unit": {"path":[{"key":"current_units"}, {"key":"temperature_2m"}], "expected":"°C"}
+    },
+    {
+      "path": [{"key":"current"}, {"key":"relative_humidity_2m"}],
+      "unit": {"path":[{"key":"current_units"}, {"key":"relative_humidity_2m"}], "expected":"%"}
+    },
+    {
+      "path": [{"key":"current"}, {"key":"precipitation"}],
+      "unit": {"path":[{"key":"current_units"}, {"key":"precipitation"}], "expected":"mm"}
+    }
+  ]
+}

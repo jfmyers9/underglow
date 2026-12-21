@@ -1,0 +1,325 @@
+use super::*;
+use fields::Segment::{Index, Key};
+use scheduler::Scheduler;
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::{Instant, SystemTime},
+};
+use store::{Draft, Edit, Store};
+use transport::ApiTransport;
+use underglow::meter::{FieldSample, Milli};
+
+const SERIES: &[u8] = include_bytes!("../../tests/fixtures/api-series.json");
+pub(super) fn draft() -> Draft {
+    serde_json::from_str(include_str!("../../examples/api-series.json")).unwrap()
+}
+fn series() -> Document {
+    Document::parse(SERIES).unwrap()
+}
+fn ready(m: i64) -> FieldSample {
+    FieldSample::Ready(Milli::new(m).unwrap())
+}
+fn select(path: serde_json::Value) -> Selection {
+    Selection {
+        path: serde_json::from_value(path).unwrap(),
+        unit: None,
+    }
+}
+
+#[test]
+fn literal_paths_preserve_array_indices_numbers_and_unicode() {
+    use serde_json::json;
+    let doc=Document::parse(r#"{"a.b/~":[{},{"": {"0":{"雪":-0.0005}}}],"code":"private-canary","api_key":{"secret":987654},"token":123456,"other":1e999}"#.as_bytes()).unwrap();
+    let s = select(json!([{"key":"a.b/~"},{"index":1},{"key":""},{"key":"0"},{"key":"雪"}]));
+    assert_eq!(doc.sample(&s, false), ready(-1));
+    let mut wrong = s.clone();
+    wrong.path[3] = Index { index: 0 };
+    assert!(matches!(
+        doc.sample(&wrong, false),
+        FieldSample::Unavailable(_)
+    ));
+    wrong.path[1] = Key { key: "1".into() };
+    assert!(matches!(
+        doc.sample(&wrong, false),
+        FieldSample::Unavailable(_)
+    ));
+    let view = doc.preview().to_string();
+    for secret in ["private-canary", "api_key", "secret", "987654", "123456"] {
+        assert!(!view.contains(secret))
+    }
+    for path in [
+        json!([{"key":"k","index":1}]),
+        json!([{"index":-1}]),
+        json!([{"wildcard":true}]),
+    ] {
+        assert!(serde_json::from_value::<Path>(path).is_err());
+    }
+    for body in ["null", "true", "false", "\"3.4\"", "1e999", "[]", "{}"] {
+        assert!(matches!(
+            Document::parse(body.as_bytes())
+                .unwrap()
+                .sample(&select(json!([])), false),
+            FieldSample::Unavailable(_)
+        ));
+    }
+}
+
+#[test]
+fn structural_budgets_and_ambiguous_input_fail_closed() {
+    for body in [
+        r#"{"x":1,"\u0078":2}"#,
+        r#"[1,]"#,
+        r#"{"x":-}"#,
+        r#"["a" "b"]"#,
+        "001",
+        "true null",
+        "[1 2]",
+        "{",
+        "1x",
+        "",
+    ] {
+        assert!(Document::parse(body.as_bytes()).is_err(), "{body}");
+    }
+    assert!(Document::parse(&vec![b' '; BODY_LIMIT + 1]).is_err());
+    assert!(Document::parse(format!("{}0{}", "[".repeat(17), "]".repeat(17)).as_bytes()).is_err());
+    assert!(Document::parse(&serde_json::to_vec(&vec![0; 4096]).unwrap()).is_err());
+    let view = Document::parse(&serde_json::to_vec(&vec![0; 4095]).unwrap())
+        .unwrap()
+        .preview();
+    assert_eq!(view["truncated"], true);
+    assert_eq!(view["nodes"].as_array().unwrap().len(), 100);
+}
+
+#[test]
+fn weather_checks_source_clock_units_and_precipitation_period_independently() {
+    let mut sample: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/open_meteo_current.json")).unwrap();
+    let d: Draft = serde_json::from_str(include_str!("../../examples/api-weather.json")).unwrap();
+    sample["utc_offset_seconds"] = 3600.into();
+    sample["current"]["time"] = "1970-01-01T02:00".into();
+    let parse = |v: &serde_json::Value| Document::parse(&serde_json::to_vec(v).unwrap()).unwrap();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(3700);
+    let doc = parse(&sample);
+    let source = source_for(d);
+    assert_eq!(
+        doc.extract(&source, now).unwrap().ttl,
+        Duration::from_secs(1700)
+    );
+    assert!(matches!(
+        doc.extract(&source, now + Duration::from_secs(1700)),
+        Err(Error::WeatherTime)
+    ));
+    sample["current_units"]["relative_humidity_2m"] = "other".into();
+    sample["current"]["interval"] = 3600.into();
+    let values = parse(&sample).extract(&source, now).unwrap().values;
+    assert_eq!(values["0"], ready(4800));
+    for id in ["1", "2"] {
+        assert!(matches!(values[id], FieldSample::Unavailable(_)))
+    }
+    sample["current"]["time"] = "not-a-date".into();
+    assert!(parse(&sample).extract(&source, now).is_err());
+}
+
+fn source_for(d: Draft) -> store::Source {
+    serde_json::from_value(serde_json::json!({"connection_id":"demo","revision":1,"name":d.name,
+        "operation_id":"demo","enabled":true,"approved_revision":1,"request":d.request,
+        "fields":d.fields.iter().enumerate().map(|(i,f)|serde_json::json!({"selection":f,"field_id":i.to_string()})).collect::<Vec<_>>()})).unwrap()
+}
+#[test]
+fn store_preserves_prior_bytes_on_conflicts_and_rejects_unsafe_files() {
+    let dir = std::env::temp_dir().join(format!("ug-api-store-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let mut state = Store::load(&dir).unwrap();
+    let mut stale = state.clone();
+    let id = state.create(&dir, 0, draft(), &series()).unwrap();
+    assert_eq!(state.create(&dir, 0, draft(), &series()).unwrap(), id);
+    store::pace(&dir, "example.org", None, 100, None).unwrap();
+    assert_eq!(
+        store::pace(&dir, "example.org", None, 101, None),
+        Err(Error::Cooldown(9))
+    );
+    store::pace(
+        &dir,
+        "example.org",
+        None,
+        102,
+        Some(Duration::from_secs(300)),
+    )
+    .unwrap();
+    assert_eq!(
+        store::pace(&dir, "example.org", None, 200, None),
+        Err(Error::Cooldown(202))
+    );
+    let file = dir.join("api-sources.json");
+    let prior = fs::read(&file).unwrap();
+    assert_eq!(
+        stale.create(&dir, 0, draft(), &series()),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        state.edit(&dir, &id, 1, Edit::Interval(59)),
+        Err(Error::Destination)
+    );
+    assert_eq!(fs::read(&file).unwrap(), prior);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Store::load(&dir).is_err());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    for bytes in [b"{}".to_vec(), vec![0; 256 * 1024 + 1], b"invalid".to_vec()] {
+        fs::write(&file, &bytes).unwrap();
+        assert!(state.edit(&dir, &id, 1, Edit::Disable).is_err());
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+    fs::remove_file(&file).unwrap();
+    symlink("missing", &file).unwrap();
+    assert!(Store::load(&dir).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+struct Fake {
+    calls: AtomicUsize,
+    failure: Mutex<Option<Error>>,
+}
+impl ApiTransport for Fake {
+    fn fetch(&self, _: &Request, _: &AtomicBool) -> Result<Document> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(e) = *self.failure.lock().unwrap() {
+            Err(e)
+        } else {
+            Ok(series())
+        }
+    }
+}
+fn fake() -> Arc<Fake> {
+    Arc::new(Fake {
+        calls: AtomicUsize::new(0),
+        failure: Mutex::new(None),
+    })
+}
+fn until(mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(2);
+    while !done() {
+        assert!(Instant::now() < end);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn two_consumers_share_four_polls_per_hour_and_lose_demand_after_five_seconds() {
+    let start = Instant::now();
+    let f = fake();
+    let mut source = source_for(draft());
+    source.request.interval_seconds = 900;
+    let mut scheduler = Scheduler::new(f.clone(), start);
+    scheduler.configure(&source, start);
+    scheduler.tick(start);
+    assert_eq!(f.calls.load(Ordering::Relaxed), 0);
+    for frame in 0..(3600 * 60) {
+        let now = start + Duration::from_millis(frame * 1000 / 60);
+        scheduler.read("demo", now);
+        scheduler.read("demo", now);
+        scheduler.tick(now);
+        if frame % (900 * 60) == 0 {
+            until(|| {
+                scheduler.tick(now);
+                scheduler.read("demo", now).is_some_and(|b| {
+                    b.sequence == frame / (900 * 60) + 1 && b.fields["0"] == ready(-3501)
+                })
+            });
+        }
+    }
+    for t in 3605..=4500 {
+        scheduler.tick(start + Duration::from_secs(t));
+    }
+    assert_eq!(f.calls.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn backoff_keeps_valid_data_and_blocked_sources_stop() {
+    let f = fake();
+    let mut s = Scheduler::new(f.clone(), Instant::now());
+    let start = Instant::now();
+    s.configure(&source_for(draft()), start);
+    for second in 0..=400 {
+        let now = start + Duration::from_secs(second);
+        if second == 60 {
+            *f.failure.lock().unwrap() = Some(Error::Http(429, Some(Duration::from_secs(150))))
+        }
+        if second == 210 {
+            *f.failure.lock().unwrap() = Some(Error::Http(401, None))
+        }
+        s.read("demo", now);
+        s.tick(now);
+        if [0, 60, 210].contains(&second) {
+            until(|| {
+                s.tick(now);
+                if second == 0 {
+                    s.read("demo", now).is_some()
+                } else {
+                    s.error("demo") == *f.failure.lock().unwrap()
+                }
+            });
+        }
+        assert_eq!(s.read("demo", now).is_some(), second < 120);
+        if second == 209 {
+            assert_eq!(f.calls.load(Ordering::Relaxed), 2)
+        }
+    }
+    assert_eq!(f.calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn disabling_during_a_slow_request_drops_its_receiver_without_waiting() {
+    use std::sync::mpsc;
+    struct Slow(mpsc::Sender<()>, Mutex<mpsc::Receiver<()>>);
+    impl ApiTransport for Slow {
+        fn fetch(&self, _: &Request, cancel: &AtomicBool) -> Result<Document> {
+            self.0.send(()).unwrap();
+            self.1
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap();
+            assert!(cancel.load(Ordering::Acquire));
+            self.0.send(()).unwrap();
+            Ok(series())
+        }
+    }
+    let (send, recv) = mpsc::channel();
+    let (finish, wait) = mpsc::channel();
+    let now = Instant::now();
+    let mut s = Scheduler::new(Arc::new(Slow(send, Mutex::new(wait))), now);
+    let mut source = source_for(draft());
+    s.configure(&source, now);
+    s.read("demo", now);
+    s.tick(now);
+    recv.recv_timeout(Duration::from_secs(2)).unwrap();
+    source.enabled = false;
+    s.configure(&source, now);
+    finish.send(()).unwrap();
+    recv.recv_timeout(Duration::from_secs(2)).unwrap();
+    s.tick(now);
+    assert!(s.read("demo", now).is_none());
+}
+
+#[test]
+fn test_once_is_inert_before_consent_and_cannot_start_automatic_retries() {
+    let f = fake();
+    *f.failure.lock().unwrap() = Some(Error::Offline);
+    let stop = AtomicBool::new(true);
+    assert!(matches!(
+        scheduler::once(f.clone(), draft().request, &stop),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(f.calls.load(Ordering::Relaxed), 0);
+    stop.store(false, Ordering::Release);
+    assert!(matches!(
+        scheduler::once(f.clone(), draft().request, &stop),
+        Err(Error::Offline)
+    ));
+    assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+}

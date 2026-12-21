@@ -1107,6 +1107,7 @@ mod tests {
     fn document(layers: Vec<Layer>) -> SetupDocument {
         SetupDocument {
             signals: vec![],
+            api_signals: vec![],
             schema_version: SCHEMA_VERSION,
             revision: 0,
             id: "test".into(),

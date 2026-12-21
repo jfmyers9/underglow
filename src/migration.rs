@@ -215,6 +215,7 @@ fn document(config: &AppConfig) -> Result<SetupDocument, String> {
     }
     let document = SetupDocument {
         signals: vec![],
+        api_signals: vec![],
         schema_version: 1,
         revision: 0,
         id: "legacy-setup".into(),

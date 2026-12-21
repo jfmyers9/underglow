@@ -966,6 +966,7 @@ impl Editor {
     pub fn blank(&mut self) {
         self.draft = Some(SetupDocument {
             signals: vec![],
+            api_signals: vec![],
             schema_version: underglow::setup::SCHEMA_VERSION,
             revision: self.base_revision,
             id: fresh_id("setup"),

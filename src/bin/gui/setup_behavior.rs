@@ -1245,6 +1245,7 @@ mod tests {
         assert_eq!(choices.facts("pi", FactKind::State).len(), MAX_FACTS + 2);
         let mut doc = SetupDocument {
             signals: vec![],
+            api_signals: vec![],
             schema_version: 1,
             revision: 0,
             id: "test".into(),

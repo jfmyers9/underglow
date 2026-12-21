@@ -1,0 +1,14 @@
+{
+  "name": "Wind sensor fixture",
+  "operation_id": "wind-1",
+  "request": {
+    "endpoint": "https://example.org/readings",
+    "interval_seconds": 60
+  },
+  "fields": [
+    {
+      "path": [{"key":"sensors"}, {"index":1}, {"key":"speed.m/s"}],
+      "unit": {"path":[{"key":"units"}, {"key":"speed"}], "expected":"m/s"}
+    }
+  ]
+}

@@ -15,7 +15,7 @@ pub enum ReadingKey<'a> {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FieldSignal {
     pub id: String,
     pub name: String,
@@ -165,8 +165,10 @@ impl Readings {
                     i64::from(s.max_bp),
                 )
             } else {
-                let s = fields
+                let s = document
+                    .api_signals
                     .iter()
+                    .chain(fields)
                     .find(|s| s.id == id)
                     .expect("validated field signal");
                 (

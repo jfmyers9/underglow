@@ -123,11 +123,13 @@ device output. Get explicit approval before any physical activation.
 
 ## Offline numeric signal tests
 
-Phase 8.1 accepts custom signals in memory. The existing setup formats and
-Studio sample protocol still carry system signals only. These tests need
-neither an API connection nor a keyboard.
+The [Phase 8.2 harness](api-sources.md) can save API definitions locally
+and bind them to v4 meters. The Studio system sample protocol is unchanged.
+These checks need neither a network connection nor a keyboard.
 
 ```sh
+cargo test --locked --test api_sources
+cargo test --locked --bin underglow -- api_sources:: studio_direct_v4
 cargo test --locked --lib meter::numeric
 cargo test --locked --test gradient_meter numeric::
 cargo test --locked --bin underglow studio_weather_

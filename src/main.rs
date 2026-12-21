@@ -1,3 +1,4 @@
+mod api_sources;
 mod battery;
 mod config;
 mod connection_store;
@@ -7,6 +8,7 @@ mod diagnostics;
 mod doctor;
 mod engine;
 mod external_rules;
+mod http_workers;
 mod ingress;
 mod managed_connectors;
 mod memory;
@@ -58,6 +60,8 @@ struct Cli {
 enum Command {
     /// Run the per-user engine. Fresh state starts paused; opt in with control resume.
     Engine(engine::EngineOptions),
+    #[command(hide = true)]
+    ApiDev(api_sources::Options),
     /// Control a running engine over its user-private Unix socket; emits JSON.
     Control(engine::ControlOptions),
     /// Publish external facts without changing engine controls or acquiring hardware.
@@ -327,6 +331,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let needs_hardware = match &cli.command {
         Command::Engine(_)
+        | Command::ApiDev(_)
         | Command::Control(_)
         | Command::External(_)
         | Command::Diagnostics(_)
@@ -346,6 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     match cli.command {
+        Command::ApiDev(options) => api_sources::run(options, &interrupted)?,
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
         Command::Control(options) => engine::control(options)?,
         Command::External(options) => ingress::external(options)?,

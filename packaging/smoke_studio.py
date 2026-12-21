@@ -73,6 +73,50 @@ def check_live_samples(control):
     print('Live samples in basis points', {k: s.get('reason') or s['value_bp'] for k, s in samples.items()})
 
 
+def check_api_sources(folder, home, env):
+    """Use the packaged executable, isolated storage and no public network."""
+    root = Path(__file__).resolve().parents[1]
+    state = home / 'api-smoke'
+    state.mkdir(mode=0o700)
+    fixture = root / 'tests/fixtures/api-series.json'
+    draft = root / 'examples/api-series.json'
+
+    def api(*args):
+        result = subprocess.run([folder / 'underglow', 'api-dev', '--state-dir', state,
+                                 '--fixture', fixture, *args], cwd=home, check=True,
+                                env=dict(env, WOOTING_DEV_SIMULATION='1'),
+                                text=True, capture_output=True, timeout=10)
+        return json.loads(result.stdout.splitlines()[-1])
+
+    initial = api('test', draft, '--send-to', 'example.org', '--save-at', '0')['sources'][0]
+    check(initial['enabled'] is False, 'save enabled polling')
+    identity = initial['connection_id']
+    api('enable', identity, '1', '--host', 'example.org')
+    check(api('watch', identity, '--host', 'example.org', '--seconds', '2')['sequence'] == 1,
+          'packaged API scheduler did not publish a fixture')
+    api('disable', identity, '2')
+    check(api('list')['sources'][0]['enabled'] is False, 'disable did not persist')
+    check((state / 'api-sources.json').stat().st_mode & 0o777 == 0o600, 'nonprivate API store')
+    print('Packaged public API fixture passed.')
+
+
+def probe_credential_service(env):
+    # Discovery only. Never enumerate items, unlock a store or read/write a credential.
+    # A reachable service is insufficient to enable authentication in the engine.
+    mac = platform.system() == 'Darwin'
+    command = (['/usr/bin/security', 'default-keychain', '-d', 'user'] if mac else
+               ['/usr/bin/gdbus', 'call', '--session', '--dest', 'org.freedesktop.DBus',
+                '--object-path', '/org/freedesktop/DBus',
+                '--method', 'org.freedesktop.DBus.NameHasOwner', 'org.freedesktop.secrets'])
+    try:
+        result = subprocess.run(command, env=env, stdout=subprocess.DEVNULL if mac else subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=3)
+        detected = result.returncode == 0 and (mac or result.stdout.strip() == b'(true,)')
+    except (OSError, subprocess.TimeoutExpired):
+        detected = False
+    print('Credential service detected', detected, '(public APIs only)')
+
+
 def exercise(folder, examples, home, env, previous_bin):
     for name in ('underglow', 'underglow-gui', 'underglow-service', 'underglow-studio'):
         check(os.access(folder / name, os.X_OK), 'missing executable: ' + name)
@@ -113,11 +157,14 @@ def exercise(folder, examples, home, env, previous_bin):
 
     notices = examples.parent / 'notices' if platform.system() == 'Darwin' else examples.parent
     crates = json.loads((notices / 'studio-dependencies.json').read_text())['rust']
-    providers = ['sysinfo']
+    providers = ['sysinfo', 'rustls', 'httparse', 'httpdate', 'time']
     if platform.system() == 'Darwin':
         providers.extend(['objc2-core-foundation', 'objc2-io-kit'])
     for provider in providers:
         check(any(c.startswith(provider + '-') for c in crates), 'missing notice for ' + provider)
+
+    check_api_sources(folder, home, env)
+    probe_credential_service(env)
 
     # Both SDK overrides are authoritative missing files. Only the initial
     # saves need normal mode. Every WebView runs against a paused simulation.
