@@ -27,6 +27,11 @@ Going directly from v1 to v3 creates both. Later upgrades may create
 timestamped copies. A backup failure blocks the save. See the
 [setup version and rollback guide](setup-format.md#studio-storage-and-rollback).
 
+Before the first v4 save check for enough free space for another private
+snapshot. After saving verify `state.before-api-signals.json` exists.
+Keep `api-sources.json` and `api-cooldowns.json` with the private backup.
+An older engine cannot read a library containing even an inactive v4 copy.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 
@@ -121,6 +126,65 @@ device output. Get explicit approval before any physical activation.
 7. With lighting paused, select the original setup again. Verify the pilot
    settings are intact. Leave lighting paused unless you intend to resume.
 
+## Test a weather visualization on the installed pair
+
+**Public APIs only.** Test with non-sensitive data. The engine stores the
+request, including coordinates and query parameters, on this computer.
+Never enter passwords, tokens or keys. The preset uses public coordinates
+for Berlin. Weather data by [Open-Meteo](https://open-meteo.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+For an independent trial give the tester a blank setup and the goal of
+making a weather dashboard and a saved copy. Let them try the starter
+and build a second meter from scratch. Record where they need help.
+Ask which readings are live, what continues after quitting Studio and
+how to stop requests while keeping a CPU meter. Keep the steps below
+out of sight until the trial ends. Get separate permission for a public
+request, ongoing polling and physical output.
+
+1. Start the matching engine paused. Keep the original setup. Choose
+   **New setup → Weather dashboard**. Check location, host, units and the
+   15-minute cadence. **Send one request** contacts Open-Meteo once.
+   Review temperature, relative humidity and precipitation. Save the
+   source with updates off, then **Create weather dashboard**. Confirm
+   examples are labelled. Simulate the values in the table below.
+2. Add CPU on WASD. **Save as a new copy** and reopen it in **Library**.
+   Check the range, display units, colors and keys. Verify the examples
+   are gone. Review the host and **Enable live updates**. Return all
+   signals to Live. Check the three readings against the same observation
+   and compare the active setup with `"$BIN/underglow" control preview`.
+   Changing a unit label cannot convert Celsius to Fahrenheit.
+3. With physical approval, select the saved copy and confirm **Resume
+   lighting**. Compare current values at the engine brightness. Check
+   F1 and F12, 1 and 0 and ↑ ← ↓ →. Escape and the key beyond F12
+   must stay dark. Quit Studio through a scheduled refresh and reopen it.
+   Test unplug and reconnect, sleep and wake, and **Pause lighting**.
+   Confirm Wootility can take control.
+4. Check loss of connectivity during a refresh. A failed refresh may
+   retain a still-fresh sample. At expiry only weather should idle. Check
+   CPU, then reconnect and wait for the next allowed refresh. Never
+   interpret missing data as a measured zero. For a permanent error
+   [repair the connection](api-sources.md#repair-a-connection).
+5. **Pause lighting** releases RGB. An open live preview can still
+   request updates. **Disable live updates** stops new requests across
+   every setup using this connection and clears its readings. Check CPU
+   still works. Pause, reselect the original setup and stop the engine
+   before switching packages.
+
+| °C | Humidity % | mm per 15 min | F keys / numbers / arrows |
+|---:|---:|---:|---:|
+| 4.8 | 95 | 0 | 4 / 9 / 0 |
+| −12 | 0 | 0.499 | 0 / 0 / 0 |
+| 0 | 50 | 0.500 | 3 / 5 / 1 |
+| 10 | 99.999 | 1.999 | 6 / 9 / 3 |
+| 30 | 100 | 2 | 12 / 10 / 4 |
+| 10 | unavailable | 1 | 6 / idle / 2 |
+
+Use ranges −10…30 °C, 0…100% and 0…2 mm. Missing humidity is a fixture
+case. Compare live keyboard output with current values only. Record
+observations, outage and recovery times, and unexpected requests separately
+from simulation results. Omit full URLs, response bodies and personal data.
+
 ## API connection builder
 
 Run `make studio-demo`, then **Sources → + Add web API**. Test weather with
@@ -211,7 +275,7 @@ Confirm no engine remains before replacing files. Move the Mac app aside
 or use `python3 install.py uninstall --apply` from the extracted Linux
 archive with the same prefix. User state remains on disk.
 
-To downgrade, preserve the newer runtime directory separately. Restore the
+Disable live API updates before stopping for a downgrade. Preserve the newer runtime directory separately. Restore the
 matching private pre-test backup, or copy the appropriate pre-upgrade snapshot
 to `state.json` with permissions 0600 while preserving `connections.json`.
 Install the older build and start its engine with `--paused`. Verify the

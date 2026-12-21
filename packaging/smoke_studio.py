@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a trusted local package with an isolated home, blocked SDKs and real WebView."""
+"""Check a trusted local package with an isolated home, a fake RGB SDK and real WebView."""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,10 @@ import sys
 import tarfile
 import tempfile
 import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import studio_weather
 
 
 def check(value, message):
@@ -30,7 +34,12 @@ def install_mac(package, home):
     checksum(dmg, package / 'SHA256SUMS')
     subprocess.run(['hdiutil', 'verify', '-quiet', dmg], check=True)
     app = home / 'Applications/Underglow Studio.app'
-    shutil.copytree(package / app.name, app, symlinks=True)
+    mount = home / 'image'
+    subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], check=True)
+    try:
+        shutil.copytree(mount / app.name, app, symlinks=True)
+    finally:
+        subprocess.run(['hdiutil', 'detach', mount], check=True)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
     info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
     check(info['CFBundleExecutable'] == 'underglow-studio' and info['CFBundleIdentifier'] == 'app.underglow.studio',
@@ -75,17 +84,17 @@ def check_live_samples(control):
 
 def check_api_sources(folder, home, env):
     """Use the packaged executable, isolated storage and no public network."""
-    root = Path(__file__).resolve().parents[1]
     state = home / 'api-smoke'
     state.mkdir(mode=0o700)
-    fixture = root / 'tests/fixtures/api-series.json'
-    draft = root / 'examples/api-series.json'
+    fixture = ROOT / 'tests/fixtures/api-series.json'
+    draft = ROOT / 'examples/api-series.json'
 
     def api(*args):
         result = subprocess.run([folder / 'underglow', 'api-dev', '--state-dir', state,
                                  '--fixture', fixture, *args], cwd=home, check=True,
                                 env=dict(env, WOOTING_DEV_SIMULATION='1'),
                                 text=True, capture_output=True, timeout=10)
+        check('studio-canary-8' not in result.stdout + result.stderr, 'fixture data in API output')
         return json.loads(result.stdout.splitlines()[-1])
 
     initial = api('test', draft, '--send-to', 'example.org', '--save-at', '0')['sources'][0]
@@ -117,7 +126,101 @@ def probe_credential_service(env):
     print('Credential service detected', detected, '(public APIs only)')
 
 
-def exercise(folder, examples, home, env, previous_bin):
+def check_weather_output(folder, home, env, *, live):
+    """Compare packaged RGB output to preview without loading a vendor SDK."""
+    label = 'live' if live else 'fixture'
+    state = home / label
+    state.mkdir(mode=0o700)
+    sdk = home / 'capture.so'
+    log = home / (label + '.rgb')
+    flags = ['-dynamiclib'] if platform.system() == 'Darwin' else ['-shared', '-fPIC']
+    if not sdk.exists():
+        subprocess.run(['cc', *flags, ROOT / 'tests/fixtures/fake_rgb_sdk.c', '-o', sdk], check=True)
+    env = dict(env, WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(sdk),
+               WOOTING_ANALOG_SDK_PATH=str(home / 'absent'), UNDERGLOW_TEST_RGB_LOG=str(log))
+    args = [folder / 'underglow', 'engine', '--paused']
+    if live:
+        check('CI' not in env, 'live weather disabled in CI')
+        args.extend(['--config', ROOT / 'examples/layers-profile.toml'])
+    else:
+        env['CI'] = '1'
+        for name in ('state.json', 'api-sources.json'):
+            shutil.copy2(home / 'runtime' / name, state / name)
+
+    def call(action, **kwargs):
+        return studio_weather.request(state, action, **kwargs)
+
+    with subprocess.Popen(args, cwd=home, env=env) as engine:
+        try:
+            deadline = time.monotonic() + 12
+            while not (state / 'control.sock').exists():
+                check(engine.poll() is None and time.monotonic() < deadline, 'capture engine failed')
+                time.sleep(.05)
+            if live:
+                expected, elapsed = studio_weather.prepare(state, live=True)
+                print('Open-Meteo test completed in', elapsed, 'ms')
+            else:
+                source_store = json.loads((state / 'api-sources.json').read_text())
+                expected = studio_weather.base(state, source_store['revision'])
+            generation = expected['generation']
+            listing = call('api', generation=generation, command=dict(kind='list'))['api']
+            source, = listing['sources']
+            check(source['enabled'] and source['host'] == studio_weather.HOST, 'wrong source')
+            check(not log.exists(), 'unexpected RGB access before approval')
+            started = time.monotonic()
+            check(call('studio-resume', expected=expected)['status']['state'] == 'active',
+                  'could not start fake RGB')
+            while True:
+                preview = call('preview')['preview']
+                meters = preview['meters']
+                if len(meters) == 3 and all(m['health'] == 'ready' for m in meters.values()):
+                    break
+                check(time.monotonic() - started < 13, 'no fresh weather observation')
+                time.sleep(.05)
+            latency = round(1000 * (time.monotonic() - started))
+            by_unit = {m['unit']: m for m in meters.values()}
+            # Physical 80HE ANSI coordinates, independent of Studio's target mapping.
+            rows = [[(0, c) for c in range(1, 13)], [(1, c) for c in range(1, 11)],
+                    [(4, 15), (5, 14), (5, 15), (5, 16)]]
+            lit = set()
+            for unit, (_, low, high), row in zip(('°C', '%', 'mm'), studio_weather.FIELDS, rows):
+                meter = by_unit[unit]
+                n = len(row) * (min(high, max(low, meter['value_milli'])) - low) // (high - low)
+                check(meter['lit_count'] == n, 'wrong weather threshold')
+                lit.update(row[:n])
+            rgb = bytes(preview['rgb'])
+            actual = {divmod(i, 21) for i in range(6 * 21) if any(rgb[i * 3:i * 3 + 3])}
+            check(len(rgb) == 6 * 21 * 3 and actual == lit, 'weather pixels outside expected keys')
+            deadline = time.monotonic() + 3
+            while 'frame ' + rgb.hex() not in log.read_text().splitlines():
+                check(time.monotonic() < deadline, 'SDK pixels differ from control preview')
+                time.sleep(.05)
+            keys = [dict(connection_id=source['id'], field_id=f) for f in source['field_ids']]
+            readings = call('studio-readings', generation=generation, metrics=[], fields=keys)['fields']
+            check(len(readings) == 3 and len({f['age_ms'] for f in readings}) == 1 and
+                  all(f['sequence'] == '1' and f['health'] == 'ready' for f in readings),
+                  'expected one shared weather publication')
+            print(label, 'weather to first ready preview in', latency, 'ms',
+                  {unit: (m['value_milli'], m['lit_count']) for unit, m in by_unit.items()})
+            guard = dict(id=source['id'], revision=source['revision'], library_revision=listing['library_revision'])
+            call('api', generation=generation, command=dict(kind='disable', guard=guard))
+            revoked = call('preview')['preview']
+            check(not any(revoked['rgb']) and all(m.get('value_milli') is None and m['health'] != 'ready'
+                                                  for m in revoked['meters'].values()),
+                  'revoked weather remained visible')
+            check(call('pause')['status']['state'] == 'paused', 'pause failed')
+            check(log.read_text().splitlines()[-1] == 'close', 'RGB fixture not released')
+            call('stop')
+            check(engine.wait(timeout=10) == 0, 'engine did not exit cleanly')
+        finally:
+            if engine.poll() is None:
+                engine.kill()
+    check((state / 'api-cooldowns.json').exists() == live, 'unexpected HTTP admission state')
+    for path in state.glob('*.json'):
+        check(path.stat().st_mode & 0o777 == 0o600, 'nonprivate state file: ' + path.name)
+
+
+def exercise(folder, examples, home, env, previous_bin, previous_v3_bin):
     for name in ('underglow', 'underglow-gui', 'underglow-service', 'underglow-studio'):
         check(os.access(folder / name, os.X_OK), 'missing executable: ' + name)
     state = home / 'runtime'
@@ -128,6 +231,7 @@ def exercise(folder, examples, home, env, previous_bin):
     def control(*args, data=None):
         result = subprocess.run([cli, 'control', *args], env=env, cwd=home, input=data,
                                 text=True, capture_output=True, timeout=6)
+        check('studio-canary-8' not in result.stdout + result.stderr, 'fixture data in control response')
         check(result.returncode == 0, result.stderr + result.stdout)
         reply = json.loads(result.stdout)
         check(reply['ok'] and reply['status']['state'] == 'paused', 'unexpected engine state')
@@ -144,8 +248,9 @@ def exercise(folder, examples, home, env, previous_bin):
     def webview(*args):
         app = subprocess.run([folder / 'underglow-studio', '--smoke-test', *args], cwd=home,
                              env=env, capture_output=True, text=True, timeout=40)
-        marker = {('api',): 'Studio API builder passed', ('dashboard',): '20 dashboard masks passed',
-                  (): 'CPU and RAM active'}[args]
+        marker = {('weather',): '24 weather masks passed', ('api',): 'Studio API builder passed',
+                  ('dashboard',): '20 dashboard masks passed', (): 'CPU and RAM active'}[args]
+        check('studio-canary-8' not in app.stdout + app.stderr, 'fixture data in WebView logs')
         check(app.returncode == 0 and marker in app.stdout,
               'WebView did not complete: ' + app.stderr + app.stdout)
         print(app.stdout.strip())
@@ -157,8 +262,13 @@ def exercise(folder, examples, home, env, previous_bin):
               'library differs from active setup')
 
     notices = examples.parent / 'notices' if platform.system() == 'Darwin' else examples.parent
-    crates = json.loads((notices / 'studio-dependencies.json').read_text())['rust']
-    providers = ['sysinfo', 'rustls', 'httparse', 'httpdate', 'time']
+    report = json.loads((notices / 'studio-dependencies.json').read_text())
+    for name, digest in report['files'].items():
+        check(hashlib.sha256((notices / name).read_bytes()).hexdigest() == digest, 'changed notice')
+    check('Open-Meteo' in (notices / 'NOTICES.md').read_text() and
+          all((notices / n).is_file() for n in ['api-sources.md', 'setup-format.md']), 'missing API notices')
+    crates = report['rust']
+    providers = ['sysinfo', 'rustls', 'ring', 'webpki-roots', 'httparse', 'httpdate', 'time']
     if platform.system() == 'Darwin':
         providers.extend(['objc2-core-foundation', 'objc2-io-kit'])
     for provider in providers:
@@ -170,11 +280,18 @@ def exercise(folder, examples, home, env, previous_bin):
     # Both SDK overrides are authoritative missing files. Only the initial
     # saves need normal mode. Every WebView runs against a paused simulation.
     current = state / 'state.json'
-    for step in ('save', 'live', 'dashboard', 'v2', 'v1', 'recover'):
+    for step in ('save', 'live', 'dashboard', 'v2', 'v1', 'recover', 'v3', 'v4'):
         print('Checking', step, flush=True)
         if step != 'save':
             env['WOOTING_DEV_SIMULATION'] = '1'
         cli = (previous_bin if previous_bin and step == 'v2' else folder) / 'underglow'
+        if step == 'v3':
+            current.rename(state / 'preserved-v4.json')
+            shutil.copy2(state / 'state.before-api-signals.json', current)
+            if previous_v3_bin:
+                cli = previous_v3_bin / 'underglow'
+        if step == 'v4':
+            shutil.copy2(state / 'preserved-v4.json', current)
         if step == 'v2':
             current.rename(state / 'preserved-v3.json')
             shutil.copy2(state / 'state.before-system-metrics.json', current)
@@ -225,7 +342,7 @@ def exercise(folder, examples, home, env, previous_bin):
                         print('CPU setup verified with previous engine', cli)
                 elif step == 'v1':
                     check(control('setup', 'show')['setup']['document'] == original, 'v1 rollback failed')
-                else:
+                elif step == 'recover':
                     verify_saved(saved)
                     check(control('library', 'get', cpu['id'])['library']['document'] == cpu,
                           'restoring dashboard lost CPU setup')
@@ -238,22 +355,48 @@ def exercise(folder, examples, home, env, previous_bin):
                     weather = control('setup', 'show')['setup']['document']
                     check(weather['schema_version'] == 4 and len(weather['signals']) == 3,
                           'weather dashboard did not persist')
+                    sources = (state / 'api-sources.json').read_bytes()
+                    for name in ('state.before-api-signals.json', 'api-sources.json', 'state.json'):
+                        file = state / name
+                        check(file.stat().st_mode & 0o777 == 0o600, 'nonprivate ' + name)
+                        check(b'studio-canary-8' not in file.read_bytes(), 'fixture data on disk')
+                    check(b'api.open-meteo.com' not in current.read_bytes(), 'URL leaked into setup')
+                elif step == 'v3':
+                    verify_saved(saved)
+                    if previous_v3_bin:
+                        check(4 not in info['setup_versions'], 'expected a pre-v4 engine')
+                        print('System dashboard verified with previous v3 engine')
+                elif step == 'v4':
+                    verify_saved(weather)
+                    check((state / 'api-sources.json').read_bytes() == sources, 'rollback changed sources')
+                    webview('weather')
+                    check(current.read_bytes() == (state / 'preserved-v4.json').read_bytes(),
+                          'weather probe changed saved state')
+                    check(not (state / 'api-cooldowns.json').exists(), 'HTTP attempted during simulation')
                 control('stop')
                 check(engine.wait(timeout=10) == 0, 'engine did not exit cleanly')
             finally:
                 if engine.poll() is None:
                     engine.kill()
         check(not (state / 'lighting.lock').exists(), 'unexpected lighting lease')
-    return current.read_bytes()
+    return {n: (state / n).read_bytes() for n in ('state.json', 'api-sources.json', 'state.before-api-signals.json')}
 
 
-def smoke(package, home, previous_bin):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('WOOTING_', 'DYLD_', 'LD_'))}
+def smoke(package, home, previous_bin, previous_v3_bin, live):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('WOOTING_', 'UNDERGLOW_', 'DYLD_', 'LD_'))}
     env.update(HOME=str(home), XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), XDG_STATE_HOME=str(home / 'state'))
+
+    def verify(folder, examples):
+        saved = exercise(folder, examples, home, env, previous_bin, previous_v3_bin)
+        check_weather_output(folder, home, env, live=False)
+        if live:
+            check_weather_output(folder, home, env, live=True)
+        return saved
+
     if platform.system() == 'Darwin':
         folder, examples = install_mac(package, home)
-        exercise(folder, examples, home, env, previous_bin)
+        verify(folder, examples)
     else:
         checksum(package, package.with_name(package.name + '.sha256'))
         with tarfile.open(package) as archive:
@@ -274,11 +417,12 @@ def smoke(package, home, previous_bin):
         manage('install')
         subprocess.run(['desktop-file-validate', desktop], check=True)
         check(f'Exec="{prefix}/bin/underglow-studio"' in desktop.read_text(), 'wrong desktop entry')
-        state = exercise(prefix / 'bin', prefix / 'share/wooting-signals/examples', home, env, previous_bin)
+        state = verify(prefix / 'bin', prefix / 'share/wooting-signals/examples')
         manage('install')
         manage('uninstall')
         check(not prefix.exists() and not desktop.exists(), 'uninstall left a launcher or prefix')
-        check((home / 'runtime/state.json').read_bytes() == state, 'uninstall changed saved setup')
+        for name, prior in state.items():
+            check((home / 'runtime' / name).read_bytes() == prior, 'uninstall changed ' + name)
     for name in ('Library/LaunchAgents', 'config/systemd', 'unexpected-service'):
         check(not (home / name).exists(), 'unexpected login integration')
 
@@ -287,7 +431,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path, help='macOS build directory or Linux tar.gz')
     parser.add_argument('--previous-bin', type=Path, help='trusted previous v2 package binary directory')
+    parser.add_argument('--previous-v3-bin', type=Path, help='trusted pre-API dashboard binary directory')
+    parser.add_argument('--live-weather', action='store_true',
+                        help='send one Berlin test and one scheduled refresh to Open-Meteo outside CI')
     args = parser.parse_args()
+    if args.live_weather and 'CI' in os.environ:
+        parser.error('live weather disabled in CI')
     with tempfile.TemporaryDirectory(prefix='ugs-', dir='/tmp') as tmp:
-        smoke(args.package.resolve(), Path(tmp), args.previous_bin.resolve() if args.previous_bin else None)
+        smoke(args.package.resolve(), Path(tmp), args.previous_bin.resolve() if args.previous_bin else None,
+              args.previous_v3_bin.resolve() if args.previous_v3_bin else None, args.live_weather)
     print('Studio package passed installation, persistence, WebView, rollback and shutdown checks.')

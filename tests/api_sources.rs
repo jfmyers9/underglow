@@ -21,6 +21,15 @@ fn public_source_review_save_enable_poll_reopen_and_revoke() {
             .args(args)
             .output()
             .unwrap();
+        for stream in [&out.stdout, &out.stderr] {
+            let text = String::from_utf8_lossy(stream);
+            for marker in ["studio-canary-8", "api_key", "827365"] {
+                assert!(
+                    !text.contains(marker),
+                    "fixture data leaked through API command"
+                );
+            }
+        }
         assert_eq!(
             out.status.success(),
             ok,

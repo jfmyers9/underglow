@@ -458,6 +458,16 @@ pub fn preview_frame(
             .meters
             .get("ram-row")
             .is_some_and(|m| m.normalized == Some(6000));
+    if matches!(smoke.inner(), crate::SmokeTest::Weather(_)) {
+        frame.probe = live
+            && frame.meters.len() == 3
+            && frame
+                .meters
+                .values()
+                .filter(|m| m.value_milli.is_some())
+                .count()
+                >= 2;
+    }
     let complete = matches!(smoke.inner(), crate::SmokeTest::Live)
         && live
         && required != Default::default()

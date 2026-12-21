@@ -111,6 +111,9 @@
     await wait("pasted query", () => document.querySelector('[aria-label="Parameter value 1"]')?.value === "land");
     await test();
     const field = await see('input[aria-label="sensors › [1] › speed.m/s"]');
+    stage = "response redaction";
+    const tree = document.querySelector(".api-tree").textContent;
+    if (/studio-canary-8|api_key|827365/.test(tree)) throw Error();
     field.click();
     await click("Review 1 field →");
     await wait("signed sample", () => document.querySelector(".api-value output")?.textContent.includes("-3.501"));

@@ -17,10 +17,31 @@ use underglow::{
     meter::{FieldSample, Health, UnavailableReason},
 };
 
-struct Example;
+struct Example {
+    benchmark: Option<String>,
+}
 impl ApiTransport for Example {
-    fn fetch(&self, request: &Request, _: &AtomicBool) -> Result<Document> {
+    fn fetch(&self, request: &Request, cancel: &AtomicBool) -> Result<Document> {
+        // Only the offline fixture reports timings. Keep the real scheduler,
+        // worker permits, cancellation and renderer in the benchmark path.
+        if let Some(mode) = &self.benchmark {
+            eprintln!("fixture-start");
+            if mode == "stalled" {
+                let start = Instant::now();
+                while start.elapsed() < DEADLINE
+                    && !cancel.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                eprintln!("fixture-timeout");
+                return Err(Error::Timeout);
+            }
+        }
+        let started = Instant::now();
         let mut doc = studio::fixture(request)?;
+        if self.benchmark.is_some() {
+            eprintln!("fixture-parse-ns {}", started.elapsed().as_nanos());
+        }
         if request.weather
             && let Document::Object(root) = &mut doc
         {
@@ -50,7 +71,11 @@ impl Live {
     pub fn new(dir: &Path) -> Self {
         Self(Arc::new(std::sync::Mutex::new(Scheduler::new(
             if simulation() {
-                Arc::new(Example)
+                Arc::new(Example {
+                    benchmark: std::env::var("UNDERGLOW_FIXTURE_BENCH")
+                        .ok()
+                        .filter(|mode| matches!(mode.as_str(), "healthy" | "stalled")),
+                })
             } else {
                 Arc::new(Https {
                     dir: dir.into(),

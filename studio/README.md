@@ -2,7 +2,7 @@
 
 Studio is a Tauri desktop editor for the Underglow engine. **Editor** works
 on a private draft. **Engine** shows the selected setup and actual keyboard
-output state. The engine owns the library, CPU, RAM and battery sampling and the keyboard.
+output state. The engine owns the library, system readings, API polling and the keyboard.
 
 ## Run from the repository root
 
@@ -243,26 +243,29 @@ dbus-run-session -- xvfb-run -a python3 packaging/smoke_studio.py target/studio-
 Both paths install locked npm dependencies in the checkout, embed the frontend,
 build the locked Rust packages, and collect notices. They leave the installed
 app and services alone. Run the smoke check only on trusted local artifacts.
-The check blocks both SDK paths in a temporary home, saves CPU and RAM
-setups while paused and verifies both private migration snapshots. It opens
-the packaged WebView with live CPU and RAM, then reopens a dashboard with
-a charging indicator. It checks the real engine readings before cycling
-20 deterministic WebView frames through charging, off, missing status and
-no battery. The API smoke check uses the compact window to test weather
-and sensor selection, live fixture readings, signed ranges, key fills,
-simulation, permission changes and deletion offline. It also saves a
-weather dashboard, creates a copy and reopens the original, checking
-that the v4 backup matches the prior state and both copies share one source.
-Only the isolated `--smoke-test dashboard` host substitutes
-readings. No test value is sent to the engine. The reported timing runs
-from host receipt to a DOM check after two animation callbacks. Compare
-p95 to 250 ms and record the maximum separately.
+The smoke check uses a temporary home. It mounts the DMG read-only or
+installs the Linux archive to an isolated prefix. It checks the notices,
+private snapshots, live system providers and 20 system dashboard frames.
+At the minimum window size the packaged WebView exercises both weather and
+sensor examples, redaction, selection, simulation, deletion, saving a copy
+and relinking. It reopens the saved weather dashboard after a downgrade
+and checks 24 weather masks. Synthetic boundary values stay in the test
+host. The timing covers host receipt through React commit, two animation
+callbacks and acknowledgment. Compare p95 to 250 ms.
 
-Add `--previous-bin /path/to/prior/bin` (on macOS use the prior app's
-`Contents/MacOS`) to open the v2 snapshot with a trusted previous engine.
-The check also restores v1 and reopens the preserved v3 dashboard.
-CI uses the candidate engine for all restores with synthetic SDKs and
-never publishes artifacts.
+The output check uses a C compiler and the non-HID RGB fixture. It runs
+the WebView's saved copy with Studio closed. It compares the complete SDK
+frame with the preview, checks the key positions independently, revokes
+updates and verifies release. The normal checks run offline. Outside CI,
+add `--live-weather` **only with permission** for one public Berlin test
+and one scheduled Open-Meteo refresh. This uses a fresh library and the
+same fake keyboard. Never use your installation directory as a test home.
+
+Add `--previous-bin /path/to/prior/bin` to open the v2 snapshot with a
+trusted CPU-era engine and `--previous-v3-bin /path/to/prior/bin` for the
+pre-API system dashboard engine. On macOS use the app's `Contents/MacOS`.
+CI verifies restores with the current engine and synthetic SDKs. It never
+publishes packages or requests live weather.
 
 For timing, build the release engine and run these from the repository root.
 
@@ -271,15 +274,23 @@ cargo build --release --locked --features gui --bins
 python3 scripts/studio_benchmark.py
 ```
 
-This compiles the non-HID test SDK with a monotonic clock. Each isolated
-engine warms up for two seconds before a 600-second capture. The default is
-four consecutive runs. Use `--parallel` for simultaneous runs or `--seconds 5`
-for a quick check. Frame gaps are measured at the fake SDK. Missed slots
-are estimated by rounding each gap to whole frame periods and subtracting
-one. Provider sequence deltas count published polls during continuous
-demand. RSS is measured with `ps` in KiB. Record the platform, load and
-run mode alongside results. See the [test guide](../docs/studio-testing.md)
-for physical checks.
+The default runs six isolated engines in sequence at 30 and 60 fps.
+Use `--parallel` for simultaneous runs or `--seconds 13` for a quick
+check including one timeout. Use `--profiles cpu-meter system-dashboard`
+to repeat the previous baseline. The default compares the system dashboard
+against the same providers on separate keys plus three API meters with
+healthy and stalled fixture responses. CI mode forces offline transport.
+The weather fixture uses a 60-second interval. A stalled worker holds a
+permit until cancellation or the ten-second deadline, then backs off.
+
+Frame capture begins after a two-second warmup. Scheduled request counts
+include warmup and exclude the builder test. The benchmark records peak
+concurrent fetches, timeouts, fixture JSON parse time and RSS every 30
+seconds. Provider sequence deltas count publications during capture.
+Missed slots are estimated by rounding each gap at the fake SDK to whole
+frame periods and subtracting one. Record load and run mode. See the
+[package results](../docs/studio-phase-8-testing.md) and the
+[physical checklist](../docs/studio-testing.md).
 
 The packages are private local tests. See [dependency review](../docs/license-audit.md)
 before any distribution. The existing companion release commands are unchanged.

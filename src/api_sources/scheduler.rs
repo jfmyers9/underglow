@@ -238,6 +238,13 @@ impl Scheduler {
         self.entries.get(id).map_or(0, |entry| entry.sequence)
     }
 
+    #[cfg(test)]
+    pub(super) fn in_flight(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.job.is_some())
+    }
+
     pub fn error(&self, id: &str) -> Option<Error> {
         self.entries.get(id)?.error
     }

@@ -1,4 +1,4 @@
-//! Installed WebView probe. Only constructed by --smoke-test dashboard in
+//! Installed WebView probe. Only constructed by --smoke-test in
 //! isolated simulation. Test values never cross the engine boundary.
 use std::sync::Mutex;
 use std::time::Instant;
@@ -11,6 +11,7 @@ pub enum SmokeTest {
     Api,
     Live,
     Dashboard(Mutex<Probe>),
+    Weather(Mutex<Probe>),
 }
 
 #[derive(Default)]
@@ -19,8 +20,49 @@ pub struct Probe {
     latencies: Vec<u128>,
 }
 
+// Values in thousandths, followed by independent expected row lengths.
+const WEATHER: [([Option<i64>; 3], [usize; 3]); 6] = [
+    ([Some(4800), Some(95000), Some(0)], [4, 9, 0]),
+    ([Some(-12000), Some(0), Some(499)], [0, 0, 0]),
+    ([Some(0), Some(50000), Some(500)], [3, 5, 1]),
+    ([Some(10000), Some(99999), Some(1999)], [6, 9, 3]),
+    ([Some(30000), Some(100000), Some(2000)], [12, 10, 4]),
+    ([Some(10000), None, Some(1000)], [6, 0, 2]),
+];
+
 impl SmokeTest {
     pub fn sample(&self, batch: &mut SampleBatch) -> Result<(), ()> {
+        if let Self::Weather(probe) = self {
+            if batch.fields.len() != 3 || batch.fields.iter().any(|f| f.health != Health::Ready) {
+                return Ok(());
+            }
+            // Start from a real shared fixture publication after engine restart.
+            let first = &batch.fields[0];
+            if batch.fields.iter().any(|f| {
+                f.sequence != first.sequence
+                    || f.age_ms != first.age_ms
+                    || f.key.connection_id != first.key.connection_id
+            }) {
+                return Err(());
+            }
+            let mut probe = probe.lock().map_err(|_| ())?;
+            probe.received.get_or_insert_with(Instant::now);
+            let n = probe.latencies.len();
+            for field in &mut batch.fields {
+                let i = WEATHER[0]
+                    .0
+                    .iter()
+                    .position(|v| *v == field.value_milli)
+                    .ok_or(())?;
+                field.value_milli = WEATHER[n % WEATHER.len()].0[i];
+                field.sequence = (n + 1).to_string();
+                if field.value_milli.is_none() {
+                    field.health = Health::Unavailable;
+                    field.reason = Some("field".into());
+                }
+            }
+            return Ok(());
+        }
         let Self::Dashboard(probe) = self else {
             return Ok(());
         };
@@ -72,6 +114,37 @@ pub fn smoke_presented(
         } else {
             eprintln!("Studio API builder failed at {keys:?}");
             app.exit(1);
+        }
+        return Ok(());
+    }
+    if let SmokeTest::Weather(probe) = smoke.inner() {
+        let mut probe = probe.lock().map_err(|_| ())?;
+        let elapsed = probe.received.take().ok_or(())?.elapsed().as_micros();
+        let case = probe.latencies.len() % WEATHER.len();
+        let [functions, numbers, arrows] = WEATHER[case].1;
+        let mut expected: Vec<_> = (1..=functions).map(|i| format!("f{i}")).collect();
+        expected.extend("1234567890".chars().take(numbers).map(|c| c.to_string()));
+        expected.extend(
+            ["arrowup", "arrowleft", "arrowdown", "arrowright"]
+                .into_iter()
+                .take(arrows)
+                .map(str::to_owned),
+        );
+        keys.sort();
+        expected.sort();
+        if keys != expected {
+            eprintln!("Wrong weather case {case}: {keys:?}");
+            app.exit(1);
+            return Err(());
+        }
+        probe.latencies.push(elapsed);
+        if probe.latencies.len() == 24 {
+            probe.latencies.sort_unstable();
+            println!(
+                "Studio smoke: 24 weather masks passed, p95 {} us, max {} us",
+                probe.latencies[22], probe.latencies[23]
+            );
+            app.exit(0);
         }
         return Ok(());
     }

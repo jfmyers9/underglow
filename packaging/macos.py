@@ -278,7 +278,8 @@ def build(args):
                'Open Anyway is not guaranteed, especially on managed Macs. Do not disable Gatekeeper.\n'
                if not args.sign_identity else 'Signing status: ' + mode + '\n'))
         if args.studio:
-            shutil.copy2(release.ROOT / 'docs/studio-testing.md', image_root / 'STUDIO.md')
+            for name in ('STUDIO.md', 'api-sources.md', 'setup-format.md'):
+                shutil.copy2(args.notices / name, image_root / name)
         dmg = product / (title.replace(' ', '-') + '-' + args.version + '-' + args.architecture + '.dmg')
         run('hdiutil', 'create', '-volname', title, '-srcfolder', image_root,
             '-format', 'UDZO', '-ov', dmg)

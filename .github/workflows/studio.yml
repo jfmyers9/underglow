@@ -1,9 +1,9 @@
 name: Underglow Studio
 on:
   push:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/studio_keyboard.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'docs/api-sources.md', 'docs/setup-format.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/studio_keyboard.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'scripts/studio_weather.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   pull_request:
-    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/studio_keyboard.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
+    paths: ['studio/**', 'packaging/**', 'scripts/dev.py', 'Makefile', 'docs/studio-testing.md', 'docs/api-sources.md', 'docs/setup-format.md', 'src/**', 'Cargo.*', 'build.rs', 'tests/setup_edits_cli.rs', 'tests/studio_keyboard.rs', 'tests/fixtures/**', 'scripts/studio_benchmark.py', 'scripts/studio_weather.py', 'tests/gradient_meter.rs', 'examples/api-*.json', 'tests/api_sources.rs', 'examples/cpu-meter.json', 'examples/cpu-memory.json', 'examples/system-dashboard.json', 'assets/icon/**', '.github/workflows/studio.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -86,4 +86,5 @@ jobs:
           fi
           python3 packaging/studio.py --fixture --rgb-sdk "$sdk" --analog-sdk "$sdk" --output "$output"
           "${display[@]}" packaging/smoke_studio.py "$output"
-          python3 scripts/studio_benchmark.py --parallel --seconds 3
+      - name: Check healthy and stalled API rendering through a request timeout
+        run: python3 scripts/studio_benchmark.py --parallel --seconds 13

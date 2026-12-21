@@ -1,8 +1,8 @@
 # Underglow
 
 Underglow Studio turns a Wooting keyboard into a dashboard for live system
-readings. Map CPU usage, RAM, battery level, and charging to keys and preview
-the layout before applying it. Underglow also supports animations and
+readings and public JSON APIs. Map CPU usage, RAM, battery level, charging
+or weather to keys and preview the layout before applying it. Underglow also supports animations and
 key-reactive effects through its companion controller and CLI. Wootility handles
 keyboard configuration.
 
@@ -21,6 +21,8 @@ lighting or enable login startup automatically.
 For native testing, [build the Studio package](studio/README.md#native-test-packages)
 or follow the [install, keyboard test and rollback guide](docs/studio-testing.md).
 The macOS DMG and Linux archive include a matching engine and companion.
+See the [API package test results](docs/studio-phase-8-testing.md) and
+[weather keyboard checklist](docs/studio-testing.md#test-a-weather-visualization-on-the-installed-pair).
 
 [Studio](studio/README.md) is the experimental visual editor for macOS and
 Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start

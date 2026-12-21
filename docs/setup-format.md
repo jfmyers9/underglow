@@ -210,7 +210,13 @@ restart it. Preserve the newer `state.json` separately. Copy the appropriate
 pre-upgrade snapshot to `state.json` with private permissions (0600), leaving
 the original backup and `connections.json` intact. Start the older engine
 with `--paused` in the same state directory and verify the selected setup.
-Later edits are in the preserved newer file.
+Keep the matching `api-cooldowns.json` with the newer source store.
+Restoring an earlier setup snapshot does not revoke approvals or restore
+deleted fields. To return to v4, stop the earlier engine, restore the
+preserved library and matching private source files with mode 0600, and
+start the matching engine paused. Check every connection and shared copy
+before enabling requests or lighting. Later edits stay in the version
+where they were made.
 
 ## Layer fields
 

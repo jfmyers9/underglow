@@ -180,6 +180,10 @@ fn store_preserves_prior_bytes_on_conflicts_and_rejects_unsafe_files() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+// These clock-driven tests share the process-wide HTTP permits. Prevent
+// unrelated scenarios from accidentally exercising worker saturation.
+static SCHEDULER_TEST: Mutex<()> = Mutex::new(());
+
 struct Fake {
     calls: AtomicUsize,
     failure: Mutex<Option<Error>>,
@@ -190,7 +194,7 @@ impl ApiTransport for Fake {
         if let Some(e) = *self.failure.lock().unwrap() {
             Err(e)
         } else {
-            Ok(series())
+            Document::parse(br#"{"sensors":[{"speed.m/s":0},{"speed.m/s":-3.5005}],"units":{"speed":"m/s"},"x":1,"y":2,"z":3}"#)
         }
     }
 }
@@ -210,9 +214,16 @@ fn until(mut done: impl FnMut() -> bool) {
 
 #[test]
 fn two_consumers_share_four_polls_per_hour_and_lose_demand_after_five_seconds() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
     let start = Instant::now();
     let f = fake();
-    let mut source = source_for(draft());
+    let mut definition = draft();
+    for name in ["x", "y", "z"] {
+        definition
+            .fields
+            .push(select(serde_json::json!([{"key":name}])));
+    }
+    let mut source = source_for(definition);
     source.request.interval_seconds = 900;
     let mut scheduler = Scheduler::new(f.clone(), start);
     scheduler.configure(&source, start);
@@ -227,7 +238,11 @@ fn two_consumers_share_four_polls_per_hour_and_lose_demand_after_five_seconds() 
             until(|| {
                 scheduler.tick(now);
                 scheduler.read("demo", now).is_some_and(|b| {
-                    b.sequence == frame / (900 * 60) + 1 && b.fields["0"] == ready(-3501)
+                    b.sequence == frame / (900 * 60) + 1
+                        && b.fields["0"] == ready(-3501)
+                        && b.fields["1"] == ready(1000)
+                        && b.fields["2"] == ready(2000)
+                        && b.fields["3"] == ready(3000)
                 })
             });
         }
@@ -240,6 +255,7 @@ fn two_consumers_share_four_polls_per_hour_and_lose_demand_after_five_seconds() 
 
 #[test]
 fn backoff_keeps_valid_data_and_blocked_sources_stop() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
     let f = fake();
     let mut s = Scheduler::new(f.clone(), Instant::now());
     let start = Instant::now();
@@ -274,6 +290,7 @@ fn backoff_keeps_valid_data_and_blocked_sources_stop() {
 
 #[test]
 fn disabling_during_a_slow_request_drops_its_receiver_without_waiting() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
     use std::sync::mpsc;
     struct Slow(mpsc::Sender<()>, Mutex<mpsc::Receiver<()>>);
     impl ApiTransport for Slow {
@@ -286,7 +303,7 @@ fn disabling_during_a_slow_request_drops_its_receiver_without_waiting() {
                 .unwrap();
             assert!(cancel.load(Ordering::Acquire));
             self.0.send(()).unwrap();
-            Ok(series())
+            Document::parse(br#"{"sensors":[{"speed.m/s":0},{"speed.m/s":-3.5005}],"units":{"speed":"m/s"},"x":1,"y":2,"z":3}"#)
         }
     }
     let (send, recv) = mpsc::channel();
@@ -308,6 +325,7 @@ fn disabling_during_a_slow_request_drops_its_receiver_without_waiting() {
 
 #[test]
 fn test_once_is_inert_before_consent_and_cannot_start_automatic_retries() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
     let f = fake();
     *f.failure.lock().unwrap() = Some(Error::Offline);
     let stop = AtomicBool::new(true);
@@ -322,4 +340,95 @@ fn test_once_is_inert_before_consent_and_cannot_start_automatic_retries() {
         Err(Error::Offline)
     ));
     assert_eq!(f.calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn connections_poll_independently_and_refresh_once_after_wake() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
+    let start = Instant::now();
+    let f = fake();
+    let mut scheduler = Scheduler::new(f.clone(), start);
+    let mut source = source_for(draft());
+    scheduler.configure(&source, start);
+    source.connection_id = "other".into();
+    source.request.interval_seconds = 900;
+    scheduler.configure(&source, start);
+    for second in 0..=60 {
+        let now = start + Duration::from_secs(second);
+        scheduler.read("demo", now);
+        scheduler.read("other", now);
+        scheduler.tick(now);
+        if second == 0 || second == 60 {
+            until(|| {
+                scheduler.tick(now);
+                scheduler.sequence("demo") == 1 + second / 60 && scheduler.sequence("other") == 1
+            });
+        }
+    }
+    assert_eq!(f.calls.load(Ordering::Relaxed), 3);
+    // A suspended client resumes before the first post-wake scheduler tick.
+    let wake = start + Duration::from_secs(7200);
+    assert!(scheduler.read("demo", wake).is_none());
+    scheduler.tick(wake);
+    until(|| {
+        scheduler.tick(wake);
+        scheduler.sequence("demo") == 3
+    });
+    assert!(scheduler.peek("other", wake).is_none());
+    assert_eq!(f.calls.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn transient_errors_recover_but_permanent_failures_clear_and_block() {
+    let _serial = SCHEDULER_TEST.lock().unwrap();
+    for failure in [
+        Error::Offline,
+        Error::Timeout,
+        Error::Http(503, None),
+        Error::Http(403, None),
+        Error::Http(404, None),
+        Error::Json,
+        Error::WeatherTime,
+    ] {
+        let start = Instant::now();
+        let f = fake();
+        let mut scheduler = Scheduler::new(f.clone(), start);
+        scheduler.configure(&source_for(draft()), start);
+        let transient = matches!(
+            failure,
+            Error::Offline | Error::Timeout | Error::Http(503, _)
+        );
+        for second in 0..=140 {
+            let now = start + Duration::from_secs(second);
+            if second == 60 {
+                *f.failure.lock().unwrap() = Some(failure);
+            }
+            scheduler.read("demo", now);
+            scheduler.tick(now);
+            if second == 0 {
+                until(|| {
+                    scheduler.tick(now);
+                    scheduler.sequence("demo") == 1
+                });
+            } else if second == 60 {
+                until(|| {
+                    scheduler.tick(now);
+                    scheduler.error("demo") == Some(failure)
+                });
+                assert_eq!(scheduler.peek("demo", now).is_some(), transient);
+                *f.failure.lock().unwrap() = None;
+            } else if scheduler.in_flight("demo") {
+                until(|| {
+                    scheduler.tick(now);
+                    !scheduler.in_flight("demo")
+                });
+            }
+        }
+        let recovered = transient || failure == Error::WeatherTime;
+        assert_eq!(
+            f.calls.load(Ordering::Relaxed),
+            if recovered { 3 } else { 2 }
+        );
+        assert_eq!(scheduler.error("demo").is_none(), recovered);
+    }
 }

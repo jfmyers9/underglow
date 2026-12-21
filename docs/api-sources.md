@@ -227,5 +227,6 @@ in a test but cannot serve as current weather.
   explicit tests too. Permanent failures stop that watch's automatic retries.
   Correct and retest the source before starting another watch.
 - Real HTTP is disabled in CI and in the development simulator. Package
-  smoke checks use a fixture and report credential service discovery only.
+  checks default to offline fixtures. Only an explicit local live weather
+  check contacts Open-Meteo. Credential probes check service discovery only.
   Authenticated APIs remain disabled pending packaged background access tests.

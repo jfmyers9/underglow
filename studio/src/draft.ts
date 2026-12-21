@@ -247,8 +247,8 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
         const caps = document.querySelectorAll<HTMLElement>(".cap.lit[data-key]");
         void invoke("smoke_presented", {
           keys: Array.from(caps, cap => cap.dataset.key),
-          charging: frame.meters.indicator.normalized,
-          level: frame.meters["battery-arrows"].normalized,
+          charging: frame.meters.indicator?.normalized,
+          level: frame.meters["battery-arrows"]?.normalized,
         });
       });
     });

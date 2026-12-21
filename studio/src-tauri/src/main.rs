@@ -169,6 +169,11 @@ fn main() {
             SmokeTest::Api
         } else if std::env::args_os()
             .nth(2)
+            .is_some_and(|arg| arg == "weather")
+        {
+            SmokeTest::Weather(Default::default())
+        } else if std::env::args_os()
+            .nth(2)
             .is_some_and(|arg| arg == "dashboard")
         {
             SmokeTest::Dashboard(Default::default())
