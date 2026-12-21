@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { CommandBuilder } from "./CommandBuilder";
+import { CommandDetail } from "./CommandDetail";
+import {fieldName,type Commands,type CommandField,type CommandForm} from "./commandSources";
 import { ApiBuilder } from "./ApiBuilder";
 import { ApiSourceDetail } from "./ApiSourceDetail";
 import { count, friendly, partName, pathName, type Details, type Form, type List, type Source } from "./apiSources";
@@ -27,6 +30,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
+  commands:boolean;changed:()=>void;
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
   api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
@@ -40,7 +44,7 @@ export function Sources(props: Props) {
   const [metric, choose] = useState<Metric>("cpu.usage");
   const [example,setExample]=useState<{source:string;values:Record<string,number>}>();
   const [chosen,pick]=useState<Details["fields"][number]>();
-  function open(next?:string){pick(undefined);setPage(next);}
+  function open(next?:string){pick(undefined);chooseCommand(undefined);setPage(next);}
   const [page, setPage] = useState<string | undefined>(props.weather ? "new" : undefined);
   const [copy, setCopy] = useState<Form>();
   const [list, setList] = useState<List>();
@@ -58,6 +62,24 @@ export function Sources(props: Props) {
     }).catch(e => {if (mounted) report(String(e));});
     return () => {mounted = false;};
   }, [api, generation, reload]);
+  const [commands,setCommands]=useState<Commands>();
+  const [commandError,showError]=useState("");
+  const [version,reloadCommands]=useState(0);
+  const [copyCommand,duplicate]=useState<CommandForm>();
+  const [choice,chooseCommand]=useState<CommandField>();
+  const [test,setTest]=useState<{id:string;values:(number|null)[]}>();
+  const commandPage=page?.startsWith("command:");
+  const current=commands?.sources.find(s=>"command:"+s.connection_id===page);
+  useEffect(()=>{
+    if(!props.commands||!generation)return;
+    let active=true;
+    invoke<Commands>("command_list",{generation}).then(list=>{
+      if(active){setCommands(list);showError("");}
+    }).catch(e=>{if(active)showError(String(e));});
+    return ()=>{active=false};
+  },[generation,props.commands,version]);
+  function renew(){reloadCommands(n=>n+1);props.changed();}
+  function build(form?:CommandForm){duplicate(form);open("command:new");}
   const source = list?.sources.find(s => s.id === page);
   function create(form?:Form) { setCopy(form); open("new"); }
   const signal = draft.signals.find(s => s.id === id);
@@ -78,6 +100,13 @@ export function Sources(props: Props) {
             <output>{display(m, reading.value)}</output>
           </button>;
         })}
+        <div className="label">Commands</div>
+        {generation && props.commands?<>
+          <button className="add-api" aria-pressed={page==="command:new"} onClick={()=>build()}>+ Add command</button>
+          {commands?.sources.map(s=><button key={s.connection_id} aria-pressed={s===current} onClick={()=>open("command:"+s.connection_id)}>
+            <span>{s.name}<small>{count(s.fields.length)} · {s.approved?"Approved":"Runs off"}</small></span></button>)}
+          {commandError&&<p className="invalid">{commandError} <button className="link" onClick={renew}>Retry</button></p>}
+        </>:<p>{generation?"Update the engine to add commands.":"Connect to the engine to add commands."}</p>}
         <div className="label">Web APIs</div>
         {api && generation ? <>
           <button className="add-api" aria-pressed={page==="new"} onClick={()=>create()}>+ Add web API</button>
@@ -103,7 +132,18 @@ export function Sources(props: Props) {
           {override(draft,s.id)!==undefined && <em>Simulated</em>}</button>)}
         {!!Object.keys(draft.overrides).length && <button className="link restore" onClick={() => props.edit({kind:"all-live"})}>Return all to Live</button>}
       </div>
-      {page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
+      {commandPage && generation ? (
+        !commands?<p>{commandError||"Loading commands…"}</p>:
+        page==="command:new"?<CommandBuilder generation={generation} list={commands} initial={copyCommand} refresh={renew}
+          saved={(id,values)=>{setTest({id,values});open("command:"+id);renew();}}/>:
+        !current?<div><p>{commandError||"Reading saved source…"}</p><button onClick={renew}>Refresh</button></div>:
+        choice?<CommandSignalForm key={choice.field_id} field={choice} source={current.connection_id} {...props}
+          back={()=>chooseCommand(undefined)} done={id=>{open();select(id)}}/>:
+        <CommandDetail key={current.connection_id} source={current} list={commands} generation={generation}
+          values={test?.id===current.connection_id?test.values:undefined} refresh={renew} select={chooseCommand}
+          duplicate={build} used={draft.command_signals.some(s=>s.key.connection_id===current.connection_id)}
+          remove={()=>{open();renew();}}/>
+      ):page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
         source && chosen ? <FieldDetail key={chosen.id} {...props} selected={chosen} source={source}
           back={()=>pick(undefined)} select={id=>{open();select(id);}}/> :
         source ? <ApiSourceDetail dirty={draft.dirty} configure={props.apiActivation}
@@ -123,7 +163,9 @@ export function Sources(props: Props) {
           refresh={()=>refresh(n=>n+1)} saved={(next,values)=>{if(next.saved)setExample({source:next.saved,values});setList(next);open(next.saved??undefined);}}/>) :
       command ? <div className="source-detail" key={command.id}>
         <h2>Edit command signal</h2>
-        <p>Simulate a value to preview this meter. Live command execution is unavailable.</p>
+        <p>Simulate a value to preview this meter.</p>
+        {commands?.sources.some(s=>s.connection_id===command.key.connection_id)&&
+          <button className="link" onClick={()=>open("command:"+command.key.connection_id)}>Manage command and live readings</button>}
         <EditFieldSignal signal={command} draft={draft} edit={props.edit}/>
         <FieldPreview signal={command} draft={draft} edit={props.edit}/>
         {!draft.layers.some(l=>l.meter?.signal===command.id) && <button className="link remove" onClick={async()=>{
@@ -337,5 +379,32 @@ function Repair({signal,linked,available,generation,edit}:{
       </>}
       {error && <p className="invalid" role="alert">{error}</p>}
     </>}
+  </div>;
+}
+
+function CommandSignalForm({field,source,back,done,draft,edit,bind,close,keys,error}:Props&{
+  field:CommandField;source:string;back:()=>void;done:(id?:string)=>void
+}){
+  const [initial]=useState<FieldSettings>(()=>({name:fieldName(field).slice(0,128),unit:field.unit,min_milli:0,max_milli:field.unit==="GiB"?1000000:100000}));
+  const [settings,update]=useState<FieldSettings|undefined>(initial);
+  const [busy,wait]=useState(false);
+  const full=draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
+  async function submit(target?:string[]){
+    if(!settings||busy||full)return;
+    wait(true);
+    const next=await edit({kind:"create-command-field",key:{connection_id:source,field_id:field.field_id},settings,
+      destination:bind?{kind:"bind",layer:bind.id}:target?{kind:"meter",keys:target}:{kind:"standalone"}});
+    wait(false);
+    if(next){if(target||bind)close();else done(next.command_signals.at(-1)?.id);}
+  }
+  return <div className="source-detail">
+    <div className="line"><h2>New command signal</h2><button className="link" onClick={back}>Back</button></div>
+    <NativeFields initial={initial} change={update}/>
+    {full&&<p className="invalid">This draft already has 16 signals.</p>}
+    {error&&<p className="invalid" role="alert">{error}</p>}
+    {bind?<button disabled={full||busy||!settings} onClick={()=>submit()}>Link to {bind.name}</button>:
+      <MeterTarget draft={draft} keys={keys} existing={false} disabled={full||busy||!settings} submit={submit}
+        preset={field.unit==="GiB"?"Number row":"F1–F12"}/>}
+    <p>Use Simulate to preview a meter. Check real readings in the source panel.</p>
   </div>;
 }

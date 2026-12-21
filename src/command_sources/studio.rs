@@ -2,8 +2,9 @@
 //! preview leases never enter the setup, source store or engine state file.
 use super::{
     live::Live,
+    output::Output,
     runner, scheduler,
-    store::{Source, Store},
+    store::{Field, Source, Store},
 };
 use crate::{ownership::Error, source_store};
 use serde_json::{Value, json};
@@ -15,13 +16,14 @@ use std::{
 use underglow::{
     control::{
         api::{FieldKey, FieldReading},
-        command::{Operation, Purpose},
+        command::{Builder, Format, Operation, Purpose},
     },
-    meter::FieldSample,
+    meter::FieldProvider,
     setup::SetupDocument,
+    setup_library::SetupLibrary,
 };
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone)]
 struct Guard {
     library: u64,
     active: Option<(String, u64)>,
@@ -35,12 +37,23 @@ struct Review {
     expires: Instant,
 }
 
+struct Preparing {
+    token: String,
+    guard: Guard,
+    result: std::sync::mpsc::Receiver<source_store::Result<Source>>,
+    expires: Instant,
+}
+
 #[derive(Default)]
 pub(crate) struct Studio {
+    preparing: Option<Preparing>,
+    drafts: BTreeMap<String, (Source, Guard)>,
     live: Live,
     reviews: BTreeMap<String, Review>,
     clock: Option<(Instant, SystemTime)>,
     next_check: Option<Instant>,
+    next_probe: Option<Instant>,
+    probe: Option<std::sync::mpsc::Receiver<Vec<Source>>>,
 }
 
 impl Studio {
@@ -49,6 +62,10 @@ impl Studio {
     }
 
     fn stop(&mut self, id: Option<&str>) {
+        if id.is_none() {
+            self.preparing = None;
+        }
+        self.drafts.retain(|k, _| id.is_some_and(|id| id != k));
         self.reviews
             .retain(|_, r| id.is_some_and(|k| k != r.source.connection_id));
         for (key, e) in &mut self.live.scheduler().entries {
@@ -67,29 +84,70 @@ impl Studio {
                 return Err(error.into());
             }
         };
-        self.reviews
-            .retain(|_, r| r.guard.store == store.revision && store.sources.contains(&r.source));
-        self.live.scheduler().configure(&store.sources, now);
-        for s in &store.sources {
-            let checking = {
-                let state = self.live.scheduler();
-                let e = &state.entries[&s.connection_id];
-                e.approved || e.test.is_some()
+        self.reviews.retain(|_, r| {
+            r.guard.store == store.revision
+                && (r.source.fields.is_empty() || store.sources.contains(&r.source))
+        });
+        self.drafts.retain(|_, (_, g)| g.store == store.revision);
+        let mut sources = store.sources.clone();
+        sources.extend(self.drafts.values().map(|(s, _)| s.clone()));
+        self.live.scheduler().configure(&sources, now);
+        Ok(store)
+    }
+
+    // A selected path can be slow or disappear. Background identity checks
+    // must never hold the scheduler lock or block the engine's frame loop.
+    // Workers independently verify each invocation before and after execution.
+    fn probe_identities(&mut self, now: Instant) {
+        if runner::simulated() {
+            return;
+        }
+        if let Some(rx) = &self.probe {
+            let failed = match rx.try_recv() {
+                Ok(failed) => failed,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => {
+                    self.probe = None;
+                    self.stop(None);
+                    return;
+                }
             };
-            if checking && runner::unchanged(s).is_err() {
-                // A source can disappear between invocations without any
-                // mutation of the saved definition.
-                self.reviews
-                    .retain(|_, r| r.source.connection_id != s.connection_id);
-                self.live
-                    .scheduler()
-                    .entries
-                    .get_mut(&s.connection_id)
-                    .unwrap()
-                    .stop("identity_changed");
+            self.probe = None;
+            for source in failed {
+                let id = &source.connection_id;
+                if self.live.scheduler().entries.get(id).is_some_and(|e| {
+                    e.source.same_execution(&source) && (e.approved || e.test.is_some())
+                }) {
+                    self.stop(Some(id));
+                    if let Some(e) = self.live.scheduler().entries.get_mut(id) {
+                        e.reason = Some("identity_changed".into());
+                    }
+                }
             }
         }
-        Ok(store)
+        if self.next_probe.is_some_and(|next| now < next) {
+            return;
+        }
+        self.next_probe = Some(now + Duration::from_millis(500));
+        let mut active = self
+            .live
+            .scheduler()
+            .entries
+            .values()
+            .filter(|e| e.approved || e.test.is_some())
+            .map(|e| e.source.clone())
+            .collect::<Vec<_>>();
+        if active.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.probe = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("command-identities".into())
+            .spawn(move || {
+                active.retain(|s| runner::unchanged(s).is_err());
+                let _ = tx.send(active);
+            });
     }
 
     fn expire(&mut self, now: Instant, wall: SystemTime) {
@@ -102,11 +160,24 @@ impl Studio {
         });
         self.reviews.retain(|_, r| !wake && now < r.expires);
         self.live.scheduler().expire(now, wake);
+        if self
+            .preparing
+            .as_ref()
+            .is_some_and(|p| wake || now >= p.expires)
+        {
+            self.preparing = None;
+        }
+        if !self.drafts.is_empty() {
+            let state = self.live.scheduler();
+            self.drafts
+                .retain(|k, _| state.entries.get(k).is_some_and(|e| e.test.is_some()));
+        }
     }
 
     pub fn advance(&mut self, dir: &Path) {
         let now = Instant::now();
         self.expire(now, SystemTime::now());
+        self.probe_identities(now);
         let done = self.live.poll(now);
         let check = self.next_check.is_some_and(|t| now >= t)
             && self
@@ -161,11 +232,45 @@ impl Studio {
             .collect()
     }
 
+    fn ticket(
+        &mut self,
+        s: &Source,
+        purpose: Purpose,
+        guard: Guard,
+        now: Instant,
+        refs: std::collections::BTreeSet<String>,
+    ) -> Result<Value, Error> {
+        let connection_id = s.connection_id.clone();
+        let fixture = runner::simulated();
+        let ticket = source_store::id("review")?;
+        self.reviews
+            .retain(|_, r| r.source.connection_id != connection_id);
+        self.reviews.insert(
+            ticket.clone(),
+            Review {
+                guard,
+                source: s.clone(),
+                purpose,
+                expires: now + Duration::from_secs(60),
+            },
+        );
+        Ok(json!({
+            "ticket": ticket, "purpose": purpose, "expires_in_seconds": 60,
+            "fixture": fixture, "connection_id": connection_id, "name": s.name,
+            "execution_revision": s.execution_revision.to_string(),
+            "program": s.program, "args": s.args, "working_dir": s.working_dir,
+            "environment": s.environment, "sha256": s.sha256,
+            "mount":s.mount,"volume": [s.volume.0.to_string(), s.volume.1.to_string()],
+            "reader": s.reader, "format":s.format,"references":refs, "fields": s.fields,
+            "interval_seconds": s.interval_seconds, "timeout_seconds": s.timeout_seconds,
+        }))
+    }
+
     pub fn handle(
         &mut self,
         dir: &Path,
         active: Option<&SetupDocument>,
-        library: Option<u64>,
+        library: Option<&SetupLibrary>,
         op: Operation,
     ) -> Result<Value, Error> {
         let now = Instant::now();
@@ -195,7 +300,7 @@ impl Studio {
         let store = self.refresh(dir, now)?;
         let guard = || -> Result<Guard, Error> {
             Ok(Guard {
-                library: library.ok_or("Library unavailable")?,
+                library: library.ok_or("Library unavailable")?.revision,
                 active: active.map(|doc| (doc.id.clone(), doc.revision)),
                 store: store.revision,
             })
@@ -206,6 +311,21 @@ impl Studio {
                 .iter()
                 .find(|s| s.connection_id == id)
                 .ok_or("Unknown command source")
+        };
+        let references = |id: &str| {
+            let mut names = std::collections::BTreeSet::new();
+            for doc in active
+                .into_iter()
+                .chain(library.into_iter().flat_map(|l| l.documents.iter()))
+            {
+                if doc
+                    .fields_for(FieldProvider::Command)
+                    .any(|s| s.connection_id == id)
+                {
+                    names.insert(doc.name.clone());
+                }
+            }
+            names
         };
         let fixture = runner::simulated();
         match op {
@@ -223,6 +343,9 @@ impl Studio {
                             "execution_revision": s.execution_revision.to_string(),
                             "fields": s.fields,
                             "approved": e.approved,
+                            "interval_seconds":s.interval_seconds,"timeout_seconds":s.timeout_seconds,
+                            "format":s.format.kind_name(),
+                            "references":references(&s.connection_id),
                             "tested": e.tested(),
                             "running": e.pending.is_some(),
                             "reason": e.reason,
@@ -230,7 +353,7 @@ impl Studio {
                     })
                     .collect::<Vec<_>>();
                 Ok(
-                    json!({"revision":store.revision.to_string(),"fixture":fixture,"sources":sources}),
+                    json!({"revision":store.revision.to_string(),"library_revision":guard()?.library.to_string(),"fixture":fixture,"sources":sources}),
                 )
             }
             Operation::Review {
@@ -249,36 +372,16 @@ impl Studio {
                         return Err("Run a successful reviewed test first".into());
                     }
                 }
-                let ticket = source_store::id("review")?;
-                self.reviews
-                    .retain(|_, r| r.source.connection_id != connection_id);
-                self.reviews.insert(
-                    ticket.clone(),
-                    Review {
-                        guard: guard()?,
-                        source: s.clone(),
-                        purpose,
-                        expires: now + Duration::from_secs(60),
-                    },
-                );
-                Ok(json!({
-                    "ticket": ticket, "purpose": purpose, "expires_in_seconds": 60,
-                    "fixture": fixture, "connection_id": connection_id, "name": s.name,
-                    "execution_revision": s.execution_revision.to_string(),
-                    "program": s.program, "args": s.args, "working_dir": s.working_dir,
-                    "environment": s.environment, "sha256": s.sha256,
-                    "volume": [s.volume.0.to_string(), s.volume.1.to_string()],
-                    "reader": s.reader, "fields": s.fields,
-                    "interval_seconds": s.interval_seconds, "timeout_seconds": s.timeout_seconds,
-                }))
+                self.ticket(s, purpose, guard()?, now, references(&connection_id))
             }
             Operation::Confirm { ticket } => {
                 let review = self
                     .reviews
                     .remove(&ticket)
                     .ok_or("Unknown or expired review")?;
-                let s = source(&review.source.connection_id)?;
-                if review.guard != guard()? || review.source != *s {
+                let s = &review.source;
+                let draft = s.fields.is_empty();
+                if review.guard != guard()? || (!draft && s != source(&s.connection_id)?) {
                     return Err("Review changed. Review again.".into());
                 }
                 runner::unchanged(s)?;
@@ -287,7 +390,17 @@ impl Studio {
                         let job = source_store::id("test")?;
                         // The worker rechecks the execution under its own lock.
                         drop(lock);
+                        if draft {
+                            let mut sources = store.sources.clone();
+                            sources.extend(self.drafts.values().map(|(s, _)| s.clone()));
+                            sources.push(s.clone());
+                            self.live.scheduler().configure(&sources, now);
+                        }
                         self.live.test(dir, s, job.clone(), now)?;
+                        if draft {
+                            self.drafts
+                                .insert(s.connection_id.clone(), (s.clone(), review.guard));
+                        }
                         Ok(json!({"state":"running","job":job,"fixture":fixture}))
                     }
                     Purpose::Live => {
@@ -303,26 +416,176 @@ impl Studio {
             }
             Operation::Result { job } => {
                 let state = self.live.scheduler();
-                let test = state
+                let entry = state
                     .entries
                     .values()
-                    .filter_map(|e| e.test.as_ref())
-                    .find(|t| t.job == job)
+                    .find(|e| e.test.as_ref().is_some_and(|t| t.job == job))
                     .ok_or("Unknown or expired test")?;
-                let value = |sample| match sample {
-                    FieldSample::Ready(n) => Some(n.get()),
-                    _ => None,
-                };
-                Ok(match &test.result {
+                Ok(match &entry.test.as_ref().unwrap().result {
                     None => json!({"state":"running","fixture":fixture}),
                     Some(Err(err)) => {
                         json!({"state":"failed","fixture":fixture,"reason":err.to_string()})
                     }
-                    Some(Ok(disk)) => {
-                        json!({"state":"ready","fixture":fixture,"used_percent_milli":value(disk.used_percent),"available_gib_milli":value(disk.available_gib)})
+                    Some(Ok(out)) => {
+                        let mut value = json!({"state":"ready","fixture":fixture,"nodes":out.nodes,"truncated":out.truncated});
+                        if entry.source.format == Format::Disk {
+                            value["mount"] =
+                                json!(entry.source.mount.as_deref().unwrap_or(runner::MOUNT));
+                            value["used_percent_milli"] = json!(out.nodes[0].milli);
+                            value["available_gib_milli"] = json!(out.nodes[1].milli);
+                        }
+                        value
                     }
                 })
             }
+            Operation::Build { request } => match *request {
+                Builder::Example { form } => {
+                    if !super::store::valid_form(&form) {
+                        return Err("Check the paths, arguments and timing.".into());
+                    }
+                    let out = Output::example(&form.format)?;
+                    Ok(json!({"state":"example","nodes":out.nodes,"truncated":out.truncated}))
+                }
+                Builder::Review { form, revision } => {
+                    if store.revision.to_string() != revision {
+                        return Err("Sources changed. Refresh and review again.".into());
+                    }
+                    if !super::store::valid_form(&form) {
+                        return Err("Check the paths, arguments and timing.".into());
+                    }
+                    if self.preparing.is_some() {
+                        return Err("Another command is being reviewed. Try again shortly.".into());
+                    }
+                    let token = source_store::id("prepare")?;
+                    let (tx, result) = std::sync::mpsc::sync_channel(1);
+                    // Path checks and executable hashing must never block a frame.
+                    std::thread::Builder::new()
+                        .name("review-program".into())
+                        .spawn(move || {
+                            let _ = tx.send(Source::capture(form));
+                        })?;
+                    self.preparing = Some(Preparing {
+                        token: token.clone(),
+                        guard: guard()?,
+                        result,
+                        expires: now + Duration::from_secs(15),
+                    });
+                    Ok(json!({"token":token}))
+                }
+                Builder::Prepared { token } => {
+                    let p = self
+                        .preparing
+                        .as_ref()
+                        .filter(|p| p.token == token)
+                        .ok_or("Review expired")?;
+                    let result = match p.result.try_recv() {
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            return Ok(json!({"state":"pending"}));
+                        }
+                        other => other,
+                    };
+                    let p = self.preparing.take().unwrap();
+                    if p.guard != guard()? {
+                        return Err("Sources changed. Review again.".into());
+                    }
+                    let s = result.map_err(|_| "Program check interrupted")?.map_err(
+                        |_| "Check the executable, its permissions and working directory.",
+                    )?;
+                    if self.reviews.len() >= 36 {
+                        return Err("Too many pending reviews.".into());
+                    }
+                    self.ticket(&s, Purpose::Test, p.guard, now, Default::default())
+                }
+                Builder::Save { job, selected } => {
+                    let s = {
+                        let state = self.live.scheduler();
+                        let e = state
+                            .entries
+                            .values()
+                            .find(|e| e.test.as_ref().is_some_and(|t| t.job == job))
+                            .ok_or("Test expired. Run once again.")?;
+                        let output = e
+                            .test
+                            .as_ref()
+                            .and_then(|t| t.result.as_ref()?.as_ref().ok())
+                            .ok_or("A successful test is required.")?;
+                        if !e.source.fields.is_empty() {
+                            if selected.len() != e.source.fields.len()
+                                || selected.iter().zip(&e.source.fields).any(|(i, f)| {
+                                    output.selector(&e.source.format, *i).as_deref()
+                                        != Some(f.selector.as_str())
+                                })
+                            {
+                                return Err(
+                                    "This test was already saved with a different field selection."
+                                        .into(),
+                                );
+                            }
+                            return Ok(json!({"saved":e.source.connection_id}));
+                        }
+                        let (draft, base) = self
+                            .drafts
+                            .get(&e.source.connection_id)
+                            .ok_or("Test expired")?;
+                        if base != &guard()? || draft != &e.source {
+                            return Err("The source or library changed. Test again.".into());
+                        }
+                        let mut s = draft.clone();
+                        if !(1..=32).contains(&selected.len()) {
+                            return Err("Choose one to 32 numeric fields.".into());
+                        }
+                        for i in selected {
+                            let selector = output
+                                .selector(&s.format, i)
+                                .ok_or("Select a numeric field.")?;
+                            if s.fields.iter().any(|f| f.selector == selector) {
+                                return Err("Duplicate field.".into());
+                            }
+                            s.fields.push(Field {
+                                field_id: source_store::id("field")?,
+                                selector,
+                                unit: output.nodes[i].unit.clone().unwrap_or_default(),
+                            });
+                        }
+                        s
+                    };
+                    runner::unchanged(&s)?;
+                    let mut next = store.clone();
+                    next.sources.push(s.clone());
+                    let mut current = store;
+                    current.commit(dir, next)?;
+                    let id = s.connection_id.clone();
+                    self.drafts.remove(&id);
+                    // Carry only the matching one-shot receipt across field selection.
+                    self.live.scheduler().entries.get_mut(&id).unwrap().source = s;
+                    Ok(json!({"saved":id}))
+                }
+                Builder::Details { connection_id } => {
+                    let s = source(&connection_id)?;
+                    Ok(json!({"form":s.form(),"revision":s.revision.to_string()}))
+                }
+                Builder::Delete {
+                    connection_id,
+                    revision,
+                    library_revision,
+                } => {
+                    if revision != store.revision.to_string()
+                        || library_revision != guard()?.library.to_string()
+                    {
+                        return Err("Sources changed. Refresh before deleting.".into());
+                    }
+                    source(&connection_id)?;
+                    if !references(&connection_id).is_empty() {
+                        return Err("Remove this source from all saved setups first.".into());
+                    }
+                    let mut next = store.clone();
+                    next.sources.retain(|s| s.connection_id != connection_id);
+                    let mut current = store;
+                    current.commit(dir, next)?;
+                    self.stop(Some(&connection_id));
+                    Ok(json!({"state":"deleted"}))
+                }
+            },
             Operation::Read { connection_id } => {
                 let keys = source(&connection_id)?
                     .fields
@@ -389,7 +652,7 @@ mod tests {
                 &id,
                 serial,
                 now,
-                Ok(super::super::Fixture::MacosData.sample().unwrap()),
+                Ok(super::super::Fixture::MacosData.sample().unwrap().into()),
             );
             assert!(studio.reviews.is_empty());
             assert!(!state.entries[&id].tested());

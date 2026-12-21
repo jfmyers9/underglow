@@ -777,6 +777,7 @@ impl Runtime {
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
             control::command::FEATURE.into(),
+            control::command::BUILDER.into(),
             control::command::READINGS.into(),
             control::api::READINGS.into(),
             control::api::ACTIVATION.into(),
@@ -1807,7 +1808,7 @@ pub fn run(
                     command_reply = Some(commands.handle(
                         &runtime.dir,
                         runtime.config.setup.as_ref(),
-                        runtime.library().ok().map(|l| l.revision),
+                        runtime.library().ok(),
                         command,
                     )?);
                     return Ok(());

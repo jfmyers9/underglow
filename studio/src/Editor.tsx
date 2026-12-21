@@ -132,7 +132,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         })}
         {draft.command_signals.map(s=><button className="signal-row" key={s.id} onClick={()=>sources(s.id)}
           data-simulated={override(draft,s.id)!==undefined}>
-          <span>{s.name}<small>{override(draft,s.id)===undefined?"Command · Offline":"Simulated · "+nativeValue(override(draft,s.id),s.unit)}</small></span>
+          <span>{s.name}<small>{override(draft,s.id)===undefined?"Command · Preview off":"Simulated · "+nativeValue(override(draft,s.id),s.unit)}</small></span>
         </button>)}
         {!draft.signals.length && !draft.api_signals.length && !draft.command_signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
@@ -209,7 +209,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources key={generation} apiActivation={!!output?.apiActivation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "sources" && <Sources key={generation} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

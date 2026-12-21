@@ -1,5 +1,4 @@
-//! Generation-scoped, typed operations. The client can name a stored
-//! definition, never supply an invocation or an observation.
+//! Generation-scoped operations. Execution requires a separate reviewed ticket.
 use super::{Action, ControlError, SampleBatch, api::FieldKey};
 use crate::{
     meter::{FieldProvider, MetricSet},
@@ -21,6 +20,10 @@ pub enum Purpose {
 #[derive(Debug, Serialize, Deserialize, clap::Subcommand)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Operation {
+    #[command(skip)]
+    Build {
+        request: Box<Builder>,
+    },
     /// Inspect safe metadata without starting a job.
     List,
     /// Inspect exactly what a single-use confirmation will authorize.
@@ -111,4 +114,78 @@ pub fn readings(
         return Err(ControlError::Invalid);
     }
     Ok(batch)
+}
+
+pub const BUILDER: &str = "studio-command-builder-v1";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Format {
+    #[default]
+    Disk,
+    Number {
+        suffix: String,
+    },
+    Lines {
+        header: bool,
+    },
+    Table {
+        tabs: bool,
+        header: bool,
+        keyed: bool,
+    },
+    Json,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    pub name: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub working_dir: String,
+    #[serde(default)]
+    pub folder: Option<String>,
+    pub interval_seconds: u64,
+    pub timeout_seconds: u64,
+    pub format: Format,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Builder {
+    Review {
+        form: Form,
+        revision: String,
+    },
+    Prepared {
+        token: String,
+    },
+    Example {
+        form: Form,
+    },
+    Save {
+        job: String,
+        selected: Vec<usize>,
+    },
+    Details {
+        connection_id: String,
+    },
+    Delete {
+        connection_id: String,
+        revision: String,
+        library_revision: String,
+    },
+}
+
+impl Format {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Disk => "disk",
+            Self::Number { .. } => "number",
+            Self::Lines { .. } => "lines",
+            Self::Table { .. } => "table",
+            Self::Json => "json",
+        }
+    }
 }

@@ -1,4 +1,5 @@
 mod api;
+mod command;
 mod draft;
 mod operations;
 mod preview;
@@ -29,6 +30,7 @@ enum Connection {
 struct Details {
     live_metrics: Vec<Metric>,
     batch: bool,
+    command_builder: bool,
     api_sources: bool,
     api_readings: bool,
     api_activation: bool,
@@ -62,6 +64,10 @@ impl From<Result<Discovery, ControlError>> for Connection {
                     Box::new(Details {
                         api_activation: info.features.iter().any(|f| f == control::api::ACTIVATION),
                         api_readings: info.features.iter().any(|f| f == control::api::READINGS),
+                        command_builder: info
+                            .features
+                            .iter()
+                            .any(|f| f == control::command::BUILDER),
                         api_sources: info.features.iter().any(|f| f == control::api::FEATURE),
                         api_fixtures: info.features.iter().any(|f| f == control::api::FIXTURES),
                         can_save: info.features.iter().any(|f| f == "studio-save"),
@@ -162,6 +168,7 @@ fn main() {
             std::process::exit(2);
         }
     }
+    let command_smoke = is_mode("command");
     let api_smoke = is_mode("api");
     let pause_only = is_mode("dashboard-pause");
     tauri::Builder::default()
@@ -171,12 +178,29 @@ fn main() {
             {
                 return;
             }
-            if api_smoke {
+            if api_smoke || command_smoke {
+                if command_smoke {
+                    let _ = view.window().show();
+                    let _ = view.window().set_focus();
+                    // Hidden WebKit windows can suspend JS timers entirely.
+                    // Diagnose that condition without bypassing visibility checks.
+                    let probe = view.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(8));
+                        let _ = probe.eval(r#"if (document.hidden) {
+                            window.__TAURI_INTERNALS__.invoke("smoke_presented",{keys:["simulator window hidden"]});
+                        }"#);
+                    });
+                }
                 view.window()
                     .set_size(tauri::LogicalSize::new(600., 525.))
                     .expect("test compact layout");
-                view.eval(include_str!("../../tests/api-smoke.js"))
-                    .expect("load simulation check");
+                view.eval(if command_smoke {
+                    include_str!("../../tests/command-smoke.js")
+                } else {
+                    include_str!("../../tests/api-smoke.js")
+                })
+                .expect("load simulation check");
             }
             if dashboard_flow {
                 let script = include_str!("../../tests/dashboard-smoke.js");
@@ -186,6 +210,8 @@ fn main() {
         })
         .manage(if !smoke {
             SmokeTest::Off
+        } else if command_smoke {
+            SmokeTest::Command
         } else if api_smoke {
             SmokeTest::Api
         } else if dashboard_flow {
@@ -201,7 +227,26 @@ fn main() {
             preview::Editor::new().expect("initialize editor"),
         ))
         .manage(api::Tests::default())
+        .manage(command::Tests::default())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if matches!(event, tauri::WindowEvent::Destroyed) && window.label() == "main" {
+                window.state::<command::Tests>().close();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            command::command_pick,
+            command::command_list,
+            command::command_details,
+            command::command_example,
+            command::command_test,
+            command::command_result,
+            command::command_cancel,
+            command::command_save,
+            command::command_allow,
+            command::command_stop,
+            command::command_read,
+            command::command_delete,
             api::api_list,
             api::api_details,
             api::api_test_start,

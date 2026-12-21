@@ -11,7 +11,7 @@ export type Signal = {
   id: string; name: string; min_bp: number; max_bp: number;
 };
 export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
-export type CommandSignal = FieldSettings & {id:string};
+export type CommandSignal = FieldSettings & {id:string;key:FieldKey};
 export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
@@ -46,7 +46,7 @@ export type Edit =
   | { kind: "simulate"; id: string; value_bp: number | null }
   | {kind:"weather-dashboard";connection_id:string;fields:{field_id:string;unit:string;example:number|null}[]}
   | {kind:"relink-field";id:string;key:FieldKey}
-  | {kind:"create-field";key:FieldKey;settings:FieldSettings;destination:Destination}
+  | {kind:"create-field"|"create-command-field";key:FieldKey;settings:FieldSettings;destination:Destination}
   | {kind:"update-field";id:string;settings:FieldSettings}
   | {kind:"simulate-field";id:string;value_milli:number|null}
   | { kind: "all-live" }
@@ -133,7 +133,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
         accept(next, ["load", "add", "discard", "new", "dashboard","weather-dashboard"].includes(edit.kind)
-          || ((edit.kind === "create-signal" || edit.kind==="create-field") && edit.destination.kind === "meter"));
+          || ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") && edit.destination.kind === "meter"));
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.meter?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.

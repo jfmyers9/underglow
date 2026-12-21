@@ -46,7 +46,7 @@ impl TextLimits {
     }
 }
 
-fn text(bytes: &[u8]) -> Result<&str, ReadError> {
+pub(super) fn text(bytes: &[u8]) -> Result<&str, ReadError> {
     TextLimits::default().accept(bytes)?;
     let text = std::str::from_utf8(bytes).map_err(|_| Invalid)?;
     if text
@@ -144,9 +144,7 @@ pub(super) fn disk(bytes: &[u8], expected_mount: &str) -> Result<Disk, ReadError
     found.ok_or(Invalid)
 }
 
-// Keep the second output shape fixture-only until custom sources are reviewed.
-#[cfg(test)]
-fn number(bytes: &[u8], suffix: &str) -> Result<Milli, ReadError> {
+pub(super) fn number(bytes: &[u8], suffix: &str) -> Result<Milli, ReadError> {
     let token = text(bytes)?
         .trim_ascii()
         .strip_suffix(suffix)

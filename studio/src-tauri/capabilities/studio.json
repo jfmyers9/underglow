@@ -5,6 +5,18 @@
     "main"
   ],
   "permissions": [
+    "allow-command-pick",
+    "allow-command-list",
+    "allow-command-details",
+    "allow-command-example",
+    "allow-command-test",
+    "allow-command-result",
+    "allow-command-cancel",
+    "allow-command-save",
+    "allow-command-allow",
+    "allow-command-stop",
+    "allow-command-read",
+    "allow-command-delete",
     "allow-api-list",
     "allow-api-details",
     "allow-api-test-start",

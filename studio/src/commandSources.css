@@ -1,0 +1,16 @@
+.command-work .command-args { display:grid; gap:7px }
+.command-args div:not(.line) { display:grid; grid-template-columns:18px minmax(0,1fr) auto; gap:7px; align-items:center }
+.command-args span { color:var(--muted); font-size:12px }
+.command-work .api-content label.command-option { display:flex; align-items:center; gap:9px }
+.command-option input { width:16px; height:16px; margin:0; flex:none; accent-color:var(--accent) }
+.command-details code { display:block; white-space:pre-wrap; margin:7px 0; font-size:12px; color:#dbd1f5 }
+.command-work .api-note button { margin-top:10px }
+.command-work .api-tree { max-height:none; overflow:visible }
+.command-work .api-grid > *, .command-work .api-value span { min-width:0 }
+.command-work .api-value > span { flex:1 1 90px }
+.command-work [role=alert],.command-work .invalid { padding:9px; background:#3d242e; border-radius:8px }
+@media (max-width:730px) {
+  .command-work .api-heading ol { flex-wrap:wrap; gap:6px }
+  .command-work .api-footer button { padding:7px 9px }
+  .command-work .api-value { padding:9px }
+}

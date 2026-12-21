@@ -1612,3 +1612,181 @@ fn studio_command_reviews_live_demand_and_emergency_stop_are_session_scoped() {
     );
     assert!(command::readings(&dir, generation, &[], &keys).is_err());
 }
+
+#[test]
+fn studio_command_builder_binds_selections_to_reviewed_tests() {
+    use underglow::control::{
+        self, Action,
+        command::{BUILDER, Builder, Form, Format, Operation, Purpose},
+    };
+    let h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    assert!(info.features.iter().any(|f| f == BUILDER));
+    let call = |op: Operation, ok: bool| {
+        let reply = control::request(
+            &dir,
+            Action::CommandSources {
+                generation: info.generation.clone(),
+                command: op,
+            },
+        )
+        .unwrap();
+        assert_eq!(reply["status"]["state"], "paused");
+        assert_eq!(reply["ok"], ok, "{reply}");
+        reply["command"].clone()
+    };
+    let build = |op, ok| {
+        call(
+            Operation::Build {
+                request: Box::new(op),
+            },
+            ok,
+        )
+    };
+    let wait = |mut get: Box<dyn FnMut() -> Value + '_>, state: &str| {
+        let end = Instant::now() + Duration::from_secs(4);
+        loop {
+            let reply = get();
+            if reply["state"] != state {
+                break reply;
+            }
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let store = dir.join("command-sources.json");
+    let form = Form {
+        name: "Sensor".into(),
+        folder: None,
+        program: "/opt/example/sensor".into(),
+        args: vec!["a b".into(), "".into(), "$HOME".into()],
+        working_dir: "/".into(),
+        interval_seconds: 30,
+        timeout_seconds: 2,
+        format: Format::Json,
+    };
+    let review = |form: Form, ok| {
+        build(
+            Builder::Review {
+                form,
+                revision: "0".into(),
+            },
+            ok,
+        )
+    };
+    review(
+        Form {
+            program: "relative".into(),
+            ..form.clone()
+        },
+        false,
+    );
+    review(
+        Form {
+            args: vec!["x\ny".into()],
+            ..form.clone()
+        },
+        false,
+    );
+    let example = build(Builder::Example { form: form.clone() }, true);
+    assert_eq!(example["state"], "example");
+    assert!(!store.exists());
+    let start = review(form.clone(), true);
+    let ticket = wait(
+        Box::new(|| {
+            build(
+                Builder::Prepared {
+                    token: start["token"].as_str().unwrap().to_owned(),
+                },
+                true,
+            )
+        }),
+        "pending",
+    );
+    assert_eq!(ticket["args"], json!(form.args));
+    assert!(ticket["fixture"].as_bool().unwrap());
+    let confirm = |ticket: &Value, ok| {
+        call(
+            Operation::Confirm {
+                ticket: ticket["ticket"].as_str().unwrap().to_owned(),
+            },
+            ok,
+        )
+    };
+    let test = confirm(&ticket, true);
+    confirm(&ticket, false);
+    let job = test["job"].as_str().unwrap().to_owned();
+    let result = wait(
+        Box::new(|| call(Operation::Result { job: job.clone() }, true)),
+        "running",
+    );
+    assert!(!store.exists());
+    assert_eq!(result["state"], "ready");
+    let nodes = result["nodes"].as_array().unwrap();
+    let i = nodes.iter().position(|n| n["milli"] == -4500).unwrap();
+    let save = |selected, ok| {
+        build(
+            Builder::Save {
+                job: job.clone(),
+                selected,
+            },
+            ok,
+        )
+    };
+    save(vec![0], false);
+    save(vec![i, i], false);
+    save(vec![999], false);
+    assert!(!store.exists());
+    let saved = save(vec![i], true);
+    let id = saved["saved"].as_str().unwrap().to_owned();
+    assert_eq!(saved, save(vec![i], true));
+    save(vec![0], false);
+    let list = call(Operation::List, true);
+    assert!(!list.to_string().contains("/opt/example"));
+    assert_eq!(list["sources"][0]["approved"], false);
+    assert_eq!(list["sources"][0]["fields"].as_array().unwrap().len(), 1);
+    let disk = fs::read_to_string(&store).unwrap();
+    for s in ["-4500", "approved", "ticket", "job"] {
+        assert!(!disk.contains(s));
+    }
+    let read = || {
+        call(
+            Operation::Read {
+                connection_id: id.clone(),
+            },
+            true,
+        )["fields"][0]
+            .clone()
+    };
+    assert_eq!(read()["reason"], "review_required");
+    let live = call(
+        Operation::Review {
+            connection_id: id.clone(),
+            purpose: Purpose::Live,
+        },
+        true,
+    );
+    assert_eq!(live["args"], ticket["args"]);
+    confirm(&live, true);
+    assert_eq!(read()["sequence"], "0");
+    let until = Instant::now() + Duration::from_secs(3);
+    while read()["value_milli"] != -4500 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let delete = |revision: &str, ok| {
+        build(
+            Builder::Delete {
+                connection_id: id.clone(),
+                revision: revision.into(),
+                library_revision: list["library_revision"].as_str().unwrap().into(),
+            },
+            ok,
+        )
+    };
+    delete("0", false);
+    assert_eq!(read()["value_milli"], -4500);
+    delete("1", true);
+    assert_eq!(call(Operation::List, true)["sources"], json!([]));
+}

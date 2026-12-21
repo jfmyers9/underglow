@@ -10,6 +10,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+use underglow::control::command::{Form, Format};
 
 const FILE: &str = "command-sources.json";
 
@@ -33,10 +34,14 @@ pub(super) struct Source {
     pub(super) executable: runner::FileIdentity,
     pub(super) sha256: String,
     pub(super) volume: (u64, u64),
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mount: Option<String>,
     pub(super) args: Vec<String>,
     pub(super) working_dir: String,
     pub(super) environment: String,
     pub(super) reader: String,
+    #[serde(default, skip_serializing_if = "is_disk")]
+    pub(super) format: Format,
     pub(super) interval_seconds: u64,
     pub(super) timeout_seconds: u64,
     pub(super) fields: Vec<Field>,
@@ -95,10 +100,12 @@ impl Source {
             executable,
             sha256,
             volume,
+            mount: None,
             args: vec!["-Pk".into(), runner::MOUNT.into()],
             working_dir: "/".into(),
             environment: "minimal-c-v1".into(),
             reader: "df-posix-k-v1".into(),
+            format: Format::Disk,
             interval_seconds: 60,
             timeout_seconds: 3,
             fields: vec![
@@ -116,34 +123,192 @@ impl Source {
         })
     }
 
+    pub fn form(&self) -> Form {
+        Form {
+            name: self.name.clone(),
+            folder: self.mount.as_ref().and_then(|_| self.args.get(1).cloned()),
+            program: self.program.to_string_lossy().into_owned(),
+            args: self.args.clone(),
+            working_dir: self.working_dir.clone(),
+            interval_seconds: self.interval_seconds,
+            timeout_seconds: self.timeout_seconds,
+            format: self.format.clone(),
+        }
+    }
+
+    pub fn capture(form: Form) -> Result<Self> {
+        if !valid_form(&form) {
+            return Err(Error::Definition);
+        }
+        let operation = id("build")?;
+        let mut source = if form.format == Format::Disk && !runner::simulated() {
+            Self::disk(operation, form.name)?
+        } else {
+            let disk = form.format == Format::Disk;
+            let (program, working_dir, executable, sha256) = if runner::simulated() {
+                (
+                    if disk {
+                        "/bin/df".into()
+                    } else {
+                        PathBuf::from(form.program)
+                    },
+                    form.working_dir,
+                    runner::FileIdentity::example(),
+                    "0".repeat(64),
+                )
+            } else {
+                let path = Path::new(&form.program)
+                    .canonicalize()
+                    .map_err(|_| Error::Definition)?;
+                let cwd = Path::new(&form.working_dir)
+                    .canonicalize()
+                    .map_err(|_| Error::Definition)?;
+                if !cwd.is_dir() {
+                    return Err(Error::Definition);
+                }
+                let (file, executable) =
+                    runner::open_custom(&path).map_err(|_| Error::Definition)?;
+                let digest = fingerprint(&file)?;
+                executable
+                    .check_path(&path)
+                    .map_err(|_| Error::Definition)?;
+                (
+                    path,
+                    cwd.into_os_string()
+                        .into_string()
+                        .map_err(|_| Error::Definition)?,
+                    executable,
+                    digest,
+                )
+            };
+            Self {
+                connection_id: id("cmd")?,
+                operation_id: operation,
+                revision: 1,
+                execution_revision: 1,
+                name: form.name,
+                program,
+                executable,
+                sha256,
+                volume: (0, 0),
+                mount: None,
+                args: if disk {
+                    vec!["-Pk".into(), runner::MOUNT.into()]
+                } else {
+                    form.args
+                },
+                working_dir,
+                environment: "minimal-c-v1".into(),
+                reader: if disk { "df-posix-k-v1" } else { "custom-v1" }.into(),
+                format: form.format,
+                interval_seconds: form.interval_seconds,
+                timeout_seconds: form.timeout_seconds,
+                fields: vec![],
+            }
+        };
+        if let Some(folder) = form.folder {
+            let folder = if runner::simulated() {
+                folder
+            } else {
+                Path::new(&folder)
+                    .canonicalize()
+                    .map_err(|_| Error::Definition)?
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| Error::Definition)?
+            };
+            let mount = if runner::simulated() {
+                runner::MOUNT.to_owned()
+            } else {
+                runner::mount_for(&folder).map_err(|_| Error::Definition)?
+            };
+            if !runner::simulated() {
+                source.volume = runner::directory_id(&mount).map_err(|_| Error::Definition)?;
+            }
+            source.args = vec!["-Pk".into(), folder];
+            source.mount = Some(mount);
+        }
+        source.fields.clear();
+        source.interval_seconds = form.interval_seconds;
+        source.timeout_seconds = form.timeout_seconds;
+        if !valid_form(&source.form()) {
+            return Err(Error::Definition);
+        }
+        Ok(source)
+    }
+
     fn valid(&self) -> bool {
-        let valid_program = self.program == Path::new("/bin/df")
-            || (cfg!(target_os = "linux") && self.program == Path::new("/usr/bin/df"));
-        valid_program
+        let disk = self.format == Format::Disk;
+        let mut selectors = BTreeSet::new();
+        let valid_reader = if disk {
+            (self.program == Path::new("/bin/df")
+                || (cfg!(target_os = "linux") && self.program == Path::new("/usr/bin/df")))
+                && match &self.mount {
+                    Some(mount) => {
+                        self.args.len() == 2
+                            && self.args[0] == "-Pk"
+                            && Path::new(mount).is_absolute()
+                            && !mount.chars().any(char::is_control)
+                    }
+                    None => self.args == ["-Pk", runner::MOUNT],
+                }
+                && self.working_dir == "/"
+                && self.reader == "df-posix-k-v1"
+        } else {
+            self.reader == "custom-v1" && self.volume == (0, 0) && self.mount.is_none()
+        };
+        valid_reader
+            && valid_form(&self.form())
             && valid_id(&self.connection_id, "cmd")
             && label(&self.operation_id)
-            && label(&self.name)
             && (1..=self.revision).contains(&self.execution_revision)
             && self.sha256.len() == 64
             && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
-            && self.args == ["-Pk", runner::MOUNT]
-            && self.working_dir == "/"
             && self.environment == "minimal-c-v1"
-            && self.reader == "df-posix-k-v1"
-            && (10..=86400).contains(&self.interval_seconds)
-            && (1..=10).contains(&self.timeout_seconds)
-            && self.timeout_seconds < self.interval_seconds
-            && self.fields.len() == 2
-            && self
-                .fields
-                .iter()
-                .zip([(super::USED, "%"), (super::AVAILABLE, "GiB")])
-                .all(|(field, (selector, unit))| {
-                    valid_id(&field.field_id, "field")
-                        && field.selector == selector
-                        && field.unit == unit
-                })
+            && (1..=32).contains(&self.fields.len())
+            && self.fields.iter().all(|field| {
+                valid_id(&field.field_id, "field")
+                    && selectors.insert(&field.selector)
+                    && if disk {
+                        matches!(
+                            (field.selector.as_str(), field.unit.as_str()),
+                            (super::USED, "%") | (super::AVAILABLE, "GiB")
+                        )
+                    } else {
+                        field.unit.len() <= 32
+                            && !field.unit.chars().any(char::is_control)
+                            && serde_json::from_str(&field.selector)
+                                .is_ok_and(crate::api_sources::command_path)
+                    }
+            })
     }
+}
+
+fn is_disk(f: &Format) -> bool {
+    *f == Format::Disk
+}
+
+pub(super) fn valid_form(f: &Form) -> bool {
+    let clean = |s: &str| !s.chars().any(char::is_control);
+    label(&f.name)
+        && (10..=86400).contains(&f.interval_seconds)
+        && (1..=10).contains(&f.timeout_seconds)
+        && f.timeout_seconds < f.interval_seconds
+        && f.args.len() <= 64
+        && f.args.iter().all(|a| clean(a))
+        && f.program.len() + f.working_dir.len() + f.args.iter().map(String::len).sum::<usize>()
+            <= 16384
+        && clean(&f.program)
+        && clean(&f.working_dir)
+        && Path::new(&f.working_dir).is_absolute()
+        && f.folder.as_ref().is_none_or(|folder| {
+            f.format == Format::Disk
+                && folder.len() <= 4096
+                && clean(folder)
+                && Path::new(folder).is_absolute()
+        })
+        && (f.format == Format::Disk || Path::new(&f.program).is_absolute())
+        && !matches!(&f.format,Format::Number{suffix} if suffix.len()>32 || !clean(suffix))
 }
 
 impl Store {
@@ -178,7 +343,7 @@ impl Store {
         Ok(())
     }
 
-    fn commit(&mut self, dir: &Path, mut next: Self) -> Result<()> {
+    pub(super) fn commit(&mut self, dir: &Path, mut next: Self) -> Result<()> {
         next.revision = self.revision.checked_add(1).ok_or(Error::Conflict)?;
         next.validate()?;
         let directory = source_store::lock(dir)?;
@@ -314,7 +479,13 @@ pub fn run(opts: Options) -> std::result::Result<(), crate::ownership::Error> {
             doc.id = id("setup")?;
             doc.name = source.name.clone();
             used.connection_id = connection_id;
-            used.field_id = source.fields[0].field_id.clone();
+            used.field_id = source
+                .fields
+                .iter()
+                .find(|f| f.selector == super::USED)
+                .ok_or(Error::Definition)?
+                .field_id
+                .clone();
             doc.field_signals.push(used);
             doc.schema_version = doc.minimum_schema_version();
             doc.validate()?;

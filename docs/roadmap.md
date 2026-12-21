@@ -36,12 +36,11 @@ onboard profiles.
   some latency targets. See the
   [system dashboard results](studio-phase-7-testing.md) and
   [API dashboard results](studio-phase-8-testing.md).
-- **Disk utilization.** The developer CLI can save a local disk definition.
-  Studio can save, reopen and simulate a disk meter in a v5 setup. The
-  engine supports reviewed tests and session-approved scheduled readings
-  in the paused F1–F12 preview. The visual builder and physical output
-  are pending.
-  [Local disk sources](command-sources.md)
+- **Command sources.** Studio can build, test and approve a disk preset or a
+  custom program with numeric, line count, table or JSON output. Inspect
+  readings in Sources and simulate linked meters in a v5 draft. Live meter
+  preview and physical command lighting are pending.
+  [Command builder](command-sources.md)
 - **MCP setup editing.** Codex can preview changes to a saved system meter
   and save a copy to the Studio library through the local stdio server.
   Claude Code connected to the server. Its signed-in edit and save trial is

@@ -1,5 +1,6 @@
-//! Only the fixed system preset crosses this boundary. All filesystem checks,
+//! Launch only a fixed preset or a verified, reviewed execution. File checks,
 //! spawn, reads, termination and reaping run on the one-shot worker.
+use super::output::Output;
 use super::readers::{self, Disk, ReadError, TextLimits};
 use super::store::{self, Source, Store};
 use crate::child_process::Process;
@@ -12,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use underglow::control::command::Format;
 
 #[cfg(target_os = "macos")]
 pub(super) const MOUNT: &str = "/System/Volumes/Data";
@@ -24,15 +26,15 @@ const POLL: Duration = Duration::from_millis(5);
 pub(super) enum Error {
     #[error("live disk reads are disabled in simulation and CI")]
     Disabled,
-    #[error("could not verify the system df executable or target volume")]
+    #[error("could not verify the program, directory or target volume")]
     Identity,
-    #[error("could not run or read df")]
+    #[error("could not run the program or read its output")]
     Io,
-    #[error("df exited unsuccessfully ({})", .0.map_or_else(||"signal".into(), |code|format!("exit {code}")))]
+    #[error("program exited unsuccessfully ({})", .0.map_or_else(||"signal".into(), |code|format!("exit {code}")))]
     Exit(Option<i32>),
-    #[error("disk read cancelled")]
+    #[error("command cancelled")]
     Cancelled,
-    #[error("disk read timed out")]
+    #[error("command timed out")]
     Timeout,
     #[error(transparent)]
     Output(#[from] ReadError),
@@ -57,12 +59,12 @@ impl Deadline<'_> {
 }
 
 trait Runner {
-    fn read_df(&self, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error>;
+    fn read_output(&self, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error>;
 }
 
 fn sample(runner: &impl Runner, deadline: &Deadline<'_>) -> Result<Disk, Error> {
     deadline.check()?;
-    let bytes = runner.read_df(deadline)?;
+    let bytes = runner.read_output(deadline)?;
     deadline.check()?;
     let disk = readers::disk(&bytes, MOUNT)?;
     deadline.check()?;
@@ -84,7 +86,7 @@ pub(super) fn live(cancelled: Arc<AtomicBool>) -> Result<Disk, Error> {
                 cancelled: &stop,
                 elapsed: &|| start.elapsed(),
             };
-            let _ = tx.send(sample(&SystemDf(None), &deadline));
+            let _ = tx.send(sample(&ReviewedProgram(None), &deadline));
         })
         .map_err(|_| Error::Io)?;
     let deadline = Deadline {
@@ -110,7 +112,7 @@ pub(super) fn live(cancelled: Arc<AtomicBool>) -> Result<Disk, Error> {
     }
 }
 
-struct SystemDf<'a>(Option<(&'a Path, &'a Source)>);
+struct ReviewedProgram<'a>(Option<(&'a Path, &'a Source)>);
 
 pub(super) fn simulated() -> bool {
     cfg!(test) || crate::sdk::hardware_disabled() || std::env::var_os("CI").is_some()
@@ -121,7 +123,7 @@ pub(super) fn reviewed(
     source: &Source,
     start: Instant,
     cancelled: &AtomicBool,
-) -> Result<Disk, Error> {
+) -> Result<Output, Error> {
     let deadline = Deadline {
         limit: Duration::from_secs(source.timeout_seconds),
         cancelled,
@@ -129,9 +131,13 @@ pub(super) fn reviewed(
     };
     deadline.check()?;
     if simulated() {
-        return Ok(super::Fixture::MacosData.sample()?);
+        return Ok(Output::example(&source.format)?);
     }
-    sample(&SystemDf(Some((dir, source))), &deadline)
+    let bytes = ReviewedProgram(Some((dir, source))).read_output(&deadline)?;
+    deadline.check()?;
+    let output = Output::read(source, &bytes)?;
+    deadline.check()?;
+    Ok(output)
 }
 
 pub(super) fn unchanged(source: &Source) -> Result<(), Error> {
@@ -139,8 +145,16 @@ pub(super) fn unchanged(source: &Source) -> Result<(), Error> {
     if simulated() {
         return Ok(());
     }
-    if source.program != df_path()? || volume_id()? != source.volume {
+    if source.format == Format::Disk
+        && (source.program != df_path()? || disk_identity(Some(source))? != source.volume)
+    {
         return Err(Error::Identity);
+    }
+    if source.format != Format::Disk {
+        let cwd = Path::new(&source.working_dir);
+        if !cwd.is_dir() || cwd.canonicalize().map_err(|_| Error::Identity)? != cwd {
+            return Err(Error::Identity);
+        }
     }
     source.executable.check_path(&source.program)
 }
@@ -178,7 +192,50 @@ pub(super) struct FileIdentity {
     changed: (i64, i64),
 }
 
+pub(super) fn open_custom(path: &Path) -> Result<(File, FileIdentity), Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // No FIFO/device reads. Refuse set-id images and writable path components.
+    let trusted = |m: &Metadata| m.mode() & 0o022 == 0 && (m.uid() == 0 || m.uid() == uid());
+    if !path.is_absolute() || path.canonicalize().map_err(|_| Error::Identity)? != path {
+        return Err(Error::Identity);
+    }
+    for p in path.ancestors().skip(1) {
+        let m = p.symlink_metadata().map_err(|_| Error::Identity)?;
+        if !m.is_dir() || !trusted(&m) {
+            return Err(Error::Identity);
+        }
+    }
+    if !path
+        .symlink_metadata()
+        .map_err(|_| Error::Identity)?
+        .is_file()
+    {
+        return Err(Error::Identity);
+    }
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| Error::Identity)?;
+    let m = file.metadata().map_err(|_| Error::Identity)?;
+    if !m.is_file() || !trusted(&m) || m.mode() & 0o6000 != 0 || m.mode() & 0o111 == 0 {
+        return Err(Error::Identity);
+    }
+    Ok((file, FileIdentity::from_metadata(&m)))
+}
+fn uid() -> u32 {
+    // SAFETY: geteuid returns the current effective user ID without arguments.
+    unsafe { libc::geteuid() }
+}
+
 impl FileIdentity {
+    pub(super) fn example() -> Self {
+        Self {
+            device: 0,
+            inode: 0,
+            changed: (0, 0),
+        }
+    }
     fn from_metadata(file: &Metadata) -> Self {
         Self {
             device: file.dev(),
@@ -204,17 +261,79 @@ pub(super) fn executable_id(file: Metadata) -> Result<FileIdentity, Error> {
 }
 
 pub(super) fn volume_id() -> Result<(u64, u64), Error> {
-    let meta = fs::symlink_metadata(MOUNT).map_err(|_| Error::Identity)?;
+    directory_id(MOUNT)
+}
+pub(super) fn directory_id(path: &str) -> Result<(u64, u64), Error> {
+    let meta = fs::symlink_metadata(path).map_err(|_| Error::Identity)?;
     if !meta.is_dir() {
         return Err(Error::Identity);
     }
     Ok((meta.dev(), meta.ino()))
 }
 
+// Inspect the selected directory, never its contents. On macOS the mount
+// name returned by statfs also accounts for APFS firmlinks under /Users.
+#[cfg(target_os = "macos")]
+pub(super) fn mount_for(folder: &str) -> Result<String, Error> {
+    use std::ffi::{CStr, CString};
+    directory_id(folder)?;
+    let name = CString::new(folder).map_err(|_| Error::Identity)?;
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: name is NUL-terminated and statfs initializes info on success.
+    let data = unsafe {
+        if libc::statfs(name.as_ptr(), info.as_mut_ptr()) != 0 {
+            return Err(Error::Identity);
+        }
+        info.assume_init()
+    };
+    if data.f_flags & libc::MNT_LOCAL as u32 == 0 {
+        return Err(Error::Identity);
+    }
+    let bytes = data.f_mntonname.map(|c| c as u8);
+    CStr::from_bytes_until_nul(&bytes)
+        .ok()
+        .and_then(|s| s.to_str().ok())
+        .map(str::to_owned)
+        .ok_or(Error::Identity)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn mount_for(folder: &str) -> Result<String, Error> {
+    let device = directory_id(folder)?.0;
+    let mut mount = Path::new(folder);
+    while let Some(parent) = mount.parent() {
+        if parent.metadata().map_err(|_| Error::Identity)?.dev() != device {
+            break;
+        }
+        mount = parent;
+    }
+    mount.to_str().map(str::to_owned).ok_or(Error::Identity)
+}
+
+fn disk_identity(source: Option<&Source>) -> Result<(u64, u64), Error> {
+    if let Some(s) = source
+        && let Some(mount) = &s.mount
+    {
+        let folder = s.args.get(1).ok_or(Error::Identity)?;
+        if Path::new(folder)
+            .canonicalize()
+            .map_err(|_| Error::Identity)?
+            != Path::new(folder)
+            || mount_for(folder)? != *mount
+        {
+            return Err(Error::Identity);
+        }
+        return directory_id(mount);
+    }
+    volume_id()
+}
+
 fn configure(command: &mut Command) {
+    command.args(["-Pk", MOUNT]).current_dir("/");
+    environment(command);
+}
+fn environment(command: &mut Command) {
     command
-        .args(["-Pk", MOUNT])
-        .current_dir("/")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C")
@@ -236,14 +355,28 @@ fn pinned_command(path: &Path, _file: &File) -> Command {
     Command::new(path)
 }
 
-impl Runner for SystemDf<'_> {
-    fn read_df(&self, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error> {
-        let volume = volume_id()?;
-        let path = df_path()?;
-        let file = File::open(&path).map_err(|_| Error::Identity)?;
-        let identity = executable_id(file.metadata().map_err(|_| Error::Identity)?)?;
+impl Runner for ReviewedProgram<'_> {
+    fn read_output(&self, deadline: &Deadline<'_>) -> Result<Vec<u8>, Error> {
+        let reviewed = self.0.map(|(_, s)| s);
+        let custom = reviewed.filter(|s| s.format != Format::Disk);
+        let (path, file, identity, volume) = if let Some(s) = custom {
+            if Path::new(&s.working_dir)
+                .canonicalize()
+                .map_err(|_| Error::Identity)?
+                != Path::new(&s.working_dir)
+            {
+                return Err(Error::Identity);
+            }
+            let (file, identity) = open_custom(&s.program)?;
+            (s.program.clone(), file, identity, (0, 0))
+        } else {
+            let path = df_path()?;
+            let file = File::open(&path).map_err(|_| Error::Identity)?;
+            let identity = executable_id(file.metadata().map_err(|_| Error::Identity)?)?;
+            (path, file, identity, disk_identity(reviewed)?)
+        };
         // Pin the checked file and serialize the final definition check and
-        // launch with writers. Never construct a command from saved strings.
+        // launch with writers. Draft tests use only the engine-frozen form.
         let guard = if let Some((dir, source)) = self.0 {
             if volume != source.volume
                 || path != source.program
@@ -253,12 +386,13 @@ impl Runner for SystemDf<'_> {
                 return Err(Error::Identity);
             }
             let guard = crate::source_store::lock(dir).map_err(|_| Error::Identity)?;
-            if !Store::load(dir)
-                .map_err(|_| Error::Identity)?
-                .sources
-                .iter()
-                .any(|s| source.same_execution(s))
-                || volume != volume_id()?
+            if (!source.fields.is_empty()
+                && !Store::load(dir)
+                    .map_err(|_| Error::Identity)?
+                    .sources
+                    .iter()
+                    .any(|s| source.same_execution(s)))
+                || (custom.is_none() && volume != disk_identity(reviewed)?)
             {
                 return Err(Error::Identity);
             }
@@ -267,14 +401,19 @@ impl Runner for SystemDf<'_> {
             None
         };
         let mut cmd = pinned_command(&path, &file);
-        configure(&mut cmd);
+        if let Some(s) = reviewed {
+            cmd.args(&s.args).current_dir(&s.working_dir);
+            environment(&mut cmd);
+        } else {
+            configure(&mut cmd);
+        }
         identity.check_path(&path)?;
         deadline.check()?;
         let child = Process::spawn(cmd).map_err(|_| Error::Io)?;
         drop(guard);
         let bytes = collect(child, deadline)?;
         identity.check_path(&path)?;
-        if volume != volume_id()? {
+        if custom.is_none() && volume != disk_identity(reviewed)? {
             return Err(Error::Identity);
         }
         Ok(bytes)
@@ -332,7 +471,7 @@ mod tests {
     }
 
     impl Runner for Recording<'_> {
-        fn read_df(&self, _: &Deadline<'_>) -> Result<Vec<u8>, Error> {
+        fn read_output(&self, _: &Deadline<'_>) -> Result<Vec<u8>, Error> {
             self.calls.set(self.calls.get() + 1);
             self.clock.set(self.clock.get() + self.duration);
             Ok(format!(

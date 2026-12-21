@@ -1,15 +1,64 @@
-# Local command sources and disk utilization
+# Command sources in Underglow Studio
 
-Studio can open and save v5 setups with local command signals. Select an
-existing command meter to simulate a value, edit its range and unit, or change
-its gradient and keys. Choose **Off** to clear the simulation. The visual editor
-supports offline simulation. Disable command layers before resuming lighting.
+Open **Sources → + Add command** with matching Studio and engine builds.
+Phase 9.4 lets you test, save and approve commands, inspect scheduled readings
+and use selected fields in a setup. Live readings appear in the source panel.
+The keyboard editor supports simulation. Disable command layers before
+resuming other lighting. Live command meters and keyboard activation are
+planned for Phase 9.5.
 
-Phase 9.3 adds reviewed tests, session approvals and scheduled disk readings
-to the Studio engine. Use the developer controls below for live preview.
-The visual connection builder and physical command lighting are still pending.
-The separate `disk-dev` command renders one frame on a synthetic 80HE ANSI,
-then exits. It leaves the installed engine, setup library and lighting alone.
+## Build a disk source
+
+1. Choose **Disk usage**. Studio defaults to the Data volume on macOS and the
+   root filesystem on Linux. **Choose folder** measures the filesystem that
+   contains a directory. Studio does not list its files or calculate folder size.
+2. **Try example data** previews 44% used and 507.355 GiB available without
+   running a program. To measure your own disk, choose **Run once** and
+   inspect the native confirmation. Cancel leaves the command unlaunched.
+   The simulator always uses recorded values and labels them as examples.
+3. Select **Space used**, **Available**, or both. Change the selection as often
+   as needed within five minutes. **Save source** keeps only the selected
+   fields and leaves scheduled runs off. Closing a draft discards its test.
+4. Choose **Allow live runs** and review the native prompt for the program,
+   arguments, selected fields, frequency and saved setups. **Show readings**
+   starts demand. Both fields share one invocation. **Hide readings** or
+   leaving the panel lets the five-second lease expire. **Stop live runs**
+   immediately revokes the grant for all clients and clears the values.
+5. **Use field** opens the signal editor. Set a name, unit and range, then
+   **Create signal** or **Add meter**. Simulate 50% on F1–F12 to see F1–F6.
+   Save your setup separately. Saving a setup or opening it never approves
+   or starts a program.
+
+A successful reviewed test is required before allowing live runs. If the
+test has expired, choose **Run once** again. Engine restart clears grants.
+To change the program, choose **View command details → Duplicate and edit**.
+Remove references in drafts and saved setups before deleting a source.
+
+## Configure a custom program
+
+Select **Custom program** and choose an executable or enter its absolute path.
+Set the working directory. Add one row for each literal argument, including
+any spaces. An empty row passes one empty argument. Studio never splits a
+command line. Leave secrets out of arguments and paths. These settings are
+stored on this computer and may be visible in process listings.
+
+For a fixed value, choose `/usr/bin/printf`, add one argument `42` and
+select **Number**. Choose **Run once**. Inspect the exact invocation before
+confirming. A test can change files or use your network with your privileges.
+Only run software you trust.
+
+| Output | Selection |
+|---|---|
+| Number | One signed number with an optional exact suffix such as `%`. Extra text fails the test. |
+| Count lines | Count nonblank lines and optionally omit a header. Empty success gives zero. Line contents stay hidden. |
+| Table | Choose whitespace or tab separation. Select numeric cells by row and column. Optionally use unique column headers and explicitly show unique first-column names for stable row selection. Positional indexes start at zero. Duplicate headers, duplicate keys and ragged rows fail. |
+| JSON | Browse numeric object properties and array indexes. Strings and sensitive branches stay hidden. An object key named `0` is distinct from array position 0. |
+
+The browser shows up to 100 candidates and stores up to 32 selections per
+source. Narrow the program output if a field is outside the preview. Changing
+the form requires another reviewed test. Test and live values stay out of the
+saved definition. Earlier builds that only support the fixed disk preset may
+reject the expanded command store. Back it up before downgrading.
 
 ## Save and reopen a disk definition
 
@@ -116,9 +165,11 @@ cancel all jobs with the second. The third shuts down this temporary engine.
 ### Execution and control contract
 
 - The private socket trusts processes running under the same local account.
-  Only the fixed system preset is executable. The CLI is the review surface
-  for this phase. No command execution permission is exposed to the WebView.
-- Schema 1 advertises `command-sources-v1` and `studio-readings-v2`.
+  The host keeps test handles and confirmation tickets private. The WebView
+  can request a native review. It cannot accept the dialog or launch a process
+  itself. The developer CLI can still review and confirm saved sources.
+- Schema 1 advertises `studio-command-builder-v1`, `command-sources-v1` and
+  `studio-readings-v2`.
   `command-fixtures-v1` identifies recorded data. A v2 request names the
   engine generation and up to 16 distinct system metrics and fields combined.
   Each field key contains `provider` (`command` or `api`), `connection_id`
@@ -142,8 +193,8 @@ cancel all jobs with the second. The third shuts down this temporary engine.
 ### Storage contract
 
 - `command-sources.json` lives in the private runtime directory (0700), with
-  mode 0600 and a 256 KiB limit. Save up to 32 disk definitions. Each has
-  opaque local IDs for the connection, space used and available GiB. The
+  mode 0600 and a 256 KiB limit. Save up to 32 definitions. Each has
+  opaque local IDs for the connection and its selected fields. The
   store retains the preset, ordered arguments, working directory, environment
   policy, parser version, file identity, SHA-256 digest and volume identity.
   No grant, test output, readings or simulations are saved.
@@ -202,25 +253,22 @@ fixture must be explicit. Live runs are disabled when `CI` or
 
 ## Execution boundary
 
-- The engine accepts only the built-in preset. There is no shell, editable
-  argv, generic spawn operation or WebView access. It uses the literal
-  arguments shown above, working directory `/`, null stdin and stderr, and
-  a cleared environment containing only `PATH=/usr/bin:/bin`, `LC_ALL=C`
-  and `LANG=C`.
-- The resolved executable must be regular, executable, root-owned and free
-  of set-ID bits. It and its ancestors must be root-owned and deny group and
-  other writes. The worker compares the open file's device, inode and change
-  time with the path before launch and after collection. It checks the target
-  directory's device and inode across the run and requires the exact mount in
-  the returned row.
-- Linux selects `/usr/bin/df`, falling back to `/bin/df` when absent. It
-  executes via the open file's `/proc/self/fd` entry and fails closed if that
-  fails. macOS launches the fixed system path `/bin/df`. Its metadata checks
-  cannot eliminate a privileged swap and restore between checks. Neither
-  strategy pins shared libraries or provides a sandbox. Rust's executable
-  descriptor closes at exec. An unrelated descriptor explicitly inherited
-  without close-on-exec could still be present. Revisit descriptor isolation,
-  content identity and native consent before allowing custom executables.
+- The engine passes literal arguments to the reviewed executable with null
+  stdin and stderr and a cleared environment containing only
+  `PATH=/usr/bin:/bin`, `LC_ALL=C` and `LANG=C`. There is no implicit shell.
+  Allow up to 64 arguments and 16 KiB total for paths and arguments. Long
+  reviews span multiple native panels. Only the last panel can approve a run.
+- Executables must be regular, executable, at most 16 MiB, free of set-ID bits
+  and protected against group and other writes. The executable and its parent
+  directories must be owned by root or the current user. The system preset
+  requires root ownership. The worker rechecks the reviewed file identity and
+  SHA-256 digest before launch. A folder target must still resolve to the same
+  mount and the returned disk record must match it.
+- Linux executes via the verified open file through `/proc/self/fd`. The
+  descriptor closes on exec, so interpreter scripts may fail. macOS runs
+  the reviewed canonical path. A change between the last check and execution
+  can evade path-based checks. Dependencies and helpers are not pinned.
+  These checks do not sandbox the program.
 - A worker enforces a three-second default deadline, 256 KiB total, 4,096 lines and
   16 KiB per line. Success requires both exit code zero and EOF. Ctrl-C,
   timeout and excess output discard the sample. The worker signals the owned

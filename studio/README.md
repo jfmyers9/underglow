@@ -4,6 +4,11 @@ Studio is a Tauri desktop editor for the Underglow engine. **Editor** works
 on a private draft. **Engine** shows the selected setup and actual keyboard
 output state. The engine owns the library, system readings, API polling and the keyboard.
 
+Choose **Sources → + Add command** to configure disk usage or a custom
+program. [Review, test and approve a command](../docs/command-sources.md)
+before requesting live values in the source panel. Command meters support
+simulation in the editor.
+
 ## Run from the repository root
 
 Use stable Rust, Node.js 22.12+ with npm, Python 3 for the demo and the

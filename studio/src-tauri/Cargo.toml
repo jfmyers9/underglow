@@ -18,3 +18,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 underglow = { path = "../.." }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAlert", "NSButton", "NSWindow", "NSOpenPanel", "NSSavePanel"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSURL"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"

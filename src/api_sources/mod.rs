@@ -110,3 +110,44 @@ enum FieldKind {
     #[default]
     Number,
 }
+
+// Use the same bounded parser, redaction and key/index paths as the API browser.
+pub(crate) fn command_json(
+    bytes: &[u8],
+    selected: &[Path],
+) -> Option<(Vec<underglow::control::api::Node>, bool)> {
+    let doc = Document::parse(bytes).ok()?;
+    if selected.is_empty() {
+        let tree = doc.browser(false, 100);
+        return Some((tree.nodes, tree.truncated));
+    }
+    let nodes = selected
+        .iter()
+        .map(|path| {
+            let selection = Selection {
+                path: path.clone(),
+                unit: None,
+            };
+            selection.validate(false).ok()?;
+            let sample = doc.sample(&selection, false);
+            let milli = if let underglow::meter::FieldSample::Ready(value) = sample {
+                Some(value.get())
+            } else {
+                None
+            };
+            Some(underglow::control::api::Node {
+                path: path.clone(),
+                unit: None,
+                kind: "number".into(),
+                rounded: false,
+                milli,
+                selectable: milli.is_some(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((nodes, false))
+}
+
+pub(crate) fn command_path(path: Path) -> bool {
+    Selection { path, unit: None }.validate(false).is_ok()
+}

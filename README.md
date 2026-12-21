@@ -64,7 +64,7 @@ for previewing, saving and managing connections.
 
 - [Studio editing, saving and packaging](studio/README.md)
 - [CLI commands, effects and TOML profiles](docs/cli.md), including [MCP setup editing](docs/cli.md#edit-lighting-setups-through-mcp)
-- [Local disk sources, offline simulation and reviewed live readings](docs/command-sources.md)
+- [Command builder, disk usage and reviewed live readings](docs/command-sources.md)
 - [RGB and Analog SDKs, keyboard diagnostics and Wootility handoff](docs/hardware.md)
 - [Native companion controller](docs/gui.md) and [persistent engine controls](docs/engine.md)
 - [Installation and upgrades](docs/install.md) for existing Underglow or Wooting Signals users

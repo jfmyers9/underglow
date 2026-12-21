@@ -45,6 +45,11 @@ pub enum Edit {
         id: String,
         value_milli: Option<i64>,
     },
+    CreateCommandField {
+        key: FieldKey,
+        settings: FieldSettings,
+        destination: Destination,
+    },
     CreateField {
         key: FieldKey,
         settings: FieldSettings,
@@ -209,6 +214,7 @@ pub struct WeatherField {
 
 #[derive(Serialize)]
 struct CommandView {
+    key: FieldKey,
     id: String,
     #[serde(flatten)]
     settings: FieldSettings,
@@ -378,6 +384,10 @@ impl Draft {
                 .doc
                 .fields_for(FieldProvider::Command)
                 .map(|s| CommandView {
+                    key: FieldKey {
+                        connection_id: s.connection_id.clone(),
+                        field_id: s.field_id.clone(),
+                    },
                     id: s.id.clone(),
                     settings: s.into(),
                 })
@@ -502,7 +512,7 @@ impl Draft {
             .is_some()
         {
             return Err(
-                "Disable command meters before resuming lighting. Live commands are unavailable."
+                "Disable command meters before resuming lighting. Check readings in Sources."
                     .into(),
             );
         }
@@ -589,14 +599,23 @@ impl Draft {
                 return Err("Preview inputs cannot edit a setup.".into());
             }
             Edit::Add { signal, keys } => add_meter(&mut doc, signal, keys)?,
-            Edit::CreateField {
+            Edit::CreateCommandField {
+                key,
+                settings,
+                destination,
+            }
+            | Edit::CreateField {
                 key,
                 settings,
                 destination,
             } => {
                 let id = fresh_signal(&doc);
                 doc.field_signals.push(FieldSignal {
-                    provider: FieldProvider::Api,
+                    provider: if matches!(edit, Edit::CreateCommandField { .. }) {
+                        FieldProvider::Command
+                    } else {
+                        FieldProvider::Api
+                    },
                     id: id.clone(),
                     connection_id: key.connection_id.clone(),
                     field_id: key.field_id.clone(),

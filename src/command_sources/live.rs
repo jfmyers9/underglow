@@ -1,7 +1,7 @@
 //! The engine owns admissions. A slot is released only after its worker
 //! finishes process cleanup, even when the job has already been invalidated.
 use super::{
-    readers::Disk,
+    output::Output,
     runner::{self, Error},
     scheduler::Scheduler,
     store::Source,
@@ -23,7 +23,7 @@ struct Worker {
     test: bool,
     deadline: Instant,
     cancel: Arc<AtomicBool>,
-    result: Receiver<Result<Disk, Error>>,
+    result: Receiver<Result<Output, Error>>,
 }
 
 #[derive(Default)]
@@ -52,7 +52,7 @@ impl Live {
         let (tx, result) = mpsc::sync_channel(1);
         // A failed spawn disconnects the receiver, like a worker panic.
         let _ = thread::Builder::new()
-            .name("disk-reader".into())
+            .name("command-reader".into())
             .spawn(move || {
                 let _ = tx.send(runner::reviewed(&dir, &source, now, &stop));
             });
@@ -99,7 +99,7 @@ impl Live {
         }
     }
 
-    pub fn poll(&mut self, now: Instant) -> Vec<(String, u64, Result<Disk, Error>)> {
+    pub fn poll(&mut self, now: Instant) -> Vec<(String, u64, Result<Output, Error>)> {
         let mut done = vec![];
         let mut state = self
             .state
@@ -181,7 +181,8 @@ mod tests {
             live.test(Path::new("."), &source, "test".into(), deadline)
                 .is_err()
         );
-        tx.send(Ok(Fixture::MacosData.sample().unwrap())).unwrap();
+        tx.send(Ok(Fixture::MacosData.sample().unwrap().into()))
+            .unwrap();
         for (id, serial, result) in live.poll(deadline) {
             live.scheduler().finish(&id, serial, deadline, result);
         }

@@ -1,5 +1,5 @@
 //! Monotonic admission and publication rules. No threads, I/O or wall clock.
-use super::{readers::Disk, runner::Error, store::Source};
+use super::{output::Output, runner::Error, store::Source};
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -17,7 +17,7 @@ const TEST_SPACING: Duration = Duration::from_secs(2);
 pub(super) struct Test {
     pub job: String,
     expires: Instant,
-    pub result: Option<Result<Disk, Error>>,
+    pub result: Option<Result<Output, Error>>,
 }
 
 pub(super) struct Entry {
@@ -243,7 +243,7 @@ impl Scheduler {
         e.pending = Some(self.serial);
         Some((id, self.serial))
     }
-    pub fn finish(&mut self, id: &str, serial: u64, now: Instant, result: Result<Disk, Error>) {
+    pub fn finish(&mut self, id: &str, serial: u64, now: Instant, result: Result<Output, Error>) {
         let Some(e) = self.entries.get_mut(id) else {
             return;
         };
@@ -266,8 +266,12 @@ impl Scheduler {
                     .source
                     .fields
                     .iter()
-                    .zip([disk.used_percent, disk.available_gib])
-                    .map(|(f, value)| (f.field_id.clone(), value))
+                    .map(|f| {
+                        (
+                            f.field_id.clone(),
+                            disk.sample(&e.source.format, &f.selector),
+                        )
+                    })
                     .collect();
                 e.last = Some((
                     now,
@@ -289,8 +293,8 @@ mod tests {
     use super::*;
     use crate::command_sources::Fixture;
 
-    fn disk() -> Result<Disk, Error> {
-        Ok(Fixture::MacosData.sample()?)
+    fn disk() -> Result<Output, Error> {
+        Ok(Fixture::MacosData.sample()?.into())
     }
     fn source() -> Source {
         crate::command_sources::store::fixture_disk("disk".into(), "Disk".into()).unwrap()
@@ -403,8 +407,7 @@ mod tests {
         }
         let (id, serial) = s.admit(now, |_| false).unwrap();
         let mut sample = disk().unwrap();
-        sample.available_gib =
-            FieldSample::Unavailable(underglow::meter::UnavailableReason::MissingField);
+        sample.nodes[1].milli = None;
         s.finish(&id, serial, now, Ok(sample));
         let e = &s.entries[&id];
         let get = |index: usize| {

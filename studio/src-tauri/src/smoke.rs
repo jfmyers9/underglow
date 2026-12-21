@@ -9,6 +9,7 @@ pub enum SmokeTest {
     Off,
     Api,
     DashboardFlow,
+    Command,
     Live,
     Dashboard(Mutex<Probe>),
     Weather(Mutex<Probe>),
@@ -119,6 +120,7 @@ pub fn smoke_presented(
     }
     let flow = match smoke.inner() {
         SmokeTest::Api => Some("Studio API builder"),
+        SmokeTest::Command => Some("Studio command builder"),
         SmokeTest::DashboardFlow => Some("Studio dashboard flow"),
         _ => None,
     };

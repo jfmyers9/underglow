@@ -34,7 +34,7 @@ control protocol all remain at v1.
 | 2 | CPU signals only | [CPU meter](../examples/cpu-meter.json) |
 | 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
 | 4 | At least one API field, optionally mixed with system signals | [Studio and engine](api-sources.md) |
-| 5 | At least one command field, optionally mixed with API and system signals | [Local disk preset](command-sources.md) |
+| 5 | At least one command field, optionally mixed with API and system signals | [Local command sources](command-sources.md) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -130,7 +130,7 @@ inside setups. Sharing rejects command signals, including unused ones.
 Removing the final command signal lets Studio select the minimum earlier
 schema. Removing only its layer keeps the field and still requires v5.
 Missing local bindings can be saved for repair. [Reviewed live reads](command-sources.md#review-and-inspect-live-disk-readings)
-are available in the paused engine preview. Enabled command meters still
+are available in Studio’s Sources panel and the paused engine preview. Enabled command meters still
 block Resume.
 Opening, editing and simulating a setup never runs a command.
 

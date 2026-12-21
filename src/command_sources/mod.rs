@@ -1,6 +1,7 @@
 //! Private disk definitions, reviewed execution and cached preview readings.
 //! Saving metadata never starts the runner.
 mod live;
+mod output;
 mod readers;
 mod runner;
 mod scheduler;

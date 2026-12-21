@@ -5,7 +5,7 @@ import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  commandRevision: string | null;
+  commands:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -109,7 +109,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
       </>}
     {confirm && <Dialog title={confirm.action === "library" ? "Saved setups" :
       confirm.action === "resume" ? "Resume lighting?" : "Save setup"} close={close}>
-      {confirm.action==="save" && !!draft.command_signals.length && <p>Command signals will remain offline. Saving runs no commands.</p>}
+      {confirm.action==="save" && !!draft.command_signals.length && <p>Command meters support simulation. Saving runs no commands.</p>}
       {!expired && confirm.action!=="library" && hasApi && <div className="binding-review">
         <b>Web API connections</b>
         {pending && <p role="status">{problem || "Checking sources…"}</p>}
