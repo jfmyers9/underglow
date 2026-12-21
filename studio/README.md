@@ -259,6 +259,13 @@ and checks 24 weather masks. Synthetic boundary values stay in the test
 host. The timing covers host receipt through React commit, two animation
 callbacks and acknowledgment. Compare p95 to 250 ms.
 
+The compact command builder tries recorded disk data, saves two fields,
+approves a fixture, starts live preview and checks 20 painted F-key masks.
+It simulates 50%, returns to Live, saves and selects the v5 setup, revokes
+permission and binds a custom JSON example. The fixture host injects
+boundary readings only after receiving a real shared fixture publication.
+No native dialog is accepted for an actual program in this UI check.
+
 The output check uses a C compiler and the non-HID RGB fixture. It runs
 the WebView's saved copy with Studio closed. It compares the complete SDK
 frame with the preview, checks the key positions independently, revokes
@@ -266,6 +273,22 @@ updates and verifies release. The normal checks run offline. Outside CI,
 add `--live-weather` **only with permission** for one public Berlin test
 and one scheduled Open-Meteo refresh. This uses a fresh library and the
 same fake keyboard. Never use your installation directory as a test home.
+
+A second output check upgrades the private weather library to v5. It
+reviews and tests the disk preset, saves a two-meter setup and checks
+that stale or missing approval blocks Resume. Both fields must share one
+publication. Stop must clear the frame and Pause must release the SDK.
+The check restores the byte-identical v4 snapshot, then reopens the v5
+library without grants. Use `--previous-v4-bin /path/to/8.6/bin` for an
+actual downgrade. Keep `--engine-only` for a sleeping display or headless
+session. It skips all WebView checks, including timing. CI runs the full UI.
+
+Outside CI, add **`--live-disk` only with permission** for one test and one
+scheduled run of `/bin/df -Pk /System/Volumes/Data` on macOS or
+`/usr/bin/df -Pk /` on Ubuntu. This separate temporary engine uses the
+reviewed socket protocol, default volume, capture-only SDK and no API.
+It never runs a program from an existing library. For native confirmation
+dialogs and physical keys, follow the [disk trial](../docs/studio-testing.md#test-a-disk-visualization-on-the-installed-pair).
 
 Packages built with `packaging/studio.py --fixture`, as in CI, also run the
 dashboard from a cold Studio launch. The smoke test uses Studio to start the
@@ -278,13 +301,14 @@ Add `--previous-bin /path/to/prior/bin` to open the v2 snapshot with a
 trusted CPU-era engine and `--previous-v3-bin /path/to/prior/bin` for the
 pre-API system dashboard engine. On macOS use the app's `Contents/MacOS`.
 CI verifies restores with the current engine and synthetic SDKs. It never
-publishes packages or requests live weather.
+publishes packages, requests live weather or runs a live disk probe.
 
 For timing, build the release engine and run these from the repository root.
 
 ```sh
 cargo build --release --locked --features gui --bins
 python3 scripts/studio_benchmark.py
+python3 scripts/studio_benchmark.py --parallel --profiles system-dashboard command command-stalled
 ```
 
 The default runs six isolated engines in sequence at 30 and 60 fps.
@@ -296,13 +320,22 @@ healthy and stalled fixture responses. CI mode forces offline transport.
 The weather fixture uses a 60-second interval. A stalled worker holds a
 permit until cancellation or the ten-second deadline, then backs off.
 
-Frame capture begins after a two-second warmup. Scheduled request counts
+The second command adds disk usage and available GiB alongside healthy
+weather and system signals. The two fields share one 60-second schedule.
+The stalled variant holds one scheduled worker until the three-second
+deadline and checks that permission is revoked without retries. Timings
+cover fixture workers and reading recorded data. No native child or actual
+disk I/O is measured by those timings. Command profiles count from Resume
+to exclude a possible eleventh interval. The first two seconds precede
+the initial RSS and provider samples.
+
+Other profiles start frame capture after a two-second warmup. Scheduled request counts
 include warmup and exclude the builder test. The benchmark records peak
 concurrent fetches, timeouts, fixture JSON parse time and RSS every 30
 seconds. Provider sequence deltas count publications during capture.
 Missed slots are estimated by rounding each gap at the fake SDK to whole
 frame periods and subtracting one. Record load and run mode. See the
-[package results](../docs/studio-phase-8-testing.md) and the
+[API results](../docs/studio-phase-8-testing.md), [command results](../docs/studio-phase-9-testing.md) and the
 [physical checklist](../docs/studio-testing.md).
 
 The packages are private local tests. See [dependency review](../docs/license-audit.md)

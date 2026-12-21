@@ -318,6 +318,17 @@ fixture must be explicit. Live runs are disabled when `CI` or
   the visual fill. A 44% sample is `meter.value_milli = 44000` and the second
   field is `available_gib_milli = 507355`. The one-shot preview needs no saved setup.
 
+## Installed testing
+
+Follow the [disk trial](studio-testing.md#test-a-disk-visualization-on-the-installed-pair)
+for a real keyboard. A desktop or login service can have a different working
+environment from a terminal. The disk preset needs the system utility and
+the selected mount. Custom programs must work with the minimal environment
+above. On Linux check that `/proc/self/fd` is available. If execution fails,
+check the native review, mount and permissions before retesting. Keep the
+engine unprivileged. Upgrading a program can change its identity and require
+a new definition. Never put a password in a command argument.
+
 ## Regression checks
 
 ```sh

@@ -9,7 +9,7 @@ pub enum SmokeTest {
     Off,
     Api,
     DashboardFlow,
-    Command,
+    Command(Mutex<Probe>),
     Live,
     Dashboard(Mutex<Probe>),
     Weather(Mutex<Probe>),
@@ -31,8 +31,47 @@ const WEATHER: [([Option<i64>; 3], [usize; 3]); 6] = [
     ([Some(10000), None, Some(1000)], [6, 0, 2]),
 ];
 
+// The last case restores the recorded disk value for interactive steps.
+const DISK: [(i64, usize); 10] = [
+    (8333, 0),
+    (8334, 1),
+    (50000, 6),
+    (0, 0),
+    (90000, 10),
+    (99999, 11),
+    (100000, 12),
+    (101000, 12),
+    (3000, 0),
+    (44000, 5),
+];
+
 impl SmokeTest {
+    pub fn disk_frame(&self, value: Option<i64>) -> bool {
+        let Self::Command(probe) = self else {
+            return false;
+        };
+        let Ok(probe) = probe.lock() else {
+            return false;
+        };
+        probe.received.is_some() && value == Some(DISK[probe.latencies.len() % DISK.len()].0)
+    }
+
     pub fn sample(&self, batch: &mut SampleBatch) -> Result<(), ()> {
+        if let Self::Command(probe) = self
+            && let [field] = batch.fields.as_mut_slice()
+            && field.provider == Some(underglow::meter::FieldProvider::Command)
+            && field.health == Health::Ready
+            && field.value_milli == Some(44000)
+        {
+            let mut probe = probe.lock().map_err(|_| ())?;
+            let n = probe.latencies.len();
+            if n < 20 {
+                probe.received.get_or_insert_with(Instant::now);
+                field.value_milli = Some(DISK[n % DISK.len()].0);
+                field.sequence = (n + 1).to_string();
+            }
+            return Ok(());
+        }
         if let Self::Weather(probe) = self {
             if batch.fields.len() != 3 || batch.fields.iter().any(|f| f.health != Health::Ready) {
                 return Ok(());
@@ -103,6 +142,7 @@ impl SmokeTest {
 #[tauri::command]
 pub fn smoke_presented(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     smoke: tauri::State<'_, SmokeTest>,
     mut keys: Vec<String>,
     charging: Option<u16>,
@@ -118,9 +158,35 @@ pub fn smoke_presented(
             }
         };
     }
+    if let SmokeTest::Command(probe) = smoke.inner() {
+        let mut probe = probe.lock().map_err(|_| ())?;
+        if let Some(start) = probe.received.take() {
+            let n = DISK[probe.latencies.len() % DISK.len()].1;
+            let mut expected: Vec<_> = (1..=n).map(|i| format!("f{i}")).collect();
+            expected.sort();
+            keys.sort();
+            if keys != expected {
+                eprintln!("Wrong disk mask, expected {expected:?}, got {keys:?}");
+                app.exit(1);
+                return Err(());
+            }
+            probe.latencies.push(start.elapsed().as_micros());
+            if probe.latencies.len() == 20 {
+                probe.latencies.sort_unstable();
+                println!(
+                    "Studio smoke: 20 disk masks passed, p95 {} us, max {} us",
+                    probe.latencies[18], probe.latencies[19]
+                );
+                window
+                    .eval("window.diskMasksPassed = true")
+                    .map_err(|_| ())?;
+            }
+            return Ok(());
+        }
+    }
     let flow = match smoke.inner() {
         SmokeTest::Api => Some("Studio API builder"),
-        SmokeTest::Command => Some("Studio command builder"),
+        SmokeTest::Command(_) => Some("Studio command builder"),
         SmokeTest::DashboardFlow => Some("Studio dashboard flow"),
         _ => None,
     };

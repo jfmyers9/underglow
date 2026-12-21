@@ -3,9 +3,9 @@
   let stage="start";
   const finish=result=>window.__TAURI_INTERNALS__.invoke("smoke_presented",{keys:[result]});
   const find=selector=>document.querySelector(selector);
-  async function wait(label,check){
+  async function wait(label,check,attempts=150){
     stage=label;
-    for(let i=0;i<150;i++){
+    for(let i=0;i<attempts;i++){
       const result=check();
       if(result)return result;
       await new Promise(resolve=>setTimeout(resolve,50));
@@ -46,6 +46,7 @@
     await wait("passive draft",()=>find(".field-monitor")?.textContent.includes("Start live preview"));
     await click("Start live preview");
     const mask=()=>Array.from(document.querySelectorAll(".cap.lit[data-key]"),el=>el.dataset.key).join();
+    await wait("disk paint checks",()=>window.diskMasksPassed,500);
     await wait("five disk keys",()=>mask()==="f1,f2,f3,f4,f5" && find(".field-monitor")?.textContent.includes("44%"));
     await click("Simulate");
     await click("50%");

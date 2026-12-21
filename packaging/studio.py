@@ -104,8 +104,9 @@ def notices(args, fixture):
     shutil.copy2(ROOT / 'LICENSE', directory / 'APPLICATION-LICENSE.txt')
     shutil.copy2(ROOT / 'packaging/licenses/MPL-2.0.txt', directory / 'MPL-2.0.txt')
     shutil.copy2(ROOT / 'docs/studio-testing.md', directory / 'STUDIO.md')
-    for name in ('api-sources.md', 'setup-format.md'):
-        shutil.copy2(ROOT / 'docs' / name, directory / name)
+    for name in ('api-sources.md', 'command-sources.md', 'setup-format.md'):
+        text = (ROOT / 'docs' / name).read_text()
+        (directory / name).write_text(text.replace('(studio-testing.md#', '(STUDIO.md#'))
     frontend = frontend_notices(WEB, directory)
     rust, pending = rust_notices(directory)
     mapping = {name: 'APPLICATION-LICENSE.txt' for name in
@@ -147,6 +148,8 @@ def notices(args, fixture):
         'and the MPL-2.0 crates. Native source correspondence, SDK internals, Rust runtimes '
         'and license choices still require the distribution audit.\n\n'
         'Public HTTPS APIs only. TLS uses rustls, ring and webpki-roots. See api-sources.md.\n'
+        'Disk usage uses the system df utility, which is not bundled. Only approve trusted programs. '
+        'They run with your account permissions. See command-sources.md.\n'
         'Weather data by [Open-Meteo](https://open-meteo.com/) under '
         '[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). '
         'The Berlin fixture is trimmed and its time is adjusted during simulation. See STUDIO.md.\n\n'

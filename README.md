@@ -60,6 +60,11 @@ offline examples. Outside the demo, **Enable live updates** lets the engine
 fetch fresh readings for setups using that source. See the [public API guide](docs/api-sources.md)
 for previewing, saving and managing connections.
 
+For a disk meter, start with a blank setup and choose **Sources → + Add
+command → Disk usage**. Try the recorded example, then review a one-time
+test before saving the fields. Scheduled runs require separate approval.
+See the [installed disk trial](docs/studio-testing.md#test-a-disk-visualization-on-the-installed-pair).
+
 ## Guides
 
 - [Studio editing, saving and packaging](studio/README.md)

@@ -32,6 +32,11 @@ snapshot. After saving verify `state.before-api-signals.json` exists.
 Keep `api-sources.json` and `api-cooldowns.json` with the private backup.
 An older engine cannot read a library containing even an inactive v4 copy.
 
+The first v5 upgrade snapshots the entire prior library in
+`state.before-command-signals.json`. Keep `command-sources.json` private.
+It contains local paths and arguments. Back up `connections.json` too.
+No command permissions survive an engine restart.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 
@@ -125,6 +130,56 @@ device output. Get explicit approval before any physical activation.
    keyboard layout, firmware, brightness, steps and any preview differences.
 7. With lighting paused, select the original setup again. Verify the pilot
    settings are intact. Leave lighting paused unless you intend to resume.
+
+## Test a disk visualization on the installed pair
+
+For an uncoached trial, ask someone to build a disk usage meter, try a
+different fill, save a copy, reopen it and explain how to stop the command
+without losing the setup. Record where they get stuck and whether they can
+distinguish a test, simulation, preview and keyboard output. Keep the steps
+below out of sight. Agree separately on one test, recurring runs and device
+access. Use **Try example data** for a first look without executing anything.
+
+1. Start the matching engine paused. Keep the weather setup. Open **New setup
+   → Blank setup → Sources → + Add command → Disk usage**. Expect 44% and
+   507.355 GiB in the example. Cancel the native **Run once** review and
+   confirm nothing ran. For a real test, review the default system program,
+   literal arguments, working directory, identity, timeout and schedule.
+   Expect `/bin/df -Pk /System/Volumes/Data` on macOS and system `df -Pk /`
+   on Linux. The result describes the filesystem, regardless of folder size.
+2. Confirm one test. Select **Space used** and **Available** and save the
+   source. Scheduled runs should still be off. Choose **Use field** for
+   **Space used**, keep 0–100% and **Add meter** on F1–F12. Simulate
+   0%, 50% and 100% for 0, 6 and 12 keys. Return to **Live**. A test
+   alone must leave the live meter idle.
+3. Review **Allow live runs** for the saved source. Start **live preview**.
+   With a fresh reading, expect `floor(12 × clamped percentage / 100)`
+   function keys starting at F1. A healthy 3% reading lights none. At
+   44% expect F1–F5. Add Available on 1–0 with a suitable GiB range and
+   CPU on WASD. Both disk readings should refresh together once a minute.
+   Try a simulated change to one. Return to Live and stop live preview.
+4. Save a copy, reopen it and confirm the bindings, ranges and colors.
+   Verify `state.before-command-signals.json` after the first v5 upgrade.
+   Restart the engine. The source should be listed with runs off. Review
+   one new test and approval before continuing. Opening a setup cannot
+   restore its grant. See [command sources](command-sources.md) for
+   relinking, custom readers, permissions and limits.
+5. With explicit hardware permission, **Resume lighting**. Record the first
+   and last lit legends, Escape, the key after F12 and the unaffected CPU
+   meter. Quit Studio through a refresh. Reopen it, unplug and reconnect,
+   then sleep and wake. Check that stale values disappear. Record any need
+   to reapprove or resume. **Stop live runs** must clear disk output while
+   CPU continues. **Pause lighting** must release RGB. Check
+   `"$BIN/underglow" control command list` for no running or approved
+   sources. Observe another interval and confirm no new disk reading.
+   Return to the preserved weather setup paused. Check its connection
+   settings before authorizing requests.
+
+To revoke every command from a terminal, use
+`"$BIN/underglow" control command stop`. Pause alone can leave a Sources
+panel or live preview requesting runs. Only approve programs you trust.
+They can access files and the network as your user. Keep local arguments,
+paths, raw output and private state out of shared reports.
 
 ## Test a weather visualization on the installed pair
 
@@ -255,7 +310,8 @@ and any recovery steps. Keep reports free of personal paths and credentials.
 | Calibration | At 90% RAM, check two ranges of 0–100% and 80–100% read 90% and 50%. Simulate one while the other stays live. Bind two layers to one source, undo a deletion and clear simulations. |
 | Save and activation | Pilot and copy, restart, live readings after clearing simulations, explicit Resume |
 | Device | Preview match, close Studio, reconnect, sleep and wake, Pause releases control, pilot restored |
-| Performance | Ten minutes each of CPU alone and dashboard at 30 and 60 fps. Record frame intervals, missed frames, provider counts, memory change and preview latency. |
+| Commands | Review cancellation, one test, two fields, interval, live and simulated fills, restart, revocation and CPU continuity |
+| Performance | Ten minutes each of system, mixed healthy and stalled command loads at 30 and 60 fps. Record frame intervals, missed frames, provider counts, memory change and preview latency. |
 | Recovery | Snapshot selected, matching earlier package, active setup and library after rollback |
 
 Compare RAM against the same counters as the engine. On Linux use
@@ -275,7 +331,9 @@ Confirm no engine remains before replacing files. Move the Mac app aside
 or use `python3 install.py uninstall --apply` from the extracted Linux
 archive with the same prefix. User state remains on disk.
 
-Disable live API updates before stopping for a downgrade. Preserve the newer runtime directory separately. Restore the
+For a downgrade, stop live commands and disable API updates while the
+engine is still running. Preserve the newer runtime directory separately. For
+an 8.6 engine use the pre-command snapshot. Restore the
 matching private pre-test backup, or copy the appropriate pre-upgrade snapshot
 to `state.json` with permissions 0600 while preserving `connections.json`.
 Install the older build and start its engine with `--paused`. Verify the

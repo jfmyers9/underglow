@@ -74,7 +74,12 @@ impl Live {
                 Arc::new(Example {
                     benchmark: std::env::var("UNDERGLOW_FIXTURE_BENCH")
                         .ok()
-                        .filter(|mode| matches!(mode.as_str(), "healthy" | "stalled")),
+                        .filter(|mode| {
+                            matches!(
+                                mode.as_str(),
+                                "healthy" | "stalled" | "command" | "command-stalled"
+                            )
+                        }),
                 })
             } else {
                 Arc::new(Https {

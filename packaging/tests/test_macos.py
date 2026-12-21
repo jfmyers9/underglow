@@ -227,7 +227,7 @@ class BundleTests(unittest.TestCase):
         args.studio.write_bytes(macos.MACH_MAGICS[0] + b'WebView fixture')
         self.mapping[args.studio.name] = 'APPLICATION-LICENSE.txt'
         (self.notices / 'native-licenses.json').write_text(json.dumps(self.mapping))
-        for name in ('frontend-licenses.json', 'rust-licenses.json', 'api-sources.md', 'setup-format.md', 'STUDIO.md'):
+        for name in ('frontend-licenses.json', 'rust-licenses.json', 'api-sources.md', 'command-sources.md', 'setup-format.md', 'STUDIO.md'):
             (self.notices / name).write_text('fixture')
         report = {'schema_version': 1, 'status': 'local-test-only',
                   'inputs': macos.release.studio_inputs(args), 'frontend': ['react'], 'rust': ['tauri'],

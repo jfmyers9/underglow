@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 
+import studio_commands
 import studio_weather
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,8 @@ def measure(home, sdk, profile, fps, seconds):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('WOOTING_', 'DYLD_', 'LD_'))}
     env.update(HOME=str(home), WOOTING_STATE_DIR=str(state), UNDERGLOW_TEST_RGB_LOG=str(log),
                WOOTING_RGB_SDK_PATH=str(sdk), WOOTING_ANALOG_SDK_PATH=str(home / 'absent'))
-    api = profile in ('healthy', 'stalled')
+    disk = profile in ('command', 'command-stalled')
+    api = disk or profile in ('healthy', 'stalled')
     env.update(CI='1', UNDERGLOW_FIXTURE_BENCH=profile)
     cli = ROOT / 'target/release/underglow'
 
@@ -37,16 +39,23 @@ def measure(home, sdk, profile, fps, seconds):
     def memory():
         return int(subprocess.check_output(['ps', '-o', 'rss=', '-p', str(engine.pid)]))
 
-    def snapshot():
+    def snapshot(final=False):
         preview = control('preview')
         samples = preview['samples']
         if api:
             meters = preview['preview']['meters']
             counts = [meters[k]['lit_count'] for k, _, _ in studio_weather.FIELDS]
-            if counts != ([4, 9, 0] if profile == 'healthy' else [0, 0, 0]):
+            if counts != ([4, 9, 0] if profile != 'stalled' else [0, 0, 0]):
                 raise RuntimeError('wrong weather output')
             if any(meters[k]['health'] != 'ready' for k in ('cpu-row', 'ram-row')):
-                raise RuntimeError('API workload interrupted system monitoring')
+                raise RuntimeError('mixed workload interrupted system monitoring')
+            if disk:
+                pair = [meters[k] for k in ('used_percent', 'available_gib')]
+                if profile == 'command':
+                    if [m['lit_count'] for m in pair] != [3, 1]:
+                        raise RuntimeError('wrong disk output')
+                elif any(m['lit_count'] or (final and m['health'] != 'unavailable') for m in pair):
+                    raise RuntimeError('stalled disk published data')
         return {k: int(v['sequence']) for k, v in samples.items()}, memory()
 
     events = home / 'events'
@@ -61,6 +70,8 @@ def measure(home, sdk, profile, fps, seconds):
                 time.sleep(.05)
             if api:
                 expected, _ = studio_weather.prepare(state, mixed=True)
+                if disk:
+                    expected, _, _, _ = studio_commands.prepare(state, weather=expected)
             else:
                 info = control('studio-info')['studio']
                 active = info['active_setup']
@@ -69,21 +80,22 @@ def measure(home, sdk, profile, fps, seconds):
                         str(info['library_revision']), '--mode', 'create',
                         data=(ROOT / 'examples' / (profile + '.json')).read_text())
             control('settings', '--fps', str(fps))
+            start = time.monotonic()
             if api:
                 studio_weather.request(state, 'studio-resume', expected=expected)
             else:
                 control('resume')
             time.sleep(2)
             before, rss = snapshot()
-            offset = log.stat().st_size
+            offset = 0 if disk else log.stat().st_size
             history = [rss]
-            finish = time.monotonic() + seconds
+            finish = (start if disk else time.monotonic()) + seconds
             while finish - time.monotonic() > 30:
                 time.sleep(30)
                 history.append(memory())
             time.sleep(max(0, finish - time.monotonic()))
             end = log.stat().st_size
-            after, final = snapshot()
+            after, final = snapshot(final=True)
             control('pause')
             control('stop')
             if engine.wait(timeout=10) or log.read_text().splitlines()[-1] != 'close':
@@ -98,8 +110,20 @@ def measure(home, sdk, profile, fps, seconds):
     gaps = sorted((b - a) / 1e6 for a, b in zip(ticks, ticks[1:]))
     inflight = peak = requests = timeouts = 0
     parse_us = []
+    jobs = active = peak_jobs = 0
+    worker_ms, reader_us = [], []
     for line in events.read_text().splitlines():
-        if line == 'fixture-start':
+        if line == 'command-start':
+            active += 1
+            jobs += 1
+            peak_jobs = max(peak_jobs, active)
+        elif line.startswith('command-end '):
+            _, duration, reader = line.split()
+            active -= 1
+            worker_ms.append(round(int(duration) / 1e6, 3))
+            if int(reader):
+                reader_us.append(round(int(reader) / 1000, 3))
+        elif line == 'fixture-start':
             requests += 1
             inflight += 1
             peak = max(peak, inflight)
@@ -109,15 +133,27 @@ def measure(home, sdk, profile, fps, seconds):
         elif line == 'fixture-timeout':
             timeouts += 1
             inflight -= 1
-    if peak != int(api) or (profile == 'healthy' and (not parse_us or timeouts or inflight)):
+    if disk:
+        stalled = profile == 'command-stalled'
+        if active or peak_jobs != 1 or jobs != (1 if stalled else math.ceil(seconds / 60)):
+            raise RuntimeError(f'unexpected command scheduling: {jobs} starts, peak {peak_jobs}')
+        if stalled and (reader_us or not 2900 <= worker_ms[0] < 4000):
+            raise RuntimeError('expected one bounded timeout')
+        if not stalled and len(reader_us) != jobs:
+            raise RuntimeError('disk reader failed')
+        if requests < math.ceil(seconds / 60):
+            raise RuntimeError('weather polling stopped')
+    if peak != int(api) or (api and profile != 'stalled' and (not parse_us or timeouts or inflight)):
         raise RuntimeError('unexpected fixture scheduling')
-    if profile == 'healthy' and requests > 1 + (seconds + 3) // 60:
+    if api and profile != 'stalled' and requests > 1 + (seconds + 3) // 60:
         raise RuntimeError('shared fields exceeded one poll per interval')
     if profile == 'stalled' and (parse_us or (seconds >= 12 and not timeouts)):
         raise RuntimeError('expected stalled transport')
     if seconds >= 3 and any(after[k] <= before[k] for k in ('cpu.usage', 'memory.usage') if k in before):
         raise RuntimeError('system readings stopped')
     return dict(profile=profile, fps=fps, frames=len(ticks), seconds=seconds,
+                command_starts=jobs, peak_command_workers=peak_jobs,
+                command_worker_ms=worker_ms, command_reader_us=reader_us,
                 requests=requests, timeouts=timeouts, peak_inflight=peak,
                 parse_mean_us=round(sum(parse_us) / len(parse_us), 2) if parse_us else None,
                 mean_ms=round(sum(gaps) / len(gaps), 3),
@@ -132,11 +168,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seconds', type=int, default=600)
     parser.add_argument('--parallel', action='store_true', help='run all isolated engines together')
-    parser.add_argument('--profiles', nargs='+', choices=['cpu-meter', 'system-dashboard', 'healthy', 'stalled'],
+    parser.add_argument('--profiles', nargs='+', choices=['cpu-meter', 'system-dashboard', 'healthy', 'stalled', 'command', 'command-stalled'],
                         default=['system-dashboard', 'healthy', 'stalled'])
     args = parser.parse_args()
     if args.seconds < 1:
         parser.error('duration must be positive')
+    if any(p.startswith('command') for p in args.profiles) and args.seconds < 5:
+        parser.error('command runs need at least five seconds to check the timeout')
     with tempfile.TemporaryDirectory(dir='/tmp', prefix='ugperf-') as temp:
         root = Path(temp)
         sdk = root / 'fixture.so'

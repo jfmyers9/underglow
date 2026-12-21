@@ -238,7 +238,7 @@ fn main() {
         .manage(if !smoke {
             SmokeTest::Off
         } else if command_smoke {
-            SmokeTest::Command
+            SmokeTest::Command(Default::default())
         } else if api_smoke {
             SmokeTest::Api
         } else if dashboard_flow {

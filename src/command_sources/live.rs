@@ -60,7 +60,35 @@ impl Live {
         let _ = thread::Builder::new()
             .name("command-reader".into())
             .spawn(move || {
-                let _ = tx.send(runner::reviewed(&dir, &source, now, &stop));
+                // Instrument only scheduled fixture jobs. Exercise the normal
+                // deadline and cleanup paths without spawning a slow program.
+                let profile = (!test && runner::simulated())
+                    .then(|| std::env::var("UNDERGLOW_FIXTURE_BENCH").ok())
+                    .flatten();
+                let stalled = profile.as_deref() == Some("command-stalled");
+                let measure = stalled || profile.as_deref() == Some("command");
+                if measure {
+                    eprintln!("command-start");
+                }
+                if stalled {
+                    while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                let start = Instant::now();
+                let result = runner::reviewed(&dir, &source, now, &stop);
+                if measure {
+                    eprintln!(
+                        "command-end {} {}",
+                        now.elapsed().as_nanos(),
+                        if result.is_ok() {
+                            start.elapsed().as_nanos()
+                        } else {
+                            0
+                        }
+                    );
+                }
+                let _ = tx.send(result);
             });
         self.workers.push(Worker {
             id,

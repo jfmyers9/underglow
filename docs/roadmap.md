@@ -41,7 +41,7 @@ onboard profiles.
   simulated readings in a v5 draft and resume approved meters on the keyboard.
   Preview and keyboard output share a schedule. Restart clears grants and
   leaves command lighting paused.
-  [Command builder](command-sources.md)
+  [Command builder](command-sources.md) · [Installed command tests](studio-phase-9-testing.md)
 - **MCP setup editing.** Codex can preview changes to a saved system meter
   and save a copy to the Studio library through the local stdio server.
   Claude Code connected to the server. Its signed-in edit and save trial is

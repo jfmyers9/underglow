@@ -235,15 +235,20 @@ A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
 
-To roll back, disable API updates and preserve the private `api-sources.json`
-and `command-sources.json` separately. Pause lighting, stop the engine and ensure a service will not
+For v5 → v4 use `state.before-command-signals.json` even when the
+selected setup uses only API or system fields. It snapshots the complete
+library before the first command save. The source stores are separate.
+
+To roll back, stop live commands with `underglow control command stop`,
+disable API updates and preserve the private `api-sources.json` and
+`command-sources.json`. Pause lighting, stop the engine and ensure a service will not
 restart it. Preserve the newer `state.json` separately. Copy the appropriate
 pre-upgrade snapshot to `state.json` with private permissions (0600), leaving
 the original backup and `connections.json` intact. Start the older engine
 with `--paused` in the same state directory and verify the selected setup.
 Keep the matching `api-cooldowns.json` with the newer source store.
-Restoring an earlier setup snapshot does not revoke approvals or restore
-deleted fields. To return to the newer version, stop the earlier engine, restore the
+Restoring a snapshot leaves API approvals unchanged and cannot recover
+deleted fields. Command approvals and test receipts expire on engine exit. To return to the newer version, stop the earlier engine, restore the
 preserved library and matching private source files with mode 0600, and
 start the matching engine paused. Check every connection and shared copy
 before enabling requests or lighting. Later edits stay in the version

@@ -160,7 +160,7 @@ def validate_studio(args):
             raise RuntimeError('invalid Studio notice: ' + path.name)
         if path.name != 'studio-dependencies.json':
             files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
-    required = {'frontend-licenses.json', 'rust-licenses.json', 'api-sources.md', 'setup-format.md', 'STUDIO.md', 'APPLICATION-LICENSE.txt'}
+    required = {'frontend-licenses.json', 'rust-licenses.json', 'api-sources.md', 'command-sources.md', 'setup-format.md', 'STUDIO.md', 'APPLICATION-LICENSE.txt'}
     if not required.issubset(files) or report.get('files') != files:
         raise RuntimeError('Studio notice files missing or changed')
 
@@ -227,7 +227,7 @@ def main():
         shutil.copy2(ROOT / 'docs/install.md', stage / 'INSTALL.md')
         if args.studio:
             shutil.copy2(ROOT / 'assets/icon/underglow-256.png', share / 'studio.png')
-            for name in ('STUDIO.md', 'api-sources.md', 'setup-format.md'):
+            for name in ('STUDIO.md', 'api-sources.md', 'command-sources.md', 'setup-format.md'):
                 shutil.copy2(args.notices / name, stage / name)
         manifest = {'format': 1, 'system': system, 'architecture': platform.machine(),
                     'source_revision': run('git', '-C', ROOT, 'rev-parse', 'HEAD'),
