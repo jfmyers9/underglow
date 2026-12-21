@@ -167,11 +167,12 @@ fn pi_is_one_layer_and_appearance_selection_is_shared_safely_with_behavior() {
             Some(&base),
             "opening Add is not an edit"
         );
-        click(&mut h, &mut app, "Pi status layer");
+        h.click("Add layer", None, |ctx| app.show_lighting(ctx));
+        load_activity_layer(&mut app);
         let original = app.setup_editor.draft.clone().unwrap();
         assert_eq!(original.layers.len(), 2);
         assert_eq!(original.layers[1].variants.len(), 2);
-        click(&mut h, &mut app, "Idle / fallback");
+        click(&mut h, &mut app, "Base / fallback appearance");
         click(&mut h, &mut app, "Working");
         click(&mut h, &mut app, "Sweep");
         click(&mut h, &mut app, "Solid");
@@ -220,8 +221,7 @@ fn deleting_pi_stays_deleted_after_selection_save_and_document_restart() {
     let mut h = Harness::new(MINIMUM_SIZE);
     let (mut app, incoming) = app();
     let base = app.setup_editor.draft.clone().unwrap();
-    click(&mut h, &mut app, "Add layer");
-    click(&mut h, &mut app, "Pi status layer");
+    load_activity_layer(&mut app);
     click(&mut h, &mut app, "Delete layer");
     assert_eq!(app.setup_editor.draft.as_ref(), Some(&base));
     click(&mut h, &mut app, "Looks");
@@ -264,6 +264,8 @@ fn deleting_pi_stays_deleted_after_selection_save_and_document_restart() {
 fn advanced_blend_transition_and_real_only_observed_choices_remain_reachable() {
     let mut h = Harness::new(DEFAULT_SIZE);
     let (mut app, incoming) = app();
+    app.setup_editor
+        .set_capabilities(crate::session_capabilities::capabilities());
     let before = app.setup_editor.draft.clone().unwrap();
     click(&mut h, &mut app, "Layer mixing & transitions");
     click(&mut h, &mut app, "Normal");
@@ -368,8 +370,7 @@ fn inspector_sections_and_advanced_controls_remain_reachable_without_editing_at_
     for size in [MINIMUM_SIZE, DEFAULT_SIZE, WIDE_SIZE] {
         let mut h = Harness::new(size);
         let (mut app, incoming) = app();
-        click(&mut h, &mut app, "Add layer");
-        click(&mut h, &mut app, "Pi status layer");
+        load_activity_layer(&mut app);
         let before = app.setup_editor.draft.clone();
         let id = app.setup_editor.selected.clone().unwrap();
         for label in [
@@ -401,7 +402,7 @@ fn inspector_sections_and_advanced_controls_remain_reachable_without_editing_at_
         );
         for label in [
             "Looks",
-            "Idle / fallback",
+            "Base / fallback appearance",
             "Working",
             "Appearance actions",
             "Advanced appearance settings",
@@ -431,7 +432,7 @@ fn unavailable_saved_condition_is_visible_without_opening_its_editor_at_all_size
         };
         app.setup_editor.load(Some(doc.clone()));
         let id = app.setup_editor.selected.clone().unwrap();
-        let warnings = CapabilityRegistry::with_builtins()
+        let warnings = crate::session_capabilities::capabilities()
             .validate_activation(&doc.layers[0].activation)
             .unwrap();
         let warning = format!("Repair selector: {:?}. Saved value retained.", warnings[0]);
@@ -449,12 +450,10 @@ fn unavailable_saved_condition_is_visible_without_opening_its_editor_at_all_size
 fn default_lower_inspector_keeps_all_section_summaries_and_source_repair_visible() {
     let mut h = Harness::new(DEFAULT_SIZE);
     let (mut app, incoming) = app();
-    let doc = underglow::setup_library::starter(
-        underglow::setup_library::Starter::MatrixPi,
-        "default-inspector".into(),
-        "Matrix + Pi".into(),
-    )
-    .unwrap();
+    let doc =
+        crate::activity_setup::setup("default-inspector".into(), "Matrix + Pi".into()).unwrap();
+    app.setup_editor
+        .set_capabilities(crate::session_capabilities::capabilities());
     app.setup_editor.load(Some(doc.clone()));
     app.setup_editor.selected = Some("pi-status".into());
     let frame = h.settle(|ctx| app.show_lighting(ctx));
@@ -501,16 +500,11 @@ fn default_lower_inspector_keeps_all_section_summaries_and_source_repair_visible
 fn finished_duration_is_edited_in_looks_in_seconds_and_saves_only_that_appearance() {
     for size in [DEFAULT_SIZE, MINIMUM_SIZE, WIDE_SIZE] {
         let (mut app, incoming) = app();
-        let doc = underglow::setup_library::starter(
-            underglow::setup_library::Starter::MatrixPi,
-            "duration-ui".into(),
-            "Duration UI".into(),
-        )
-        .unwrap();
+        let doc = crate::activity_setup::setup("duration-ui".into(), "Duration UI".into()).unwrap();
         app.setup_editor.load(Some(doc.clone()));
         app.setup_editor.selected = Some("pi-status".into());
         let mut h = Harness::new(size);
-        click(&mut h, &mut app, "Idle / fallback");
+        click(&mut h, &mut app, "Base / fallback appearance");
         click(&mut h, &mut app, "Finished (settled, not success)");
         // Reach the real value through the inset inspector's own scrolling.
         click(&mut h, &mut app, "Show for");
@@ -577,18 +571,14 @@ fn sweep_background_controls_edit_whole_layers_and_pi_appearances_without_other_
     for size in [DEFAULT_SIZE, MINIMUM_SIZE, WIDE_SIZE] {
         for pi in [false, true] {
             let (mut app, incoming) = app();
-            let mut doc = underglow::setup_library::starter(
-                underglow::setup_library::Starter::MatrixPi,
-                "sweep-ui".into(),
-                "Sweep UI".into(),
-            )
-            .unwrap();
+            let mut doc =
+                crate::activity_setup::setup("sweep-ui".into(), "Sweep UI".into()).unwrap();
             doc.layers[0].renderer = super::setup_inspector::default_renderer("sweep").unwrap();
             app.setup_editor.load(Some(doc.clone()));
             app.setup_editor.selected = Some(doc.layers[usize::from(pi)].id.clone());
             let mut h = Harness::new(size);
             if pi {
-                click(&mut h, &mut app, "Idle / fallback");
+                click(&mut h, &mut app, "Base / fallback appearance");
                 click(&mut h, &mut app, "Working");
             }
             click(&mut h, &mut app, "Solid color");
@@ -622,4 +612,21 @@ fn sweep_background_controls_edit_whole_layers_and_pi_appearances_without_other_
             assert!(incoming.try_recv().is_err());
         }
     }
+}
+
+fn load_activity_layer(app: &mut Controller) {
+    let mut doc = app.setup_editor.draft.clone().unwrap();
+    doc.layers.push(crate::activity_setup::pi_status_layer(
+        "pi-status".into(),
+        Target::Selection {
+            zones: vec![underglow::setup::TargetZone::Function],
+            keys: vec![],
+            groups: vec![],
+        },
+        None,
+    ));
+    app.setup_editor
+        .set_capabilities(crate::session_capabilities::capabilities());
+    app.setup_editor.load(Some(doc));
+    app.setup_editor.selected = Some("pi-status".into());
 }

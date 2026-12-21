@@ -48,8 +48,9 @@ impl Harness {
                 .unwrap(),
         );
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.dir.join("runtime/control.sock").exists()
-            || !self.dir.join("runtime/state.json").exists()
+        while !self.dir.join("runtime/state.json").exists()
+            || std::os::unix::net::UnixStream::connect(self.dir.join("runtime/control.sock"))
+                .is_err()
         {
             assert!(self.child.as_mut().unwrap().try_wait().unwrap().is_none());
             assert!(Instant::now() < deadline, "engine startup timeout");
@@ -418,11 +419,12 @@ fn named_library_duplicate_dismantle_switch_and_restart_are_atomic_and_private()
     );
     update(
         "4",
-        json!({"op":"create","starter":"matrix-pi","id":"starter","name":"Reusable"}),
+        json!({"op":"create","starter":"matrix","id":"starter","name":"Reusable"}),
         true,
     );
     let starter = h.call(&["library", "get", "starter"], None, true)["library"]["document"].clone();
-    assert_eq!(starter["layers"].as_array().unwrap().len(), 2);
+    assert_eq!(starter["layers"].as_array().unwrap().len(), 1);
+    assert_eq!(starter["layers"][0]["renderer"]["effect"], "matrix");
     assert_eq!(
         h.show()["document"],
         returned,

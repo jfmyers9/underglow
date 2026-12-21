@@ -50,7 +50,7 @@ fn fixture_roundtrips_and_declares_only_verified_pi_facts() {
         })
     );
     assert_eq!(pi.lifecycle.renewal_interval_ms, Some(5000));
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = session_capabilities::capabilities();
     for forbidden in [
         "finished",
         "focus",
@@ -86,7 +86,7 @@ fn fixture_roundtrips_and_declares_only_verified_pi_facts() {
 
 #[test]
 fn generic_discovery_keeps_observations_distinct_and_never_learns_capabilities() {
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = session_capabilities::capabilities();
     let choices = registry
         .choices(
             "pi",
@@ -193,7 +193,7 @@ fn semantic_warnings_preserve_repairable_selectors_and_check_both_transition_sid
         }]
     );
     assert_eq!(activation, before);
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = session_capabilities::capabilities();
     for valid in [
         Activation::Always {},
         while_state(None),
@@ -349,7 +349,7 @@ fn nested_unknown_fields_versions_and_executable_trust_are_rejected() {
             "{path}"
         );
     }
-    let fixture = include_str!("../examples/pi-source-capabilities.toml");
+    let fixture = include_str!("fixtures/session_capabilities.toml");
     assert!(SourceDescriptor::from_toml(&format!("trusted = true\n{fixture}")).is_err());
     assert!(
         SourceDescriptor::from_toml(
@@ -486,7 +486,7 @@ fn valid_boundaries_and_total_serialized_size_are_enforced() {
 
 #[test]
 fn registry_capacity_and_failed_insert_are_atomic() {
-    let mut registry = CapabilityRegistry::with_builtins();
+    let mut registry = session_capabilities::capabilities();
     let mut duplicate = pi_descriptor();
     duplicate.display_name = "Different".into();
     assert!(registry.insert(duplicate).is_err());
@@ -563,3 +563,7 @@ fn declared_lifecycle_matches_existing_external_protocol_without_inventing_facts
     assert!(live.snapshot().states.is_empty());
     assert!(live.events_since(0).events.is_empty()); // expiry creates no finished/success
 }
+
+#[path = "fixtures/session_capabilities.rs"]
+mod session_capabilities;
+use session_capabilities::pi_descriptor;

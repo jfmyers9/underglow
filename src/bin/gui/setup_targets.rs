@@ -1561,7 +1561,7 @@ mod tests {
     fn fresh_status_zone_is_visible_and_direct_only_is_an_explicit_safe_action() {
         for size in [Vec2::new(940.0, 850.0), Vec2::new(620.0, 640.0)] {
             let mut h = CanvasHarness::new(size);
-            h.target = underglow::templates::pi_status_layer(
+            h.target = crate::activity_setup::pi_status_layer(
                 "pi".into(),
                 Target::Selection {
                     zones: vec![TargetZone::Function],

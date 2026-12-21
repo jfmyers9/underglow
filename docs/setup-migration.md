@@ -27,9 +27,6 @@ compatibility mode**, with a warning. No partial setup silently disables their
 providers or commands. Original scene definitions are retained even when their
 rules migrate.
 
-Matrix + Pi is an explicit one-time development starter, not a runtime mode.
-Existing custom Pi rules are migrated, not replaced. Canonical setups never
-receive automatic Pi layers; deleting Pi remains deliberate across selections,
-rebuilds and restarts. A private saved-state marker prevents repeated development
-upgrades when a legacy profile needs compatibility mode. To start over, select
-the bundled Matrix + Pi example explicitly.
+Development and installed engines follow the same setup migration rules.
+Previously saved conditional layers are retained as setup data and can be
+edited or removed in the companion controller.

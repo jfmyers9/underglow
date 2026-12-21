@@ -2,7 +2,7 @@
 //! Starters are copied only on an explicit create operation; reopening does not
 //! consult templates, restore deleted layers, or change connection configuration.
 use crate::effects::EffectKind;
-use crate::setup::{Activation, Layer, Renderer, SetupDocument, Target, TargetZone};
+use crate::setup::{Activation, Layer, Renderer, SetupDocument, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -40,7 +40,7 @@ pub struct SetupSummary {
 pub enum Starter {
     Blank,
     Aurora,
-    MatrixPi,
+    Matrix,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,7 +99,7 @@ pub fn starter(starter: Starter, id: String, name: String) -> Result<SetupDocume
             name: "Background".into(),
             enabled: true,
             renderer: Renderer::Effect {
-                effect: if starter == Starter::MatrixPi {
+                effect: if starter == Starter::Matrix {
                     EffectKind::Matrix
                 } else {
                     EffectKind::Aurora
@@ -112,17 +112,6 @@ pub fn starter(starter: Starter, id: String, name: String) -> Result<SetupDocume
             activation: Activation::Always {},
             variants: vec![],
         });
-    }
-    if starter == Starter::MatrixPi {
-        document.layers.push(crate::templates::pi_status_layer(
-            "pi-status".into(),
-            Target::Selection {
-                zones: vec![TargetZone::Function],
-                keys: vec![],
-                groups: vec![],
-            },
-            None,
-        ));
     }
     document.validate().map_err(|error| error.to_string())?;
     Ok(document)
@@ -252,7 +241,7 @@ mod tests {
 
     #[test]
     fn duplicate_preserves_layer_ids_references_and_deliberate_edits() {
-        let mut original = starter(Starter::MatrixPi, "daily".into(), "Everyday".into()).unwrap();
+        let mut original = crate::activity_setup::setup("daily".into(), "Everyday".into()).unwrap();
         if let Activation::WhileState { instance, .. } = &mut original.layers[1].activation {
             *instance = Some("work/session".into());
         }
@@ -292,11 +281,11 @@ mod tests {
         assert_eq!(reopened.get("custom/one").unwrap(), &edited);
         assert!(reopened.get("custom/one").unwrap().layers.is_empty());
         assert_eq!(
-            starter(Starter::MatrixPi, "another".into(), "New".into())
+            starter(Starter::Matrix, "another".into(), "New".into())
                 .unwrap()
                 .layers
                 .len(),
-            2
+            1
         );
         assert!(
             reopened
@@ -307,7 +296,7 @@ mod tests {
 
     #[test]
     fn stored_and_duplicated_setups_preserve_declarative_transition_settings() {
-        let mut document = starter(Starter::MatrixPi, "fades".into(), "Fades".into()).unwrap();
+        let mut document = crate::activity_setup::setup("fades".into(), "Fades".into()).unwrap();
         document.layers[1].transition = crate::setup::Transition {
             duration_ms: 250,
             curve: crate::setup::TransitionCurve::SmoothStep,
@@ -343,7 +332,7 @@ mod tests {
 
     #[test]
     fn starters_and_validation_are_bounded_declarative_data() {
-        for template in [Starter::Blank, Starter::Aurora, Starter::MatrixPi] {
+        for template in [Starter::Blank, Starter::Aurora, Starter::Matrix] {
             let document = starter(template, "safe/../id".into(), "Editable".into()).unwrap();
             crate::layer_runtime::CompiledSetup::compile(&document).unwrap();
             let mut revised = document.clone();

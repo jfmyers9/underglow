@@ -131,10 +131,7 @@ impl Default for ConnectionRegistry {
         Self {
             schema_version: SCHEMA_VERSION,
             revision: 0,
-            connections: vec![Connection {
-                descriptor: source_capabilities::pi_descriptor(),
-                producer: None,
-            }],
+            connections: vec![],
         }
     }
 }
@@ -231,37 +228,38 @@ impl ConnectionRegistry {
     pub fn from_legacy(configs: &[ConnectorConfig]) -> Result<Self, String> {
         validate_producers(configs)?;
         let mut registry = Self::default();
+        use source_capabilities::*;
+
         for config in configs {
-            let mut descriptor = source_capabilities::pi_descriptor();
-            if config.source != "pi" {
-                descriptor.source = config.source.clone();
-                descriptor.display_name = config.source.clone();
-                descriptor.states.clear();
-                descriptor.events.clear();
-                // Unknown producers promise no Pi-specific cadence or vocabulary.
-                let ttl = source_capabilities::TtlRange {
-                    min_ms: 1,
-                    max_ms: source_capabilities::MAX_TTL_MS,
-                };
-                descriptor.lifecycle.state_ttl = Some(ttl);
-                descriptor.lifecycle.event_ttl = Some(ttl);
-                descriptor.instances.semantics =
-                    source_capabilities::InstanceSemantics::ProducerDefined;
-                descriptor.lifecycle.renewal_interval_ms = None;
-            }
-            let connection = Connection {
-                descriptor,
+            let ttl = Some(TtlRange {
+                min_ms: 1,
+                max_ms: MAX_TTL_MS,
+            });
+            registry.connections.push(Connection {
+                descriptor: SourceDescriptor {
+                    schema_version: source_capabilities::SCHEMA_VERSION,
+                    source: config.source.clone(),
+                    display_name: config.source.clone(),
+                    instances: InstanceCapabilities {
+                        semantics: InstanceSemantics::ProducerDefined,
+                        selectors: vec![InstanceSelector::Any, InstanceSelector::Exact],
+                    },
+                    lifecycle: LifecycleCapabilities {
+                        presence: PresenceSemantics::LiveStateLease,
+                        absence: AbsenceSemantics::NoLiveState,
+                        expiry: ExpirySemantics::AtDeadlineNoSyntheticFact,
+                        renewal: RenewalSemantics::HigherSequenceState,
+                        events: EventSemantics::OccurrenceOnly,
+                        removal: RemovalSemantics::DropsStateKeepsEvents,
+                        state_ttl: ttl,
+                        event_ttl: ttl,
+                        renewal_interval_ms: None,
+                    },
+                    states: vec![],
+                    events: vec![],
+                },
                 producer: Some(config.clone()),
-            };
-            if let Some(existing) = registry
-                .connections
-                .iter_mut()
-                .find(|c| c.descriptor.source == config.source)
-            {
-                *existing = connection;
-            } else {
-                registry.connections.push(connection);
-            }
+            });
         }
         registry.validate()?;
         Ok(registry)

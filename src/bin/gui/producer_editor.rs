@@ -12,7 +12,7 @@ mod tests {
     use super::*;
 
     fn configured(trusted: bool, enabled: bool) -> ConnectionRegistry {
-        let mut registry = ConnectionRegistry::default();
+        let mut registry = crate::session_capabilities::connections();
         registry.connections[0].producer = Some(ConnectorConfig {
             id: "reviewed".into(),
             source: "pi".into(),

@@ -1,10 +1,9 @@
 //! Configured canonical event windows, using only synthetic registry facts.
 use super::*;
 use crate::external::{Message, Payload, Registry};
-use crate::setup_library::{Starter, starter};
 
 fn fixture(duration_ms: u64, base: bool) -> (SetupDocument, CompiledSetup, Registry) {
-    let mut doc = starter(Starter::MatrixPi, "duration-test".into(), "Duration".into()).unwrap();
+    let mut doc = crate::activity_setup::setup("duration-test".into(), "Duration".into()).unwrap();
     let layer = &mut doc.layers[1];
     if let Activation::OnEvent {
         duration_ms: value, ..

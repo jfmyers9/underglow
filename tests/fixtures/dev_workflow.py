@@ -14,36 +14,25 @@ dev = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dev)
 
 
-class Supervisor(dev.Supervisor):
-    def build(self):
-        return True
-
-    def ready(self):
-        # Discovery must not advertise an engine that is still starting.
-        assert not self.discovery.exists()
-        super().ready()
-
-
 def reply(value):
     print(json.dumps(value), flush=True)
 
 
 os.umask(0o077)
 (checkout / "target/debug").mkdir(parents=True)
-(checkout / "examples").mkdir()
 shutil.copy2(binary, checkout / "target/debug/underglow")
-shutil.copy2(repository / "examples/matrix-pi.toml", checkout / "examples/matrix-pi.toml")
 for name in ("underglow-gui", "underglow-service"):
     executable = checkout / "target/debug" / name
     executable.write_text("#!/bin/sh\nexec sleep 120\n")
     executable.chmod(0o700)
 
 runtime = dev.runtime_path(checkout)
-supervisor = Supervisor(checkout, runtime)
+supervisor = dev.Supervisor(checkout, runtime)
+supervisor.build = lambda: True
 if existing == "existing":
-    # A previous saved selection without Pi rules; startup must merge, not reset.
+    # A prior development state file is accepted and keeps its saved selection.
     (supervisor.state / "state.json").write_text(json.dumps({
-        "schema_version": 1, "enabled": False,
+        "schema_version": 1, "enabled": False, "dev_starter_migrated": True,
         "config": "effect='breath'\nbrightness=73\nspeed=65\nfps=30\n",
     }))
 lock = dev.acquire_lock(runtime)
@@ -51,18 +40,18 @@ current = {"src/main.rs": b"initial"}
 try:
     with contextlib.redirect_stdout(sys.stderr):
         assert supervisor.rebuild(current)
-    reply({"runtime": str(runtime), "descriptor": json.loads(supervisor.discovery.read_text())})
+    reply({"runtime": str(runtime), "state": str(supervisor.state), "engine_pid": supervisor.engine.pid})
     for line in sys.stdin:
         action = json.loads(line)["action"]
         if action == "close":
             supervisor.close()
-            reply({"closed": True, "discovery_exists": supervisor.discovery.exists()})
+            reply({"closed": True})
         else:
             key = "src/bin/gui/preview.rs" if action == "gui" else "src/main.rs"
             current = dict(current, **{key: os.urandom(8)})
             with contextlib.redirect_stdout(sys.stderr):
                 assert supervisor.rebuild(current)
-            reply({"descriptor": json.loads(supervisor.discovery.read_text())})
+            reply({"engine_pid": supervisor.engine.pid})
 finally:
     supervisor.close()
     lock.close()

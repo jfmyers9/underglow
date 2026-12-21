@@ -714,20 +714,20 @@ mod tests {
             r#"
 [[rules]]
 id = 'present'
-source = 'pi'
+source = 'build'
 mode = 'while-state'
 scene = 'idle'
 priority = -10
 [[rules]]
 id = 'working'
-source = 'pi'
+source = 'build'
 mode = 'while-state'
 state = 'working'
 scene = 'working'
 priority = 10
 [[rules]]
 id = 'finished'
-source = 'pi'
+source = 'build'
 mode = 'on-event'
 event = 'finished'
 scene = 'done'
@@ -735,7 +735,7 @@ priority = 20
 duration_ms = 2000
 [[rules]]
 id = 'transition'
-source = 'pi'
+source = 'build'
 mode = 'on-transition'
 from_state = 'working'
 state = 'idle'
@@ -764,7 +764,7 @@ zones = ['function']
             .apply(
                 Message {
                     schema_version: 1,
-                    source: "pi".into(),
+                    source: "build".into(),
                     instance: instance.into(),
                     sequence,
                     payload,

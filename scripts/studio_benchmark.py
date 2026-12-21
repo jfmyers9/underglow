@@ -19,7 +19,7 @@ def measure(home, sdk, profile, fps, seconds):
     log = home / 'frames'
     state = home / 'runtime'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('WOOTING_', 'DYLD_', 'LD_'))}
-    env.update(HOME=str(home), WOOTING_STATE_DIR=str(state), MATRIX_PI_LOG=str(log),
+    env.update(HOME=str(home), WOOTING_STATE_DIR=str(state), UNDERGLOW_TEST_RGB_LOG=str(log),
                WOOTING_RGB_SDK_PATH=str(sdk), WOOTING_ANALOG_SDK_PATH=str(home / 'absent'))
     cli = ROOT / 'target/release/underglow'
 
@@ -89,7 +89,7 @@ if __name__ == '__main__':
         root = Path(temp)
         sdk = root / 'fixture.so'
         flags = ['-dynamiclib'] if platform.system() == 'Darwin' else ['-shared', '-fPIC']
-        subprocess.run(['cc', *flags, '-DFRAME_TIMING', ROOT / 'tests/fixtures/matrix_pi_sdk.c',
+        subprocess.run(['cc', *flags, '-DFRAME_TIMING', ROOT / 'tests/fixtures/fake_rgb_sdk.c',
                         '-o', sdk], check=True)
         with concurrent.futures.ThreadPoolExecutor(4 if args.parallel else 1) as pool:
             jobs = [pool.submit(measure, root / f'{name}-{fps}', sdk, name, fps, args.seconds)

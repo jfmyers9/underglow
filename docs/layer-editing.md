@@ -31,16 +31,14 @@ logical layer share its target.
 ## Looks: change an appearance
 
 For a layer with multiple appearances, **Editing** chooses which one to change.
-Pi has **Idle / fallback**, **Working** and **Finished (settled, not success)**.
 Choose an effect and its supported parameters, then adjust brightness.
 For **Sweep**, set **Active color**, then choose **Background → Transparent**
 or **Solid color** and its color swatch. Transparent reveals layers below
 (off if none); solid black turns the background off while covering lower layers.
-These same controls apply to whole-keyboard layers and Pi's Working/Finished
-appearances. Existing sweeps keep their solid-black background until edited.
-Event appearances such as Finished also show **Show for** under Looks. Enter
-the display duration in seconds (up to 60, with millisecond precision); the Pi
-default remains 2 seconds. This differs from the sweep's cycle speed. Save
+Existing sweeps keep their solid-black background until edited.
+Event appearances also show **Show for** under Looks. Enter the display duration
+in seconds (up to 60, with millisecond precision). This differs from the sweep's
+cycle speed. Save
 persists the value for that appearance without changing the plugin or enabling
 lighting. Fresh-event acceptance, session expiry/removal and no-replay guards
 still apply.
@@ -68,8 +66,7 @@ The section shows the selected appearance's condition directly. **Edit condition
 opens the source/state/event/transition controls right there, without another
 Advanced condition disclosure. Click it again to return to the readable summary.
 
-Pi's base uses current state data when no other appearance overrides it; absent
-or expired data is not inferred as idle. Finished is settled, not success.
+A fallback with a presence condition requires a current state lease.
 Exact session selectors and disabled appearances are included in summaries.
 Suggestions use real observations only, never private test facts.
 
@@ -83,11 +80,6 @@ recent data, not inferred process health; hover for the complete diagnostic.
 reorder and delete. **Toward top** raises precedence on overlapping keys.
 **Layer mixing & transitions** owns opacity, blending and crossfades for the
 whole layer. **Technical details** retains stable IDs.
-
-Deleting Pi remains deliberate across saving, reopening and rebuilds. Older
-migrated profiles may retain three independent Pi rules. They are explained,
-not automatically merged. To adopt one Pi layer, save a copy, remove the old
-rules, then add Pi status and configure its target and appearances.
 
 The setup-name switcher in the toolbar opens setup creation, saved setups and
 Save a copy. Save/Discard/Cancel protects dirty drafts;

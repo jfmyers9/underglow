@@ -92,16 +92,16 @@ allocating keys based on session arrival order:
 
 ```toml
 [[automation.rules]]
-id = "pi-session-a"
-source = "pi"
+id = "build-session-a"
+source = "build"
 instance = "sessionA"
 mode = "while-state"
 state = "working"
 scene = "agent-a"
 
 [[automation.rules]]
-id = "pi-session-b"
-source = "pi"
+id = "build-session-b"
+source = "build"
 instance = "sessionB"
 mode = "while-state"
 state = "working"
@@ -113,7 +113,7 @@ color = [255, 0, 120]
 ```
 
 This matches the **exact identity published by the connector**. It does not
-rename a Pi session or discover which terminal has focus. Use actual connector
+rename a producer session or discover which terminal has focus. Use actual connector
 instance IDs in your rules, or a producer configured to publish stable IDs.
 An expired/removed instance releases its key back to the current background.
 Omitting `instance` aggregates all instances of the selected source as before.
@@ -122,7 +122,7 @@ Test F1 without hardware or a running engine:
 
 ```sh
 cargo run -- diagnostics preview --config examples/automation-key-groups.toml \
-  --source pi --instance sessionA --state working
+  --source build --instance sessionA --state working
 ```
 
 ## Supported physical map

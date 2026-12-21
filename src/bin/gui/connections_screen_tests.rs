@@ -1,5 +1,6 @@
 use super::*;
-use underglow::source_capabilities::{FactDescriptor, pi_descriptor};
+use crate::session_capabilities::pi_descriptor;
+use underglow::source_capabilities::FactDescriptor;
 
 fn report() -> String {
     let mut descriptor = pi_descriptor();

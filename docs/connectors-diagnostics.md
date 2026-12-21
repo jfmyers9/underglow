@@ -35,10 +35,10 @@ snapshot, not an instruction to render another frame.
 ## Isolated synthetic previews
 
 ```sh
-cargo run -- diagnostics preview --config examples/matrix-pi.toml \
-  --source pi --instance preview --state working
-cargo run -- diagnostics preview --config examples/matrix-pi.toml \
-  --state idle --event finished --elapsed-ms 500
+cargo run -- diagnostics preview --config examples/automation-key-groups.toml \
+  --source build --instance sessionA --state working
+cargo run -- diagnostics preview --config examples/automation-key-groups.toml \
+  --source build --instance sessionA --state idle --event finished --elapsed-ms 500
 ```
 
 Use a profile containing `[automation]` rules/scenes. The commands above use an

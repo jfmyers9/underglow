@@ -68,8 +68,18 @@ fn complete_matrix_pi_edit_test_save_and_delete_journey_at_real_sizes() {
         click_workspace_control(&mut harness, &mut app, "Add layer");
         harness.click("Matrix layer", None, |ctx| app.show_lighting(ctx));
         let matrix = app.setup_editor.draft.as_ref().unwrap().layers[0].clone();
-        click_workspace_control(&mut harness, &mut app, "Add layer");
-        harness.click("Pi status layer", None, |ctx| app.show_lighting(ctx));
+        let mut doc = app.setup_editor.draft.clone().unwrap();
+        doc.layers.push(
+            crate::activity_setup::setup("fixture".into(), "Fixture".into())
+                .unwrap()
+                .layers
+                .remove(1),
+        );
+        app.setup_editor.dirty = false;
+        app.setup_editor.load(Some(doc));
+        app.setup_editor
+            .set_capabilities(crate::session_capabilities::capabilities());
+        app.setup_editor.selected = Some("pi-status".into());
         let pi = app.setup_editor.draft.as_ref().unwrap().layers[1].clone();
         assert_eq!(
             pi.variants.len(),
@@ -91,7 +101,7 @@ fn complete_matrix_pi_edit_test_save_and_delete_journey_at_real_sizes() {
         assert_eq!(app.setup_editor.draft.as_ref().unwrap().layers[0], matrix);
 
         click_workspace_control(&mut harness, &mut app, "Looks");
-        click_workspace_control(&mut harness, &mut app, "Idle / fallback");
+        click_workspace_control(&mut harness, &mut app, "Base / fallback appearance");
         click_workspace_control(&mut harness, &mut app, "Working");
         click_workspace_control(&mut harness, &mut app, "Use layer brightness");
         assert!(

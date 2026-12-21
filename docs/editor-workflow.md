@@ -88,11 +88,9 @@ Save. Advanced mixing/transitions, technical details and complete effect/help
 information remain available; blocking warnings are not hidden for appearance.
 
 Appearance selection is stable-ID view state and never changes test input.
-The separate testing strip names its active test and playback state. Pi remains
-one logical layer with Idle/fallback, Working and Finished appearances. Missing
-data never means idle or success. Percentage display does not quantize saved
-brightness. Original setups, executable trust, save acknowledgements and lighting
-ownership semantics are unchanged.
+The testing strip names its active test and playback state. Each logical layer
+can have a fallback and multiple conditional appearances. Brightness is shown
+as a percentage and retains its saved value until edited.
 
 Layer actions own layer management; Appearance actions own appearance management.
 The setup-name switcher owns browser navigation. There is no extra section index,
@@ -105,8 +103,8 @@ a layer never causes a starter or template to be silently reinserted later.
 
 Live connection facts and private test facts are visibly separate contexts.
 Quick test actions derive from the layer's conditions and source capabilities.
-For Pi, Idle and Working simulate persistent states; Finished emits a transient
-event and means settled, never success. Do not invent focus or approval facts.
+State choices simulate a current lease. Event choices simulate a transient
+occurrence with the meaning declared by its source.
 
 Quick testing needs no live producer, session-ID entry or TTL configuration.
 Animation/playback state must be obvious. Arbitrary sources, simultaneous

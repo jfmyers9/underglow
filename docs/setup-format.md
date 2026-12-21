@@ -367,7 +367,7 @@ Exactly one appearance contributes per logical layer per frame:
 
 An absent instance selector means **any matching live instance**. Put idle
 before working so any working session beats any number of idle sessions.
-Source names and facts remain generic; no renderer/runtime knows about Pi.
+Source names and facts are interpreted through generic source conditions.
 An always-on fallback deliberately remains visible offline. For a status layer
 that hides offline, use source-presence activation on its fallback as below.
 `Always` variants likewise deliberately remain visible without a source.
@@ -392,7 +392,7 @@ is exclusive. Resume baselines all appearances and discards historical events
 and transitions; registry failure clears conditional appearances. The existing
 legacy standalone automation evaluator remains lease-capped and unchanged.
 
-For example, one editable Pi status item over an arbitrary background:
+For example, one editable build status layer over an arbitrary background:
 
 ```toml
 schema_version = 1
@@ -411,24 +411,24 @@ name = "Agent sessions"
 brightness = 180
 renderer = { kind = "solid", color = [0, 0, 80] }
 target = { kind = "selection", keys = ["F1", "F2"] }
-activation = { kind = "while-state", source = "pi" }
+activation = { kind = "while-state", source = "build" }
 
 [[layers.variants]]
 id = "idle"
 name = "Idle"
-activation = { kind = "while-state", source = "pi", state = "idle" }
+activation = { kind = "while-state", source = "build", state = "idle" }
 renderer = { kind = "solid", color = [0, 40, 100] }
 
 [[layers.variants]]
 id = "working"
 name = "Working"
-activation = { kind = "while-state", source = "pi", state = "working" }
+activation = { kind = "while-state", source = "build", state = "working" }
 renderer = { kind = "sweep", color = [0, 100, 255], period_ms = 1000 }
 
 [[layers.variants]]
 id = "finished"
 name = "Finished"
-activation = { kind = "on-event", source = "pi", event = "finished", duration_ms = 2000 }
+activation = { kind = "on-event", source = "build", event = "finished", duration_ms = 2000 }
 renderer = { kind = "pulse", color = [0, 255, 80], period_ms = 600 }
 ```
 
@@ -548,11 +548,9 @@ runtime state through `CompiledSetup::reconfigure`.
 ### Isolated source scenarios
 
 **Scenario** supplies private external-v1 facts to that same draft evaluator and
-compositor, with no keyboard, Pi session, provider, or live engine required. The
-source picker and state/event buttons come from declared source capabilities,
-not renderer names. Pi offers Idle, Working, and Finished (an occurrence, not
-success). Custom descriptors offer their own vocabulary. Disconnected means
-remove/expire presence, never an invented `disconnected` state.
+compositor. The source picker and state/event buttons come from the connection's
+declared capabilities. Remove a session or let its lease expire to simulate a
+disconnect.
 
 Choose a session identity (default `scenario-session`), TTL, and a state or event.
 Change source or identity and publish another state to compose independent

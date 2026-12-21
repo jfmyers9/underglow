@@ -7,7 +7,7 @@ SDK, emits real sources, writes lighting, or resumes a paused engine.
 
 ## Schema
 
-See [the built-in Pi fixture](../examples/pi-source-capabilities.toml). Required
+See [the starter manifest](../connectors/templates/capabilities.toml). Required
 fields are `schema_version = 1`, stable protocol `source`, `display_name`,
 `instances`, `lifecycle`, `states`, and `events`. Empty fact lists are valid.
 Each fact has an ASCII token `id` and human-readable `label`. States and events
@@ -40,24 +40,10 @@ Events are transient and best-effort; metadata never promises an event is
 currently available. Runtime consumers still expire their live registry and
 handle event gaps according to the external protocol.
 
-## Verified Pi facts
-
-`pi_descriptor()` loads the fixture. Verified against
-`connectors/pi/connector.mjs`, its lifecycle registration, and `src/external.rs`:
-
-- `session_start`: new random instance, `idle` state.
-- `agent_start`: `working` state.
-- `agent_settled`: `idle` state, then `finished` **event only**, if previously working.
-- Shutdown attempts removal; otherwise state lease expiry removes presence.
-- State TTL is 15000 ms, renewed every 5000 ms. Event TTL is the remaining
-  settlement window, 1..2000 ms, and is not retried after an attempted delivery.
-- Settled means no further automatic continuation, **not task success**.
-  There are no focus, success, or approval signals. No renderer encodes facts.
-
 ## Editor API and repair
 
-`CapabilityRegistry::new()` / `default()` are empty. `with_builtins()` explicitly
-registers Pi. `insert(SourceDescriptor)` validates before mutation and rejects
+`CapabilityRegistry::new()` / `default()` are empty. `insert(SourceDescriptor)`
+validates before mutation and rejects
 duplicate IDs/capacity overflow. `descriptors()` iterates descriptors in source
 ID order; `descriptor(source)` looks up one. Connection registries own bindings
 separately; a descriptor is not an installed/online connection or trusted code.

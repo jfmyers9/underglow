@@ -5,7 +5,9 @@ use underglow::setup::{Activation, BehaviorVariant, Renderer, SetupDocument};
 fn declarative_default_and_capability_export_never_authorize_producers() {
     let registry = ConnectionRegistry::default();
     registry.validate().unwrap();
+    assert!(registry.connections.is_empty());
     assert!(registry.managed_configs().is_empty());
+    let registry = session_capabilities::connections();
     let capabilities = registry.capability_registry().unwrap();
     assert_eq!(
         capabilities.descriptor("pi").unwrap(),
@@ -20,7 +22,7 @@ fn declarative_default_and_capability_export_never_authorize_producers() {
 
 #[test]
 fn registry_rejects_duplicate_mismatched_untrusted_and_stale_edits() {
-    let original = ConnectionRegistry::default();
+    let original = session_capabilities::connections();
     let mut candidate = original.clone();
     candidate.connections.push(candidate.connections[0].clone());
     assert!(original.replace(0, &candidate).is_err());
@@ -120,7 +122,7 @@ fn producer_environment_directory_defaults_bounds_and_exports_are_inert() {
     assert!(config.env.is_empty());
     assert!(config.working_dir.is_none());
     assert!(!config.trusted && !config.enabled);
-    let mut registry = ConnectionRegistry::default();
+    let mut registry = session_capabilities::connections();
     registry.connections[0].producer = Some(config);
     registry.validate().unwrap();
     for (key, value) in [
@@ -169,3 +171,6 @@ fn producer_environment_directory_defaults_bounds_and_exports_are_inert() {
         .contains("private")
     );
 }
+
+#[path = "fixtures/session_capabilities.rs"]
+mod session_capabilities;

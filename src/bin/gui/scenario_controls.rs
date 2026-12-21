@@ -14,7 +14,7 @@ pub struct Controls {
 impl Default for Controls {
     fn default() -> Self {
         Self {
-            capabilities: CapabilityRegistry::with_builtins(),
+            capabilities: CapabilityRegistry::new(),
             source: String::new(),
             instance: "scenario-session".into(),
             ttl_ms: 15_000,
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn switching_sources_and_instances_never_clears_or_renews_other_channels() {
         let mut controls = Controls::default();
-        let mut descriptor = underglow::source_capabilities::pi_descriptor();
+        let mut descriptor = crate::session_capabilities::pi_descriptor();
         descriptor.source = "ci".into();
         descriptor.display_name = "CI".into();
         controls.capabilities.insert(descriptor).unwrap();

@@ -52,7 +52,7 @@ fn mappings(preview: &ImportPreview) -> Vec<BindingMapping> {
 
 #[test]
 fn both_formats_roundtrip_appearance_and_all_conditions_without_private_configuration() {
-    let mut registry = ConnectionRegistry::default();
+    let mut registry = crate::session_capabilities::connections();
     registry.connections[0].producer = Some(ConnectorConfig {
         id: "private".into(),
         source: "pi".into(),
@@ -134,7 +134,7 @@ fn same_names_disabled_bindings_unknown_destinations_and_id_collisions_require_e
     let original = document();
     let preview =
         ImportPreview::parse(original.to_toml().unwrap().as_bytes(), Format::Toml).unwrap();
-    let registry = ConnectionRegistry::default();
+    let registry = crate::session_capabilities::connections();
     assert!(preview.prepare("new", &[], &registry, &[]).is_err());
     let mapped = mappings(&preview);
     assert!(

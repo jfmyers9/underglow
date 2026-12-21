@@ -4,14 +4,13 @@ use crate::device::DeviceInfo;
 use crate::explanations::{ExplanationContext, ExplanationMode, analyze_coverage};
 use crate::external::{Message, Payload, Registry};
 use crate::setup::SweepBackground;
-use crate::setup_library::{Starter, starter};
 
 fn fixture(
     background: SweepBackground,
     whole: bool,
     pi: bool,
 ) -> (SetupDocument, CompiledSetup, Registry) {
-    let mut doc = starter(Starter::MatrixPi, "sweep-test".into(), "Sweep test".into()).unwrap();
+    let mut doc = crate::activity_setup::setup("sweep-test".into(), "Sweep test".into()).unwrap();
     doc.layers[0].renderer = Renderer::Solid {
         color: [20, 40, 80],
     };

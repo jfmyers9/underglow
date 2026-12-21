@@ -107,7 +107,7 @@ impl Panel {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.label("New draft:");
-                for (starter, label) in [(Starter::Blank, "Blank"), (Starter::Aurora, "Aurora"), (Starter::MatrixPi, "Matrix + Pi")] {
+                for (starter, label) in [(Starter::Blank, "Blank"), (Starter::Aurora, "Aurora"), (Starter::Matrix, "Matrix")] {
                     if ui.add_enabled(!view.busy, egui::Button::new(label)).clicked() {
                         intent = Some(Intent::NewDraft(starter, label.into()));
                     }

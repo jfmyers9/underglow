@@ -16,12 +16,9 @@ fn app() -> (
         }))
         .unwrap(),
     );
-    let doc = underglow::setup_library::starter(
-        underglow::setup_library::Starter::MatrixPi,
-        "quick-ui".into(),
-        "Quick UI".into(),
-    )
-    .unwrap();
+    let doc = crate::activity_setup::setup("quick-ui".into(), "Quick UI".into()).unwrap();
+    app.setup_editor
+        .set_capabilities(crate::session_capabilities::capabilities());
     app.setup_editor.load(Some(doc.clone()));
     (app, incoming, doc)
 }
@@ -276,7 +273,7 @@ fn inspect_click_reveals_the_canonical_report_before_advanced_controls() {
 #[test]
 fn many_custom_choices_use_a_contextual_picker_instead_of_a_toolbar_wall() {
     let (mut app, incoming, mut doc) = app();
-    let mut descriptor = underglow::source_capabilities::pi_descriptor();
+    let mut descriptor = crate::session_capabilities::pi_descriptor();
     descriptor.source = "custom".into();
     descriptor.display_name = "Custom".into();
     descriptor.states = (0..6)
@@ -318,7 +315,7 @@ fn many_custom_choices_use_a_contextual_picker_instead_of_a_toolbar_wall() {
 #[test]
 fn three_long_quick_labels_use_measured_picker_budget_in_compact_workspace() {
     let (mut app, incoming, mut doc) = app();
-    let mut descriptor = underglow::source_capabilities::pi_descriptor();
+    let mut descriptor = crate::session_capabilities::pi_descriptor();
     descriptor.source = "custom".into();
     descriptor.display_name = "Custom".into();
     descriptor.states = (0..3)

@@ -23,27 +23,20 @@ editing tasks at 620×640 and resize to a wider window.
    layer, whether you have unsaved changes, and whether the keyboard is being
    controlled. Explain whether the on-screen keyboard is device feedback or a
    hardware-free preview.
-2. **Build a composition.** Start with Matrix as the background and add one Pi
-   status layer. Find where to change an appearance without replacing the rest
-   of the setup.
-3. **Choose keys.** Put Pi on a few keys of your choice. Explain what a key click
-   will do before clicking. Use both an individual selection and a multiple-key
-   selection. Check whether zones or groups add any extra targets, and make the
-   footprint exactly the keys you want. Change modes without accidentally
-   changing targets.
-4. **Try Pi's appearances.** Customize and preview Idle, Working and Finished
-   without connecting a producer or entering protocol details. Finished means
-   settled, not successful. Return to live connection data and explain which
-   context is currently shown.
+2. **Build a composition.** Start with Matrix as the background and add a
+   solid color layer. Find where to change its appearance.
+3. **Choose keys.** Target the solid layer to a few keys. Try both individual
+   and multiple-key selection, and check whether zones or groups add targets.
+4. **Try a conditional appearance.** Use a registered test source with declared
+   facts to create a condition. Preview a matching state or event privately.
 5. **Save deliberately.** Find the one primary Save action, save the changes,
    and verify that saving did not enable lighting. Recognize that enabling
    physical lighting is a separate action; leave hardware disabled here.
 6. **Manage another setup.** Save a copy with a different name, browse saved
    setups, and open another one deliberately. Make an unsaved edit and try
    switching again; try Cancel and Discard without losing unrelated work.
-7. **Remove a layer permanently.** Delete Pi from the disposable setup, save,
-   and reopen it. Restart the development session if needed to check persistence.
-   Pi must not be silently reinserted.
+7. **Remove a layer permanently.** Delete the solid layer from the disposable setup,
+   save, and reopen it. Restart the development session to check persistence.
 8. **Navigate without losing context.** Make an unsaved edit, visit Connections,
    and return. The edit and selected layer must remain. Identify the apps
    reporting activity and the layers that use them. Open App details to find

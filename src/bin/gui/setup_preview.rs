@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn capability_driven_controls_offer_custom_not_pi_only_facts() {
-        let mut descriptor = underglow::source_capabilities::pi_descriptor();
+        let mut descriptor = crate::session_capabilities::pi_descriptor();
         descriptor.source = "custom".into();
         descriptor.display_name = "Custom source".into();
         descriptor.states[0].id = "resting".into();

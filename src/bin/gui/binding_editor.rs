@@ -98,7 +98,7 @@ mod tests {
         };
         let binding = &bindings(&doc)[0];
         let mut editor = Editor::new(&doc, binding.key.clone(), binding.activation);
-        let registry = ConnectionRegistry::default();
+        let registry = crate::session_capabilities::connections();
         assert!(
             draw(&ctx, vec![], |ui| editor.show(ui, &registry, &doc))
                 .1

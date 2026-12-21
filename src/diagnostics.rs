@@ -75,7 +75,7 @@ enum DiagnosticsCommand {
     Preview {
         #[arg(long)]
         config: PathBuf,
-        #[arg(long, default_value = "pi")]
+        #[arg(long)]
         source: String,
         #[arg(long, default_value = "preview")]
         instance: String,

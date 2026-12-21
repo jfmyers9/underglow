@@ -12,12 +12,6 @@ one UI accent, and color concentrated in the actual keyboard preview. Preserve
 Where / Looks / When, but do not surround every section and control with
 competing outlines. The keyboard is the visual centerpiece.
 
-The SVGs in [design/visual-editor](design/visual-editor/) are static design
-references, not application screenshots. Their RGB patterns are illustrative,
-not a second evaluator or evidence about live connections. Implementation uses
-the existing canonical renderer. Actual egui captures and the final user
-walkthrough establish implementation fidelity and usability separately.
-
 ## Visual system
 
 | Role | Direction |
@@ -124,8 +118,6 @@ Restyle the existing behavior; do not replace it:
   deliberate Pause-and-save. Save never resumes or enables lighting.
 - Appearance selection is view state; private test facts never become real
   connection observations, producer facts or physical output.
-- Pi stays one logical layer. Finished means settled, not success. Missing or
-  expired facts never imply idle or success. Preserve process/data distinctions.
 - Preserve custom and legacy setups without automatic merging, replacement or
   reinjection of deleted templates/layers.
 - Machine-local executable trust, credentials, producer activation and service

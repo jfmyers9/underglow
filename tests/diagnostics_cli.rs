@@ -79,9 +79,15 @@ impl Harness {
         serde_json::from_slice(&output.stdout).unwrap()
     }
     fn preview(&self, extra: &[&str]) -> Value {
-        let mut args = vec!["diagnostics", "preview", "--config"];
         let path = self.dir.join("profile.toml");
-        args.push(path.to_str().unwrap());
+        let mut args = vec![
+            "diagnostics",
+            "preview",
+            "--source",
+            "pi",
+            "--config",
+            path.to_str().unwrap(),
+        ];
         args.extend_from_slice(extra);
         self.cli(&args)
     }

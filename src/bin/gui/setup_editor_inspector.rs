@@ -71,14 +71,19 @@ impl Editor {
             if self.rename_editing.as_deref() == Some(id.as_str()) {
                 ui.horizontal(|ui| {
                     ui.label("Layer name");
-                    let field = ui.add(egui::TextEdit::singleline(&mut edited.name)
-                        .char_limit(256).desired_width((ui.available_width() - 6.0).max(50.0)));
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut edited.name)
+                            .char_limit(256)
+                            .desired_width((ui.available_width() - 6.0).max(50.0)),
+                    );
                     if self.rename_focus.as_deref() == Some(id.as_str()) {
                         field.request_focus();
                         field.scroll_to_me(Some(egui::Align::Min));
                         self.rename_focus = None;
                     }
-                    if field.lost_focus() { self.rename_editing = None; }
+                    if field.lost_focus() {
+                        self.rename_editing = None;
+                    }
                 });
             }
             let sections = self.inspector_sections.entry(id.clone()).or_default();
@@ -90,19 +95,41 @@ impl Editor {
             let where_section = ui.vertical(|ui| {
                 setup_inspector::section_heading(ui, "Where", |ui| {
                     let selecting = self.canvas_mode == setup_targets::CanvasMode::SelectKeys;
-                    if ui.add(egui::Button::new("Edit keys").fill(egui::Color32::TRANSPARENT).selected(selecting && keys_open)).on_hover_text("Select keys on the shared keyboard. Click again to finish selection.").clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new("Edit keys")
+                                .fill(egui::Color32::TRANSPARENT)
+                                .selected(selecting && keys_open),
+                        )
+                        .on_hover_text(
+                            "Select keys on the shared keyboard. Click again to finish selection.",
+                        )
+                        .clicked()
+                    {
                         keys_open = !keys_open || !selecting;
-                        self.canvas_mode = if keys_open { setup_targets::CanvasMode::SelectKeys } else { setup_targets::CanvasMode::Preview };
+                        self.canvas_mode = if keys_open {
+                            setup_targets::CanvasMode::SelectKeys
+                        } else {
+                            setup_targets::CanvasMode::Preview
+                        };
                     }
                 });
-                ui.label(egui::RichText::new(target_summary(&edited.target)).color(crate::brand::MUTED));
+                ui.label(
+                    egui::RichText::new(target_summary(&edited.target)).color(crate::brand::MUTED),
+                );
                 if keys_open {
-                    let others: Vec<_> = doc.layers.iter().filter(|l| l.id != id)
-                        .map(|l| l.target.clone()).collect();
+                    let others: Vec<_> = doc
+                        .layers
+                        .iter()
+                        .filter(|l| l.id != id)
+                        .map(|l| l.target.clone())
+                        .collect();
                     self.show_target_controls(ui, &id, &mut edited.target, &mut groups, &others);
                 }
             });
-            if focus == Some(Section::Where) { where_section.response.scroll_to_me(Some(egui::Align::Min)); }
+            if focus == Some(Section::Where) {
+                where_section.response.scroll_to_me(Some(egui::Align::Min));
+            }
             setup_inspector::section_divider(ui);
 
             let looks_section = ui.vertical(|ui| {
@@ -120,43 +147,78 @@ impl Editor {
                     self.behaviors.show_appearance(ui, &mut edited);
                 }
             });
-            if focus == Some(Section::Looks) { looks_section.response.scroll_to_me(Some(egui::Align::Min)); }
+            if focus == Some(Section::Looks) {
+                looks_section.response.scroll_to_me(Some(egui::Align::Min));
+            }
             setup_inspector::section_divider(ui);
 
             let when_section = ui.vertical(|ui| {
                 setup_inspector::section_heading(ui, "When", |ui| {
-                    if ui.add(egui::Button::new("Edit condition").fill(egui::Color32::TRANSPARENT).selected(behavior_open)).clicked() {
+                    if ui
+                        .add(
+                            egui::Button::new("Edit condition")
+                                .fill(egui::Color32::TRANSPARENT)
+                                .selected(behavior_open),
+                        )
+                        .clicked()
+                    {
                         behavior_open = !behavior_open;
                     }
                 });
                 if behavior_open {
                     // Only real observations may populate condition suggestions.
                     let sample = self.preview.sample().filter(|s| !s.is_stale());
-                    self.behaviors.show_condition(ui, &mut edited,
-                        self.capabilities.get_or_insert_with(CapabilityRegistry::with_builtins),
-                        sample.map(|s| &s.snapshot), sample.map(|s| &s.events));
+                    self.behaviors.show_condition(
+                        ui,
+                        &mut edited,
+                        self.capabilities
+                            .get_or_insert_with(CapabilityRegistry::new),
+                        sample.map(|s| &s.snapshot),
+                        sample.map(|s| &s.events),
+                    );
                 } else {
                     let (_, summary) = self.behaviors.summary(&edited);
                     ui.label(summary);
-                    self.behaviors.show_condition_warnings(ui, &edited,
-                        self.capabilities.get_or_insert_with(CapabilityRegistry::with_builtins));
+                    self.behaviors.show_condition_warnings(
+                        ui,
+                        &edited,
+                        self.capabilities
+                            .get_or_insert_with(CapabilityRegistry::new),
+                    );
                 }
                 for notice in &self.connection_notices {
                     let summary = notice.message.split('.').next().unwrap_or(&notice.message);
                     let mut repair_link = |ui: &mut egui::Ui, width: f32| {
-                        if ui.add_sized([width, 28.0],
-                            egui::Button::new(format!("Connections: {}", notice.label)).fill(egui::Color32::TRANSPARENT).truncate())
-                            .on_hover_text(format!("{}: {}", notice.label, notice.message)).clicked() {
+                        if ui
+                            .add_sized(
+                                [width, 28.0],
+                                egui::Button::new(format!("Connections: {}", notice.label))
+                                    .fill(egui::Color32::TRANSPARENT)
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("{}: {}", notice.label, notice.message))
+                            .clicked()
+                        {
                             self.connection_request = Some(notice.source.clone());
                         }
                     };
                     if ui.available_width() >= 600.0 {
                         let link_width = (ui.available_width() * 0.4).min(260.0);
                         ui.horizontal(|ui| {
-                            let status_width = (ui.available_width() - link_width - ui.spacing().item_spacing.x).max(0.0);
-                            ui.add_sized([status_width, 28.0], egui::Label::new(
-                                egui::RichText::new(summary).small().color(crate::brand::MUTED))
-                                .halign(egui::Align::Min).truncate()).on_hover_text(&notice.message);
+                            let status_width =
+                                (ui.available_width() - link_width - ui.spacing().item_spacing.x)
+                                    .max(0.0);
+                            ui.add_sized(
+                                [status_width, 28.0],
+                                egui::Label::new(
+                                    egui::RichText::new(summary)
+                                        .small()
+                                        .color(crate::brand::MUTED),
+                                )
+                                .halign(egui::Align::Min)
+                                .truncate(),
+                            )
+                            .on_hover_text(&notice.message);
                             repair_link(ui, link_width);
                         });
                     } else {
@@ -167,7 +229,9 @@ impl Editor {
                     }
                 }
             });
-            if focus == Some(Section::When) { when_section.response.scroll_to_me(Some(egui::Align::Min)); }
+            if focus == Some(Section::When) {
+                when_section.response.scroll_to_me(Some(egui::Align::Min));
+            }
             setup_inspector::section_divider(ui);
             let sections = self.inspector_sections.entry(id.clone()).or_default();
             sections.keys_open = keys_open;
@@ -177,12 +241,6 @@ impl Editor {
                 setup_inspector::show_advanced(ui, &mut edited)
             });
 
-            if doc.layers.iter().filter(|l| l.id.starts_with("legacy-rule-")
-                && matches!(&l.activation,
-                    Activation::WhileState { source, .. } | Activation::OnEvent { source, .. }
-                    | Activation::OnTransition { source, .. } if source == "pi")).count() > 1 {
-                ui.small("Older Pi rules remain separate layers to preserve your setup. To use one Pi status layer, save a copy, remove the old rules, then Add layer → Pi status layer.");
-            }
             ui.collapsing("Technical details", |ui| {
                 ui.small(format!("Stable ID: {id}"))
             });

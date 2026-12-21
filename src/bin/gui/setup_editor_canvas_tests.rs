@@ -17,12 +17,7 @@ fn direct(names: &[&str]) -> Target {
 }
 
 fn document() -> SetupDocument {
-    let mut doc = underglow::setup_library::starter(
-        underglow::setup_library::Starter::MatrixPi,
-        "canvas-test".into(),
-        "Canvas test".into(),
-    )
-    .unwrap();
+    let mut doc = crate::activity_setup::setup("canvas-test".into(), "Canvas test".into()).unwrap();
     // Deterministic capture with a real black Pi contribution over an unrelated
     // background. Both editable Pi appearances remain in the one logical layer.
     doc.layers[0].renderer = Renderer::Solid {
@@ -475,9 +470,8 @@ fn mounted_small_key_hover_reveals_the_full_canonical_physical_name() {
 
 #[test]
 fn replacing_setups_with_reused_pi_ids_clears_pending_rename_context() {
-    use underglow::setup_library::{Starter, starter};
-    let old = starter(Starter::MatrixPi, "old".into(), "Old".into()).unwrap();
-    let mut new = starter(Starter::MatrixPi, "new".into(), "New".into()).unwrap();
+    let old = crate::activity_setup::setup("old".into(), "Old".into()).unwrap();
+    let mut new = crate::activity_setup::setup("new".into(), "New".into()).unwrap();
     assert_eq!(old.layers[1].id, new.layers[1].id);
     let mut editor = Editor::default();
     editor.load(Some(old.clone()));

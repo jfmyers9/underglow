@@ -56,8 +56,8 @@ Save → explicitly enable lighting**. For hardware-free development, use
 ### Create and customize
 
 1. Open the setup-name switcher and choose Blank or an editable starter such as
-   **Matrix + Pi**. A starter is a local draft, not a recurring default.
-2. **Add layer** offers Matrix, Aurora, a solid color, Pi status and other
+   **Matrix**. A starter is a local draft, not a recurring default.
+2. **Add layer** offers Matrix, Aurora, a solid color, and other
    supported effects. Layers are topmost first. Row **...** menus and compact
    **Layer actions** provide rename, duplicate, reorder and delete.
 3. One continuous inspector explains **Where** (keys), **Looks** (effect/color/
@@ -69,11 +69,6 @@ Save → explicitly enable lighting**. For hardware-free development, use
    and group references combine as a union. **Also includes** lists the extras;
    **Use selected keys only** removes that layer's zone/group references once
    direct keys exist. Shared groups and other layers are unchanged.
-
-Pi is one logical layer with **Idle / fallback**, **Working**, and **Finished
-(settled, not success)** appearances, all sharing the same target. Choosing an
-appearance to edit does not emit a source event. Deleting Pi removes it until
-you explicitly add another template. See [Editing layers](layer-editing.md).
 
 ### Try it without hardware
 

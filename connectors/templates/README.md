@@ -14,7 +14,7 @@ is deliberately explicit; a starter never guesses which installed engine to use.
 Each invocation uses a fresh random identity. State renews every five seconds with
 a 15-second lease; normal completion emits `done`, then removes state. Ctrl-C or
 SIGTERM attempts removal without emitting completion. Errors terminate promptly;
-this small starter does not implement Pi's reconnect/backoff behavior.
+this small starter exits after a transport failure.
 
 If generated with `--capabilities`, `capabilities.toml` is inert metadata for
 the GUI **Connections → Import custom capability manifest** workflow. It

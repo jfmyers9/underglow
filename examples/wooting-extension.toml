@@ -1,5 +1,5 @@
 # Compatibility example for the temporary wooting-extension name.
-# Prefer examples/wooting-signals.toml for new profiles.
+# Prefer examples/underglow.toml for new profiles.
 
 effect = "comet"
 palette = "cyberpunk"

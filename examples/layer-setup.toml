@@ -1,4 +1,4 @@
-# Canonical setup format; compiler/engine integration is delivered separately.
+# Example canonical setup with a conditional layer for an external build source.
 schema_version = 1
 id = "everyday"
 name = "Matrix with agent activity"
@@ -21,8 +21,8 @@ kind = "whole"
 kind = "always"
 
 [[layers]]
-id = "pi-working"
-name = "Pi activity"
+id = "build-working"
+name = "Build activity"
 enabled = true
 brightness = 200
 [layers.renderer]
@@ -34,5 +34,5 @@ kind = "selection"
 groups = ["agent-indicators"]
 [layers.activation]
 kind = "while-state"
-source = "pi"
+source = "build"
 state = "working"

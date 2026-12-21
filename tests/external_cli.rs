@@ -173,19 +173,6 @@ __attribute__((constructor)) static void loaded(void) {
         self.cli(&["external", "inspect"])
     }
 
-    fn control(&self, action: Value) -> Value {
-        let mut stream = UnixStream::connect(self.dir.join("runtime/control.sock")).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut action = action;
-        action["schema_version"] = json!(1);
-        writeln!(stream, "{action}").unwrap();
-        let response = read_response(stream);
-        assert_eq!(response["ok"], true, "{response}");
-        response
-    }
-
     fn assert_paused_and_no_sdk(&self) {
         let status = self.cli(&["control", "status"]);
         assert_eq!(status["status"]["state"], "paused");
@@ -247,7 +234,7 @@ fn paused_live_preview_reads_real_external_sources_without_sdk_or_providers() {
     let marker = h.dir.join("provider-ran");
     let config = format!(
         "{}\n[signal]\nkind='command-pulse'\ncommand=['touch','{}']\n",
-        include_str!("../examples/matrix-pi.toml"),
+        include_str!("../tests/fixtures/legacy_external_profile.toml"),
         marker.display()
     );
     fs::write(&profile, config).unwrap();
@@ -355,88 +342,10 @@ fn paused_live_preview_reads_real_external_sources_without_sdk_or_providers() {
 }
 
 #[test]
-fn dev_setup_is_once_only_and_pi_deletion_survives_edits_selection_and_restart() {
-    let mut h = Harness::new();
-    h.start();
-    let rejected = h.command().args(["control", "dev-setup"]).output().unwrap();
-    assert!(!rejected.status.success());
-    h.stop();
-    fs::write(h.dir.join("runtime/state.json"), json!({
-        "schema_version":1, "enabled":false, "config":"effect='breath'\nbrightness=73\nspeed=65\n"
-    }).to_string()).unwrap();
-    h.start_mode(true);
-    let before = h.cli(&["control", "status"]);
-    h.cli(&["control", "dev-setup"]);
-    let after = h.cli(&["control", "status"]);
-    assert_eq!(before["status"], after["status"]);
-    h.state("a", "1", "5000");
-    assert!(
-        !h.cli(&["control", "preview"])["preview"]["conditional_keys"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    let setup = h.cli(&["control", "setup", "show"])["setup"].clone();
-    let operations: Vec<_> = setup["document"]["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|layer| layer["activation"]["source"] == "pi")
-        .map(|layer| json!({"op":"remove","id":layer["id"]}))
-        .collect();
-    assert_eq!(operations.len(), 1, "Pi is one logical layer");
-    let pi = setup["document"]["layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|layer| layer["activation"]["source"] == "pi")
-        .unwrap();
-    assert_eq!(pi["variants"].as_array().unwrap().len(), 2);
-    h.control(json!({"action":"setup-edit","expected_revision":0,"edits":operations}));
-    h.control(json!({"action":"setup-edit","expected_revision":1,"edits":[{
-        "op":"update","id":"legacy-base","patch":{"renderer":{"kind":"effect","effect":"aurora","palette":"ocean","speed":100}}
-    }]}));
-    h.cli(&["control", "dev-setup"]);
-    assert_eq!(
-        h.cli(&["control", "setup", "show"])["setup"]["document"]["layers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    h.cli(&["control", "select", "--preset", "aurora"]);
-    let changed = h.cli(&["control", "preview"]);
-    assert_eq!(changed["status"]["mode"], "setup");
-    assert_eq!(
-        h.cli(&["control", "setup", "show"])["setup"]["document"]["layers"][0]["renderer"]["effect"],
-        "aurora"
-    );
-    assert!(
-        changed["preview"]["conditional_keys"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-    h.assert_paused_and_no_sdk();
-    h.stop();
-    h.start_mode(true);
-    h.cli(&["control", "dev-setup"]);
-    assert_eq!(
-        h.cli(&["control", "setup", "show"])["setup"]["document"]["layers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    h.assert_paused_and_no_sdk();
-    h.stop();
-}
-
-#[test]
 fn matrix_pi_import_is_canonical_idempotent_and_never_rewrites_source_toml() {
     let mut h = Harness::new();
     h.start();
-    let original = include_str!("../examples/matrix-pi.toml");
+    let original = include_str!("../tests/fixtures/legacy_external_profile.toml");
     let source = h.dir.join("source.toml");
     fs::write(&source, original).unwrap();
     h.cli(&["control", "select", "--config", source.to_str().unwrap()]);
@@ -463,7 +372,6 @@ fn matrix_pi_import_is_canonical_idempotent_and_never_rewrites_source_toml() {
     h.assert_paused_and_no_sdk();
     h.stop();
     h.start_mode(true);
-    h.cli(&["control", "dev-setup"]);
     assert_eq!(h.cli(&["control", "setup", "show"])["setup"], setup);
     let restarted: Value =
         serde_json::from_slice(&fs::read(h.dir.join("runtime/state.json")).unwrap()).unwrap();
@@ -474,7 +382,7 @@ fn matrix_pi_import_is_canonical_idempotent_and_never_rewrites_source_toml() {
 }
 
 #[test]
-fn incompatible_snapshot_retains_exact_settings_and_private_one_time_marker() {
+fn incompatible_snapshot_with_retired_marker_retains_exact_settings() {
     let mut h = Harness::new();
     h.start();
     h.stop();
@@ -485,12 +393,12 @@ fn incompatible_snapshot_retains_exact_settings_and_private_one_time_marker() {
     );
     fs::write(
         h.dir.join("runtime/state.json"),
-        json!({"schema_version":1,"enabled":true,"config":original}).to_string(),
+        json!({"schema_version":1,"enabled":true,"config":original,"dev_starter_migrated":true})
+            .to_string(),
     )
     .unwrap();
     for _restart in 0..2 {
         h.start_mode(true);
-        h.cli(&["control", "dev-setup"]);
         let status = h.cli(&["control", "status"]);
         assert!(
             status["status"]["migration_warning"]
@@ -505,7 +413,7 @@ fn incompatible_snapshot_retains_exact_settings_and_private_one_time_marker() {
         let saved: Value =
             serde_json::from_slice(&fs::read(h.dir.join("runtime/state.json")).unwrap()).unwrap();
         assert_eq!(saved["config"], original);
-        assert_eq!(saved["dev_starter_migrated"], true);
+        assert!(saved.get("dev_starter_migrated").is_none());
         assert!(!marker.exists());
         h.assert_paused_and_no_sdk();
         h.stop();

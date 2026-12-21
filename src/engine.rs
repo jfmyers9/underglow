@@ -96,8 +96,6 @@ enum ControlCommand {
     Diagnostics,
     /// Hardware-free animation with live external overlays; never resumes lighting.
     Preview,
-    /// Add development Pi defaults without replacing existing lighting settings.
-    DevSetup,
     /// Manage explicitly trusted connector executables, independently of lighting.
     Connectors {
         #[command(subcommand)]
@@ -186,8 +184,9 @@ struct Saved {
     schema_version: u32,
     enabled: bool,
     config: String,
-    #[serde(default)]
-    dev_starter_migrated: bool,
+    // Accept the retired development marker in existing state files.
+    #[serde(default, rename = "dev_starter_migrated", skip_serializing)]
+    _dev_starter_migrated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     migration_warning: Option<String>,
     /// None is the one-time migration marker, distinct from an empty library.
@@ -213,14 +212,8 @@ fn initialize_library(saved: &mut Saved) -> ProgramResult {
 }
 
 /// Only private snapshots migrate. Source paths and TOML files are never written.
-fn migrate_saved(saved: &mut Saved, development: bool) -> ProgramResult {
+fn migrate_saved(saved: &mut Saved) -> ProgramResult {
     let before: AppConfig = toml::from_str(&saved.config)?;
-    if development && !saved.dev_starter_migrated {
-        saved.config = crate::dev_setup::config(&saved.config)?;
-        // Compatibility mode has no setup marker; remember the attempted upgrade
-        // privately rather than adding unknown fields to application TOML.
-        saved.dev_starter_migrated = true;
-    }
     let outcome = crate::migration::migrate(&saved.config)?;
     saved.config = outcome.config;
     saved.migration_warning = outcome.warning;
@@ -1346,25 +1339,6 @@ impl Runtime {
                 )?;
                 self.install_setup(document)?;
             }
-            Action::DevSetup => {
-                if std::env::var("WOOTING_DEV_SUPERVISED").as_deref() != Ok("1")
-                    || self.saved.enabled
-                    || self.active.is_some()
-                {
-                    return Err("dev-setup requires a supervised, paused development engine".into());
-                }
-                if self.saved.dev_starter_migrated {
-                    return Ok(());
-                }
-                let mut candidate = self.saved.clone();
-                migrate_saved(&mut candidate, true)?;
-                let parsed = validate(&candidate.config)?;
-                let preview = LivePreview::new(&parsed, &self.sources.observe(0)?)?;
-                save(&self.dir, &candidate)?;
-                self.saved = candidate;
-                self.config = parsed;
-                self.preview = preview;
-            }
             Action::ConnectorEnable { ref id } | Action::ConnectorDisable { ref id } => {
                 let enabled = matches!(action, Action::ConnectorEnable { .. });
                 let mut candidate = self.connections.clone();
@@ -1401,8 +1375,7 @@ impl Runtime {
                     config,
                     ..self.saved.clone()
                 };
-                // Selecting an effect/profile never implicitly reinjects Pi.
-                migrate_saved(&mut candidate, false)?;
+                migrate_saved(&mut candidate)?;
                 let parsed = validate(&candidate.config)?;
                 let preview = LivePreview::new(&parsed, &self.sources.observe(0)?)?;
                 // A selected config can reuse the very same setup ID and revision.
@@ -1552,7 +1525,7 @@ pub fn run(
         Saved {
             schema_version: 1,
             enabled: false,
-            dev_starter_migrated: false,
+            _dev_starter_migrated: false,
             migration_warning: None,
             setup_library: None,
             config: options
@@ -1566,10 +1539,7 @@ pub fn run(
     if saved.schema_version != 1 {
         return Err("unsupported saved state version".into());
     }
-    migrate_saved(
-        &mut saved,
-        std::env::var("WOOTING_DEV_SUPERVISED").as_deref() == Ok("1"),
-    )?;
+    migrate_saved(&mut saved)?;
     let legacy = validate(&saved.config)?;
     let connections = crate::connection_store::load_or_migrate(&dir, &legacy.connectors)?;
     saved.config = crate::connection_store::visual_config(&saved.config)?;
@@ -1960,7 +1930,6 @@ pub fn control(options: ControlOptions) -> ProgramResult {
             },
             ControlCommand::Diagnostics => Action::Diagnostics,
             ControlCommand::Preview => Action::Preview,
-            ControlCommand::DevSetup => Action::DevSetup,
             ControlCommand::Connectors { command } => match command {
                 ConnectorCommand::Status => Action::Connectors,
                 ConnectorCommand::Enable { id } => Action::ConnectorEnable { id },
@@ -2691,7 +2660,7 @@ zones = ['function']
                 schema_version: 1,
                 enabled: false,
                 config: text.clone(),
-                dev_starter_migrated: false,
+                _dev_starter_migrated: false,
                 migration_warning: None,
                 setup_library: Some(SetupLibrary {
                     documents: validate(&text).unwrap().setup.into_iter().collect(),
@@ -2982,7 +2951,10 @@ zones = ['function']
     fn live_preview_composes_real_rules_with_independent_instances_and_clock() {
         use underglow::external::{Payload, Registry};
         use underglow::layout::Zone;
-        let config = validate(include_str!("../examples/matrix-pi.toml")).unwrap();
+        let config = validate(include_str!(
+            "../tests/fixtures/legacy_external_profile.toml"
+        ))
+        .unwrap();
         let mut registry = Registry::default();
         let mut preview =
             LivePreview::new(&config, &preview_observation(&mut registry, 0, 0)).unwrap();

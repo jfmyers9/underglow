@@ -85,7 +85,7 @@ impl Editor {
             .map(|l| l.name.clone())
             .unwrap_or_else(|| "No layer selected".into());
         if self.draft.as_ref().is_some_and(|doc| doc.layers.is_empty()) {
-            ui.label("Empty composition · no hidden layers or Pi behavior. Add a layer to begin.");
+            ui.label("Empty composition. Add a layer to begin.");
             let panel = egui::Rect::from_min_max(
                 bounds.min,
                 egui::pos2(

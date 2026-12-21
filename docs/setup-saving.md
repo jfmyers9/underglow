@@ -24,7 +24,7 @@ browses it; **Open saved setup** is the explicit opening action.
   with the header's **Save** action.
 - **Save a copy** stores the current draft under a new identity, using the entered
   name. It neither opens the copy nor marks the original draft saved.
-- **Blank**, **Aurora** and **Matrix + Pi** create local drafts. Their layers are
+- **Blank**, **Aurora** and **Matrix** create local drafts. Their layers are
   editable copies, not recurring defaults. They are not persisted until Save.
 - Opening or creating another setup while dirty offers **Save changes**,
   **Discard changes** and **Cancel**. A failed Save prevents the opening action.

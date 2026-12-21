@@ -763,7 +763,7 @@ fn descriptor_only_edits_preserve_pid_and_missing_bindings_remain_repairable() {
     let occupied = h.dir.join(format!("runtime/.connections-{engine_pid}.tmp"));
     fs::write(&occupied, "occupied").unwrap();
     let mut disabled = registry.clone();
-    disabled["connections"][1]["producer"]["enabled"] = serde_json::json!(false);
+    disabled["connections"][0]["producer"]["enabled"] = serde_json::json!(false);
     let rejected = h.connections_input(&disabled.to_string(), "0", false);
     assert_eq!(rejected["connections"]["registry"], registry);
     assert_eq!(
@@ -863,12 +863,12 @@ fn reviewed_argv_environment_and_directory_enable_disable_remain_paused() {
     let mut registry =
         h.cli(&["control", "connections", "show"])["connections"]["registry"].clone();
     let mut untrusted = registry.clone();
-    untrusted["connections"][1]["producer"]["enabled"] = serde_json::json!(true);
+    untrusted["connections"][0]["producer"]["enabled"] = serde_json::json!(true);
     h.connections_input(&untrusted.to_string(), "0", false);
     assert!(!h.dir.join("focus").exists());
     let cwd = h.dir.join("reviewed directory");
     fs::create_dir(&cwd).unwrap();
-    let config = &mut registry["connections"][1]["producer"];
+    let config = &mut registry["connections"][0]["producer"];
     config["env"] = serde_json::json!({"UG_REVIEW_TOKEN":"private reviewed value"});
     config["working_dir"] = serde_json::json!(cwd);
     config["trusted"] = serde_json::json!(true);
@@ -879,7 +879,7 @@ fn reviewed_argv_environment_and_directory_enable_disable_remain_paused() {
         "review/save cannot start a disabled producer"
     );
     let mut enabled = saved["connections"]["registry"].clone();
-    enabled["connections"][1]["producer"]["enabled"] = serde_json::json!(true);
+    enabled["connections"][0]["producer"]["enabled"] = serde_json::json!(true);
     h.connections_input(&enabled.to_string(), "1", true);
     let running = h.wait_health("focus", |v| v["healthy"] == true);
     let evidence: Value =
@@ -890,7 +890,7 @@ fn reviewed_argv_environment_and_directory_enable_disable_remain_paused() {
     );
     assert_eq!(evidence["token"], "private reviewed value");
     // A stale disable must not alter the process or registry.
-    enabled["connections"][1]["producer"]["enabled"] = serde_json::json!(false);
+    enabled["connections"][0]["producer"]["enabled"] = serde_json::json!(false);
     h.connections_input(&enabled.to_string(), "1", false);
     assert_eq!(
         h.wait_health("focus", |v| v["healthy"] == true)["pid"],
@@ -898,7 +898,7 @@ fn reviewed_argv_environment_and_directory_enable_disable_remain_paused() {
     );
     let mut disabled =
         h.cli(&["control", "connections", "show"])["connections"]["registry"].clone();
-    disabled["connections"][1]["producer"]["enabled"] = serde_json::json!(false);
+    disabled["connections"][0]["producer"]["enabled"] = serde_json::json!(false);
     h.connections_input(&disabled.to_string(), "2", true);
     h.wait_health("focus", |v| {
         v["state"] == "disabled" && v["running"] == false

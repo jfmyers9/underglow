@@ -1,4 +1,6 @@
 //! Hardware-free acceptance of the shared renderer, including all physical gaps.
+#[path = "fixtures/activity_setup.rs"]
+mod activity_setup;
 use serde_json::{Value, json};
 use std::time::Duration;
 use underglow::device::DeviceInfo;
@@ -335,9 +337,8 @@ fn malformed_meters_are_rejected_before_render_even_when_disabled() {
 #[test]
 fn adding_a_meter_preserves_existing_layers_and_signal_references_across_renames() {
     use underglow::setup_edits::replace_setup;
-    use underglow::setup_library::{Starter, starter};
 
-    let mut original = starter(Starter::MatrixPi, "desk".into(), "Desk".into()).unwrap();
+    let mut original = activity_setup::setup("desk".into(), "Desk".into()).unwrap();
     original.layers[1].transition.duration_ms = 250;
     original
         .groups

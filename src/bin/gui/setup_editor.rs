@@ -17,7 +17,7 @@ mod layers;
 mod workspace;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use underglow::setup::{Activation, Layer, SetupDocument, Target, TargetZone};
+use underglow::setup::{Activation, Layer, SetupDocument, Target};
 use underglow::setup_edits::{LayerEdit, LayerPatch, apply_edits};
 use underglow::source_capabilities::CapabilityRegistry;
 
@@ -38,12 +38,8 @@ mod tests {
         let original = document();
         let mut editor = Editor::default();
         editor.load(Some(original.clone()));
-        let starter = underglow::setup_library::starter(
-            underglow::setup_library::Starter::MatrixPi,
-            "user-copy".into(),
-            "Editable starter".into(),
-        )
-        .unwrap();
+        let starter =
+            crate::activity_setup::setup("user-copy".into(), "Editable starter".into()).unwrap();
         assert!(editor.starter_draft(starter.clone()));
         assert!(
             !editor.starter_draft(original.clone()),
@@ -187,12 +183,13 @@ mod tests {
         };
         let mut editor = Editor::default();
         editor.load(Some(original.clone()));
-        editor.repair_sources(&Default::default(), &repair).unwrap();
+        let registry = crate::session_capabilities::connections();
+        editor.repair_sources(&registry, &repair).unwrap();
         assert!(editor.dirty);
         assert_eq!(editor.applied.as_ref(), Some(&original));
         assert_eq!(editor.base_revision, original.revision);
         let changed = editor.draft.clone();
-        assert!(editor.repair_sources(&Default::default(), &repair).is_err());
+        assert!(editor.repair_sources(&registry, &repair).is_err());
         assert_eq!(editor.draft, changed);
         let mut expected = original.clone();
         expected.layers[0].variants[0].activation = Activation::WhileState {
@@ -574,7 +571,8 @@ mod tests {
 
     #[test]
     fn mounted_behavior_forms_use_custom_metadata_preserve_content_and_discard() {
-        use underglow::source_capabilities::{FactDescriptor, pi_descriptor};
+        use crate::session_capabilities::pi_descriptor;
+        use underglow::source_capabilities::FactDescriptor;
         let ctx = egui::Context::default();
         let original = document();
         let id = original.layers[0].id.clone();
@@ -632,63 +630,6 @@ mod tests {
         click(&ctx, &mut editor, "Discard draft", 0);
         assert_eq!(editor.draft.as_ref(), Some(&original));
         assert!(!editor.dirty);
-        assert!(editor.error.is_none(), "{:?}", editor.error);
-    }
-
-    #[test]
-    fn headless_pi_template_appends_retargets_and_deletes_without_reset_or_save() {
-        let ctx = egui::Context::default();
-        let mut editor = Editor::default();
-        editor.blank();
-        click(&ctx, &mut editor, "Add layer", 0); // Aurora, not Matrix.
-        click(&ctx, &mut editor, "Aurora layer", 0);
-        let original = editor.draft.clone().unwrap();
-        assert_eq!(original.layers[0].renderer.catalog_id(), Some("aurora"));
-        assert!(!editor.can_save);
-        click(&ctx, &mut editor, "Add layer", 0);
-        click(&ctx, &mut editor, "Pi status layer", 0);
-        let id = editor.selected.clone().unwrap();
-        let draft = editor.draft.as_ref().unwrap();
-        assert_eq!(draft.layers.len(), 2);
-        assert_eq!(draft.layers[0], original.layers[0]);
-        assert_eq!(draft.groups, original.groups);
-        assert_eq!(draft.id, original.id);
-        assert_eq!(draft.layers[1].variants.len(), 2);
-        assert_eq!(draft.layers[1].id, id);
-        assert!(editor.dirty);
-        assert!(editor.applied.is_none(), "Add is a draft-only action");
-        assert!(
-            !editor
-                .preview
-                .runtime()
-                .unwrap()
-                .requirements()
-                .analog_input
-        );
-        // Mounted physical-key canvas retargets every appearance together.
-        click(&ctx, &mut editor, "Edit keys", 0);
-        click(&ctx, &mut editor, "Whole keyboard", 0);
-        click(&ctx, &mut editor, "Select keys", 0);
-        click(&ctx, &mut editor, "F1", 0);
-        assert_eq!(
-            editor.draft.as_ref().unwrap().layers[1].target,
-            Target::Selection {
-                zones: vec![],
-                keys: vec!["F1".into()],
-                groups: vec![]
-            }
-        );
-        assert_eq!(editor.draft.as_ref().unwrap().layers[0], original.layers[0]);
-        click(&ctx, &mut editor, "Delete layer", 0);
-        assert_eq!(editor.draft.as_ref(), Some(&original));
-        let saved = editor.draft.clone().unwrap();
-        let mut reopened = Editor::default();
-        reopened.load(Some(saved.clone()));
-        run(&ctx, &mut reopened, vec![]);
-        assert_eq!(reopened.draft, Some(saved));
-        assert!(!reopened.dirty);
-        reopened.blank();
-        assert!(reopened.draft.as_ref().unwrap().layers.is_empty());
         assert!(editor.error.is_none(), "{:?}", editor.error);
     }
 
@@ -916,7 +857,7 @@ impl Editor {
     /// Background status/setup refreshes must never replace an unsaved draft.
     pub fn load(&mut self, document: Option<SetupDocument>) {
         if self.capabilities.is_none() {
-            self.set_capabilities(CapabilityRegistry::with_builtins());
+            self.set_capabilities(CapabilityRegistry::new());
         }
         if self.dirty {
             return;
@@ -1015,30 +956,6 @@ impl Editor {
                 activation: Activation::Always {},
                 variants: vec![],
             },
-        })?;
-        self.selected = Some(id);
-        Ok(())
-    }
-
-    fn add_pi_template(&mut self) -> Result<(), String> {
-        let id = fresh_id("pi");
-        let index = self
-            .draft
-            .as_ref()
-            .ok_or("No composition loaded")?
-            .layers
-            .len();
-        self.apply(LayerEdit::Create {
-            index,
-            layer: underglow::templates::pi_status_layer(
-                id.clone(),
-                Target::Selection {
-                    zones: vec![TargetZone::Function],
-                    keys: vec![],
-                    groups: vec![],
-                },
-                None,
-            ),
         })?;
         self.selected = Some(id);
         Ok(())
