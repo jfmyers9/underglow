@@ -9,15 +9,15 @@ type Props = {
 };
 type Patch = (index:number, patch:Partial<ColorStop>, group?:string)=>void;
 
-function StopRow({index,stops,patch,remove,unit,simulate,preview}:{
+export function StopRow({index,stops,patch,remove,unit,simulate,preview,threshold}:{
   index:number; stops:ColorStop[]; patch:Patch; remove:()=>void; unit:string;
-  simulate?:()=>void; preview?:number;
+  simulate?:()=>void; preview?:number; threshold?:boolean;
 }) {
   const [typed,type] = useState<string>();
   const [color,tint] = useState<string>();
   const gesture = useRef("");
   const stop = stops[index];
-  const label = "Stop " + (index+1);
+  const label = (threshold?"Threshold ":"Stop ") + (index+1);
   const {min,max} = limits(stops,index);
   const value = typed===undefined ? stop.value_milli : parseMilli(typed);
   const rgb = color===undefined ? stop.color : parseHex(color);
@@ -53,7 +53,7 @@ function StopRow({index,stops,patch,remove,unit,simulate,preview}:{
           if (hex(rgb)!==hex(stop.color)) patch(index,{color:rgb});
           tint(undefined);
         }}/>
-      <button aria-label={"Remove "+label} disabled={stops.length<=2} onClick={remove}>×</button>
+      <button aria-label={"Remove "+label} disabled={stops.length<=(threshold?1:2)} onClick={remove}>×</button>
     </div>
     {error && <p className="invalid" role="alert">{error} <button className="link"
       onClick={()=>{type(undefined);tint(undefined);}}>Reset</button></p>}

@@ -69,3 +69,9 @@
 .editor .wash-source { display:grid; justify-content:stretch; gap:2px; text-align:left; padding:10px 13px }
 .wash-source[aria-pressed=true] { background:#342d49; color:#e6dcff; border-color:#9980d1 }
 .wash-options > .line { border-top:1px solid var(--line); padding-top:12px }
+.editor .visualization-picker .indicator-choice { grid-column:1/-1; display:flex; align-items:center; justify-content:center }
+.threshold-row { border-radius:6px; padding:3px }
+.threshold-row.current { background:#403451; box-shadow:0 0 0 1px #9980d1 }
+.threshold-editor .idle-color { width:36px; height:30px; padding:2px }
+.threshold-editor .margin { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.threshold-editor .margin input { width:85px }

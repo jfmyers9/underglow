@@ -13,6 +13,7 @@ type Details = {
   live_metrics: string[];
   batch: boolean;
   color_scale: boolean;
+  threshold_indicator: boolean;
   can_save: boolean;
   can_resume: boolean;
   generation: string;
@@ -179,6 +180,7 @@ function App() {
             setupVersions: connection.studio?.setup_versions ?? [],
             liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
             colorScale: !!connection.studio?.color_scale,
+            thresholdIndicator: !!connection.studio?.threshold_indicator,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
             name: connection.studio?.active_setup?.name,
           } : null}

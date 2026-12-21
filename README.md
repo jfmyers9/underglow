@@ -69,6 +69,8 @@ for previewing, saving and managing connections.
 For a disk meter, start with a blank setup and choose **Sources → + Add
 command → Disk usage**. Try the recorded example, then review a one-time
 test before saving the fields. Scheduled runs require separate approval.
+To keep the CPU meter, add a [disk alert on Escape](studio/README.md#add-a-disk-alert-on-escape)
+above it. The temperature wash shows through until disk usage reaches 80%.
 See the [installed disk trial](docs/studio-testing.md#test-a-disk-visualization-on-the-installed-pair).
 
 ## Guides

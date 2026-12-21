@@ -120,6 +120,31 @@ meter changes how many keys fill. You can use both with the same reading.
    A setup with any color scale needs a v6-compatible engine. Simulations
    stay private. Return to Live before resuming physical lighting.
 
+## Add a disk alert on Escape
+
+1. Open your Temperature wash and CPU setup. Choose **Add layer** and
+   select your saved disk command in **Sources**. Choose **Use field** next
+   to **Space used** and keep the 0–100% range. If the setup already has
+   this signal, select it directly to share the same reading with its meter.
+2. Choose **Threshold indicator → Escape → Add indicator**. The indicator
+   starts at the top of the stack. Escape keeps the weather color below
+   80%, turns amber at 80% and red at 90%. The CPU meter stays on F1–F12.
+3. Select ▷ beside a threshold to simulate its exact value, then
+   **Simulate idle** to check the background. Change any value, swatch or
+   hex code and add or remove thresholds. Choose **Solid color** to replace
+   the background below the first threshold. If the reading expires, the
+   indicator disappears even with a solid idle color.
+4. Optionally set **Exit margin** to 2. Try 90%, 89%, then 87%. Red persists
+   at 89% and clears below 88%. A rising reading still turns red at 90%.
+5. Choose **Return all to Live**. Review and approve the saved command for
+   this engine session. Use **Save setup → Save as a new copy** to keep
+   the original, then **Resume lighting**. After a restart, review and
+   approve the command again before resuming.
+
+Saving requires a [v7 engine](../docs/setup-format.md#threshold-indicators-in-v7).
+You can simulate the alert without approving any command. The same editor
+works with numeric API and system signals.
+
 ## Make a CPU and RAM dashboard
 
 Open **New setup → Blank setup** and edit its name in the toolbar. The
@@ -147,7 +172,7 @@ Each named signal can be simulated offline.
 ### Configure and test signals
 
 - **Create signal** saves a named reading and range in the draft without
-  adding a layer. **Add meter** and **Add color scale** each create both in one undo step. Check the
+  adding a layer. **Add meter**, **Add color scale** and **Add indicator** each create both in one undo step. Check the
   suggested target and any overlap warning before adding a layer.
 - Choose a signal in the sidebar or under **Your signals** to edit its name,
   reading or range, simulate it or add another layer. Shared edits and
@@ -167,12 +192,12 @@ Each named signal can be simulated offline.
   it clears its simulation. Opening another setup starts with live inputs.
 
 The stack shows the top layer first. The arrows move the selected layer
-above or below its neighbors. New scales start at the bottom and meters at the top.
+above or below its neighbors. New scales start at the bottom and meters and indicators at the top.
 
 **Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
 **Discard** returns to the last loaded setup or initial blank draft. **Load
 active** takes a new copy from the engine. Reconnecting leaves edits intact.
-Layers other than gradient meters and color scales are preserved and read-only. Their preview uses
+Layers other than gradient meters, color scales and threshold indicators are preserved and read-only. Their preview uses
 synthetic key travel without external events.
 
 The Rust host validates and compiles each accepted draft. The window receives
@@ -257,7 +282,7 @@ npm --prefix studio run build
 cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow -- cpu::tests memory::tests battery:: monitor::tests
-cargo test --locked --test gradient_meter --test color_scale
+cargo test --locked --test gradient_meter --test color_scale --test threshold_indicator
 cargo test --locked --test setup_edits_cli --test studio_keyboard studio_
 ```
 

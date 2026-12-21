@@ -348,11 +348,23 @@ def check_command_editor(folder, home, env):
               and '20 disk masks passed' in app.stdout, 'command editor failed: ' + app.stderr + app.stdout)
         print(app.stdout.strip())
         doc = studio_weather.request(state, 'setup-show')['setup']['document']
-        check(doc['schema_version'] == 5 and doc['signals'][0]['source'] == 'command',
-              'editor failed to save disk setup')
+        alert = doc['layers'][-1]
+        check(doc['schema_version'] == 7 and 'studio-threshold-indicator-v1' in info['features']
+              and alert['renderer']['kind'] == 'threshold-indicator' and alert['target']['keys'] == ['Escape']
+              and alert['renderer']['signal_id'] == doc['layers'][0]['renderer']['signal_id']
+              and doc['signals'][0]['source'] == 'command', 'editor failed to save disk indicator')
+        backup = state / 'state.before-thresholds.json'
+        check(backup.stat().st_mode & 0o777 == 0o600 and
+              backup.read_bytes() == (state / 'state.before-color-scales.json').read_bytes(),
+              'v5 to v7 skipped a private snapshot')
         listing = studio_commands.command(state, info['generation'], 'list')
         check(listing['fixture'] and len(listing['sources']) == 2 and
               not any(s['approved'] for s in listing['sources']), 'unexpected command grants')
+    with paused_engine(folder, home, env) as restarted:
+        check(studio_weather.request(state, 'setup-show')['setup']['document'] == doc,
+              'reopening changed the indicator')
+        check(not any(s['approved'] for s in studio_commands.command(state, restarted['generation'], 'list')['sources']),
+              'reopening granted command approval')
 
 
 def check_command_output(folder, home, env, *, live=False, previous=None):

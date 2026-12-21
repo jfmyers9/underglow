@@ -596,6 +596,15 @@ mod command_sources;
 
 #[test]
 fn studio_command_keyboard_requires_session_approval_and_runs_without_preview() {
+    command_layers(false);
+}
+
+#[test]
+fn disk_indicator_and_meter_use_one_approved_source_and_clear_together() {
+    command_layers(true);
+}
+
+fn command_layers(indicator: bool) {
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     use underglow::control::{self, Action, SaveMode, StudioBase};
@@ -627,6 +636,15 @@ fn studio_command_keyboard_requires_session_approval_and_runs_without_preview() 
     doc["schema_version"] = json!(5);
     doc["signals"][0] = json!({"id":"load","name":"Disk used","source":"command","connection_id":id,
         "field_id":source["fields"][0]["field_id"],"unit":"%","min_milli":0,"max_milli":100000});
+    if indicator {
+        doc["schema_version"] = json!(7);
+        let mut alert = doc["layers"][0].clone();
+        alert["id"] = json!("alert");
+        alert["target"]["keys"] = json!(["Escape"]);
+        alert["renderer"] = json!({"kind":"threshold-indicator","signal_id":"load","threshold":{
+            "bands":[{"value_milli":44000,"color":[255,170,0]}]}});
+        doc["layers"].as_array_mut().unwrap().push(alert);
+    }
     // An unused command must not prevent activation or create demand.
     doc["signals"].as_array_mut().unwrap().push(json!({"id":"unused","name":"Unused","source":"command",
         "connection_id":"missing","field_id":"missing","unit":"","min_milli":0,"max_milli":100000}));
@@ -675,10 +693,14 @@ fn studio_command_keyboard_requires_session_approval_and_runs_without_preview() 
     let written = h.wait_frame(0, |rgb| {
         rgb.chunks_exact(3)
             .enumerate()
-            .all(|(col, c)| (c != [0; 3]) == (1..=5).contains(&col))
+            .all(|(col, c)| (c != [0; 3]) == ((1..=5).contains(&col) || (indicator && col == 0)))
     });
     let preview = call(Action::Preview);
     assert_eq!(preview["preview"]["meters"]["meter"]["value_milli"], 44000);
+    if indicator {
+        assert_eq!(preview["preview"]["visualizations"]["alert"]["band"], 0);
+        assert!(written[0] > written[1] && written[1] > written[2]);
+    }
     assert_eq!(
         serde_json::to_value(written).unwrap(),
         preview["preview"]["rgb"]

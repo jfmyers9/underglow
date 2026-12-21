@@ -90,6 +90,30 @@
     await click("Entire keyboard");
     (await wait("simulate endpoint",()=>find('[aria-label="Simulate Stop 3"]'))).click();
     await wait("command scale preview",()=>document.querySelectorAll(".cap.lit").length===84);
+    // Reuse the saved disk signal above the scale without restarting the command.
+    const escape=()=>find('.cap[data-key="escape"]').style.getPropertyValue("--rgb").replace(/\s/g,"");
+    const underlying=escape();
+    const disk=await wait("reuse disk",()=>Array.from(document.querySelectorAll(".signal-row"))
+      .find(b=>b.textContent.includes("Space used")));
+    disk.click();
+    await click("Threshold indicator");
+    await click("Add indicator");
+    for(const [index,value,rgb] of [[1,"80%","255,170,0"],[2,"90%","255,35,35"]]){
+      const button=await wait("simulate threshold "+index,()=>find('[aria-label="Simulate Threshold '+index+'"]'));
+      button.click();
+      await wait("Escape at "+value,()=>escape()===rgb && find(".field-monitor output")?.textContent===value);
+    }
+    await click("Simulate idle");
+    await wait("Escape shows lower layer",()=>escape()===underlying && find(".scale-reading")?.textContent.includes("Transparent"));
+    await click("＋ Add threshold");
+    await wait("three bounds",()=>document.querySelectorAll(".threshold-row").length===3);
+    await click("↶ Undo");
+    await wait("restored bounds",()=>document.querySelectorAll(".threshold-row").length===2);
+    await click("Return all to Live");
+    await click("Save setup");
+    await wait("review indicator",()=>find(".binding-review")?.textContent.includes("Threshold indicator"));
+    await click("Save and select");
+    await wait("saved alert",()=>find(".toolbar .badge")?.textContent==="Saved");
     await finish("passed");
   }catch{
     await finish(stage+" "+(find(".command-work .invalid")?.textContent??""));

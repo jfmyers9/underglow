@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v6)
+# Canonical lighting setup format (v1–v7)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -198,6 +198,46 @@ result after compositing and brightness. Existing meter diagnostics remain
 available. API field readings can include `next_run_ms`, the estimated
 delay until the next scheduled request. Reading it does not trigger a poll.
 
+### Threshold indicators in v7
+
+A `threshold-indicator` takes one numeric signal. Place this fragment
+inside a layer above the weather wash and CPU meter. Replace `disk-used`
+with the ID of the setup's percentage signal.
+
+```toml
+target = { kind = "selection", keys = ["Escape"] }
+[setup.layers.renderer]
+kind = "threshold-indicator"
+signal_id = "disk-used"
+[setup.layers.renderer.threshold]
+bands = [
+  { value_milli = 80000, color = [255, 170, 0] },
+  { value_milli = 90000, color = [255, 35, 35] }
+]
+deadband_milli = 0
+```
+
+- Supply 1–8 strictly increasing lower bounds in raw thousandths, with
+  the same numeric limits, RGB format and target rules as color scales.
+  The highest matching bound wins, including equality. Values outside
+  the meter range still count. No interpolation occurs.
+- Omit `idle_color` to reveal lower layers below the first bound. A supplied
+  RGB triplet covers the target even if black. Missing, stale or warming
+  readings always reveal lower layers and clear band memory.
+- Optional `deadband_milli` is a nonnegative exit margin up to 10¹².
+  A crossed bound stays active until the reading falls strictly below
+  that bound minus the margin. Entry never uses the margin. Each layer
+  keeps independent live and simulated history. Recompiling the setup
+  resets history. Neither readings nor history are serialized.
+- In `visualizations`, `band` is a zero-based index or null for idle or
+  missing data. Check `health` and `resolved_rgb` to distinguish these states.
+  A transparent idle indicator reports `active: false`.
+- Studio requires setup v7 and `studio-threshold-indicator-v1` before
+  pausing to save or resuming. Disabled indicators still require v7.
+  Removing the last one restores the minimum version for the remaining
+  layers and signals. MCP exposes `read_only_threshold_indicators`.
+  Existing command approvals, polling and sharing restrictions still apply.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -295,11 +335,15 @@ snapshots next to `state.json`, including when running in simulation.
 | v3 → v4 | `state.before-api-signals.json` |
 | v4 → v5 | `state.before-command-signals.json` |
 | v5 → v6 | `state.before-color-scales.json` |
+| v6 → v7 | `state.before-thresholds.json` |
 | Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
+
+For v7 → v6 restore the matching `state.before-thresholds.json` or
+timestamped snapshot. Saving even an inactive indicator upgrades the library.
 
 For v6 → v5 use the corresponding `state.before-color-scales.json` or
 timestamped snapshot from immediately before that upgrade. It covers the active

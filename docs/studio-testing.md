@@ -43,6 +43,13 @@ inactive v6 copy prevents a 9.6 engine from opening that library. Keep
 the matching app and engine together. For a downgrade, follow the
 [stopped-engine rollback procedure](setup-format.md#studio-storage-and-rollback).
 
+The first threshold indicator requires v7. Verify the private
+`state.before-thresholds.json` snapshot. A 10.6 engine cannot read the
+new library. Test [the disk alert](../studio/README.md#add-a-disk-alert-on-escape)
+at 79.999%, 80%, 89.999% and 90%. Check that only Escape changes while
+the other readings remain steady. Return to Live and check that revoking
+command approval clears the indicator and leaves weather and CPU running.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 

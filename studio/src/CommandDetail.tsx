@@ -70,7 +70,7 @@ export function CommandDetail({source,list,generation,values,refresh,select,dupl
         <p>{enabled?preview?(first?.age_ms!=null?"Updated "+Math.floor(first.age_ms/1000)+" s ago · next run in "+Math.ceil((first.next_run_ms??0)/1000)+" s":"Waiting for readings…"):
           "Show readings to request updates here. The editor and active lighting can also request updates.":tested?"Allow live runs to request updates. Approval expires when the engine stops.":"Run a one-time test before approving this source."}</p>
         {!enabled && source.reason && <p>{source.reason.replaceAll("_"," ")}</p>}
-        {source.hardware && <p>Keyboard lighting is requesting this command. Stopping runs turns off its meters until you approve and resume again.</p>}
+        {source.hardware && <p>Keyboard lighting is requesting this command. Stopping runs turns off its layers until you approve and resume again.</p>}
         {enabled&&<button onClick={()=>watch(!preview)}>{preview?"Hide readings":"Show readings"}</button>}
         {list.fixture&&<p>Simulator · No program will run.</p>}
       </div>
@@ -86,7 +86,7 @@ export function CommandDetail({source,list,generation,values,refresh,select,dupl
           <button disabled={pending} onClick={()=>select(f)}>Use field</button>
         </div>;
       })}</div>
-      <p>Use a field to create a signal or meter. Start live preview in the editor to request updates.</p>
+      <p>Use a field to create a signal or layer. Start live preview in the editor to request updates.</p>
       <p>{source.references.length?"Saved setups · "+source.references.join(", "):"No saved setups use this source."}</p>
       {!details?<button onClick={()=>action("details")} disabled={pending}>View command details</button>:
         <div className="api-note command-details">

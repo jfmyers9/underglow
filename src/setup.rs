@@ -27,13 +27,15 @@ pub const SYSTEM_METRICS_SCHEMA_VERSION: u32 = 3;
 pub const API_SCHEMA_VERSION: u32 = 4;
 pub const COMMAND_SCHEMA_VERSION: u32 = 5;
 pub const COLOR_SCALE_SCHEMA_VERSION: u32 = 6;
-pub const SUPPORTED_VERSIONS: [u32; 6] = [
+pub const THRESHOLD_SCHEMA_VERSION: u32 = 7;
+pub const SUPPORTED_VERSIONS: [u32; 7] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
     API_SCHEMA_VERSION,
     COMMAND_SCHEMA_VERSION,
     COLOR_SCALE_SCHEMA_VERSION,
+    THRESHOLD_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -355,6 +357,10 @@ impl SweepBackground {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Renderer {
+    ThresholdIndicator {
+        signal_id: String,
+        threshold: crate::threshold::Threshold,
+    },
     ColorScale {
         signal_id: String,
         stops: crate::color_scale::ColorScale,
@@ -541,6 +547,13 @@ impl SetupDocument {
         if self
             .layers
             .iter()
+            .any(|l| matches!(l.renderer, Renderer::ThresholdIndicator { .. }))
+        {
+            return THRESHOLD_SCHEMA_VERSION;
+        }
+        if self
+            .layers
+            .iter()
             .any(|layer| matches!(layer.renderer, Renderer::ColorScale { .. }))
         {
             return COLOR_SCALE_SCHEMA_VERSION;
@@ -570,7 +583,7 @@ impl SetupDocument {
     pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5 or 6",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6 or 7",
                 self.schema_version
             ));
         }
@@ -651,11 +664,10 @@ impl SetupDocument {
                 layer.renderer.validate()?;
                 layer.activation.validate()?;
                 if let Some(signal_id) = layer.renderer.signal_id() {
-                    let scale = matches!(layer.renderer, Renderer::ColorScale { .. });
-                    let kind = if scale {
-                        "color-scale"
-                    } else {
-                        "gradient-meter"
+                    let kind = match layer.renderer {
+                        Renderer::ThresholdIndicator { .. } => "threshold-indicator",
+                        Renderer::ColorScale { .. } => "color-scale",
+                        _ => "gradient-meter",
                     };
                     if !signals.contains(signal_id) {
                         return Err(format!(
@@ -668,7 +680,8 @@ impl SetupDocument {
                     if !layer.transition.is_default() {
                         return Err(format!("{kind} does not support transition"));
                     }
-                    let whole = scale && matches!(layer.target, Target::Whole {});
+                    let whole = !matches!(layer.renderer, Renderer::GradientMeter { .. })
+                        && matches!(layer.target, Target::Whole {});
                     if !whole
                         && !matches!(&layer.target, Target::Selection { zones, keys, groups }
                         if groups.is_empty() && zones.is_empty() && !keys.is_empty()
@@ -771,9 +784,9 @@ impl SetupDocument {
 impl Renderer {
     pub fn signal_id(&self) -> Option<&str> {
         match self {
-            Self::GradientMeter { signal_id, .. } | Self::ColorScale { signal_id, .. } => {
-                Some(signal_id)
-            }
+            Self::ThresholdIndicator { signal_id, .. }
+            | Self::GradientMeter { signal_id, .. }
+            | Self::ColorScale { signal_id, .. } => Some(signal_id),
             _ => None,
         }
     }
@@ -844,7 +857,12 @@ impl Renderer {
                     return Err("focus requires 1..1440 focus minutes, 0..1440 break minutes, and 1..100 cycles".into());
                 }
             }
-            Self::GradientMeter { signal_id, .. } | Self::ColorScale { signal_id, .. } => {
+            Self::ThresholdIndicator { signal_id, .. }
+            | Self::GradientMeter { signal_id, .. }
+            | Self::ColorScale { signal_id, .. } => {
+                if let Self::ThresholdIndicator { threshold, .. } = self {
+                    threshold.validate()?;
+                }
                 if !token(signal_id) {
                     return Err("signal renderer requires a bounded renderer.signal_id".into());
                 }

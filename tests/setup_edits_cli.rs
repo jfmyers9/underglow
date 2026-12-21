@@ -492,7 +492,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7]);
     assert!(info.supports_color_scale());
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
@@ -1094,7 +1094,7 @@ fn mcp_round_trip(current: bool) {
     let mut setup: Value =
         serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
     if current {
-        // A second read-only layer must survive edits to the system meter.
+        // Read-only visualizations must survive edits to the system meter.
         let wash: Value =
             serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
         setup["schema_version"] = json!(6);
@@ -1106,6 +1106,12 @@ fn mcp_round_trip(current: bool) {
             .as_array_mut()
             .unwrap()
             .push(wash["layers"][0].clone());
+        let mut alert = wash["layers"][0].clone();
+        alert["id"] = json!("alert");
+        alert["renderer"] = json!({"kind":"threshold-indicator","signal_id":"temperature",
+            "threshold":{"bands":[{"value_milli":35000,"color":[255,35,35]}]}});
+        setup["schema_version"] = json!(7);
+        setup["layers"].as_array_mut().unwrap().push(alert);
     }
     engine.call(
         &["setup", "replace", "--expected-revision", "0"],
@@ -1175,6 +1181,12 @@ fn mcp_round_trip(current: bool) {
     if current {
         let scale = &inspected["structuredContent"]["read_only_color_scales"][0];
         assert_eq!(scale["layer_id"], "weather-base");
+        let alert = &inspected["structuredContent"]["read_only_threshold_indicators"][0];
+        assert_eq!(alert["layer_id"], "alert");
+        assert_eq!(
+            alert["threshold"]["bands"],
+            setup["layers"][2]["renderer"]["threshold"]["bands"]
+        );
         assert_eq!(scale["stops"], setup["layers"][1]["renderer"]["stops"]);
         let rejected = call(
             "propose_edit",
@@ -2009,4 +2021,47 @@ fn studio_v6_mixed_save_checks_both_stores_and_reopens_paused_without_approval()
     assert_eq!(h.show(), active);
     assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
     assert_eq!(fs::read(file).unwrap(), command);
+}
+
+#[test]
+fn studio_v7_preserves_a_private_v6_snapshot_and_reopens() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let mut wash: Value =
+        serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(&wash.to_string()),
+        true,
+    );
+    let before = h.disk();
+    let mut alert = wash["layers"][0].clone();
+    alert["id"] = json!("freeze");
+    alert["target"] = json!({"kind":"selection","keys":["Escape"]});
+    alert["renderer"] = json!({"kind":"threshold-indicator","signal_id":"temperature","threshold":{
+        "bands":[{"value_milli":-5000,"color":[255,255,255]}]}});
+    wash["layers"].as_array_mut().unwrap().push(alert);
+    wash["id"] = json!("with-alert");
+    wash["schema_version"] = json!(7);
+    let store = json!({"op":"store","document":wash}).to_string();
+    h.call(
+        &["library", "update", "--expected-revision", "1"],
+        Some(&store),
+        true,
+    );
+    let backup = dir.join("state.before-thresholds.json");
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    h.stop();
+    h.start();
+    let doc = &h.call(&["library", "get", "with-alert"], None, true)["library"]["document"];
+    assert_eq!(doc["schema_version"], 7);
+    assert_eq!(
+        doc["layers"][1]["renderer"]["threshold"]["bands"][0]["value_milli"],
+        -5000
+    );
 }

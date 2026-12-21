@@ -13,6 +13,7 @@ use underglow::setup::{
 
 mod visualization;
 use underglow::color_scale::ColorScale;
+use underglow::threshold::Threshold;
 use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
 
 const HISTORY: usize = 40;
@@ -27,6 +28,10 @@ pub enum Edit {
     TemperatureWash {
         connection_id: String,
         field: WeatherField,
+    },
+    AddThreshold {
+        signal: String,
+        target: LayerTarget,
     },
     AddScale {
         signal: String,
@@ -118,6 +123,9 @@ pub enum Edit {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Destination {
     Standalone,
+    ThresholdIndicator {
+        target: LayerTarget,
+    },
     ColorScale {
         target: LayerTarget,
         stops: Option<ColorScale>,
@@ -136,6 +144,9 @@ pub enum Destination {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
+    SetThreshold {
+        threshold: Threshold,
+    },
     SetTarget {
         target: LayerTarget,
     },
@@ -474,6 +485,7 @@ impl Draft {
                     && !matches!(
                         l.renderer,
                         Renderer::GradientMeter { .. }
+                            | Renderer::ThresholdIndicator { .. }
                             | Renderer::ColorScale { .. }
                             | Renderer::Solid { .. }
                     )
@@ -646,6 +658,9 @@ impl Draft {
                 connection_id,
                 field,
             } => return visualization::temperature_wash(connection_id, field),
+            Edit::AddThreshold { signal, target } => {
+                visualization::add_threshold(&mut doc, signal, target)?
+            }
             Edit::AddScale {
                 signal,
                 target,
@@ -932,6 +947,9 @@ fn fresh_signal(doc: &SetupDocument) -> String {
 
 fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Result<(), String> {
     match destination {
+        Destination::ThresholdIndicator { target } => {
+            visualization::add_threshold(doc, &id, target)
+        }
         Destination::Standalone => Ok(()),
         Destination::ColorScale {
             target,
@@ -1040,6 +1058,15 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
             doc.layers.insert(0, layer);
         }
         Change::InsertStop { after } => visualization::insert_stop(&mut doc.layers[i], *after)?,
+        Change::SetThreshold { threshold } => {
+            let Renderer::ThresholdIndicator {
+                threshold: current, ..
+            } = &mut doc.layers[i].renderer
+            else {
+                return Err("Choose a threshold indicator.".into());
+            };
+            current.clone_from(threshold);
+        }
         Change::SetStops { stops } => {
             let Renderer::ColorScale { stops: current, .. } = &mut doc.layers[i].renderer else {
                 return Err("Choose a color scale.".into());

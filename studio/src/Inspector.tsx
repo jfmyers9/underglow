@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { ThresholdEditor } from "./ThresholdEditor";
 import { ScaleEditor } from "./ScaleEditor";
 import { UnitReview } from "./VisualizationPicker";
 import { coverage, covers, overlaps, signalUnit } from "./scale";
@@ -49,7 +50,7 @@ export function SignalFields({ draft, signal, edit, pickMetric, onValidity }: {
   const [fields, setFields] = useState(initial);
   const linked = draft.layers.filter(l => layerSignal(l) === signal.id);
   const [review,setReview] = useState<Signal["metric"]>();
-  const scales = linked.filter(l=>l.visualization?.kind==="color-scale");
+  const scales = linked.filter(l=>l.visualization && l.visualization.kind!=="gradient-meter");
   const changesFor = (metric:Signal["metric"])=>metric==="battery.charging"?{metric,min_bp:0,max_bp:10000}:{metric};
   const update = (changes: Partial<Omit<Signal, "id">>) => edit({ kind: "signal", id: signal.id, changes });
   return <>
@@ -119,7 +120,8 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
   </>;
 }
 
-export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
+export function Inspector({ draft, layer, edit, sources, namedKeys, value, band }: {
+  band:number|null;
   value:number|null;
   namedKeys: string[];
   draft: Draft; layer: Layer; edit: (edit: Edit, group?: string) => void; sources: (newSignal: boolean) => void;
@@ -140,17 +142,19 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
   function bind(id: string) {
     setRelink("");
     if (!id) return sources(true);
-    if (view.kind === "color-scale" && unit(id) !== unit(view.signal)) return setRelink(id);
+    if (view.kind !== "gradient-meter" && unit(id) !== unit(view.signal)) return setRelink(id);
     change({kind:"bind", signal:id});
   }
   return <aside className="inspector">
     <div className="block">
-      <div className="line"><b>{view.kind === "color-scale" ? "Color scale" : "Gradient meter"}</b>
+      <div className="line"><b>{view.kind === "threshold-indicator" ? "Threshold indicator" : view.kind === "color-scale" ? "Color scale" : "Gradient meter"}</b>
         <button role="switch" aria-label="Enable layer" aria-checked={layer.enabled}
           onClick={() => change({ kind:"enable", enabled: !layer.enabled })}><i/></button>
       </div>
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
+    {view.kind==="threshold-indicator" && <ThresholdEditor key={view.signal} id={layer.id} signal={view.signal}
+      unit={field?.unit??"%"} metric={signal?.metric} threshold={view.threshold} band={band} edit={edit}/>}
     {view.kind==="color-scale" && <ScaleEditor key={view.signal} id={layer.id} signal={view.signal}
       unit={field?.unit??"%"} metric={signal?.metric} stops={view.stops} value={value} edit={edit}/>}
     <div className="block">
@@ -161,7 +165,7 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
         {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command</option>)}
         <option value="">＋ New signal…</option>
       </select>
-      {relink && view.kind === "color-scale" && <UnitReview from={unit(view.signal)} to={unit(relink)}
+      {relink && view.kind !== "gradient-meter" && <UnitReview from={unit(view.signal)} to={unit(relink)}
         layers={[layer]} cancel={()=>setRelink("")} choose={policy=>{
           change({kind:policy==="keep"?"bind-keeping-stops":"bind-resetting-stops",signal:relink});
           setRelink("");
@@ -171,7 +175,7 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
     </div>
     <div className="block">
       <div className="line"><b>Target</b><span>{coverage(layer.target!)}</span></div>
-      {view.kind==="color-scale" && (whole ? <>
+      {view.kind!=="gradient-meter" && (whole ? <>
         <p>Editing named keys excludes unnamed keyboard positions.</p>
         <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:namedKeys}})}>Edit named keys</button>
       </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>)}
@@ -186,14 +190,18 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
       </div>)}
     </div>
     <div className="block">
+      {view.kind!=="threshold-indicator" && <button onClick={()=>change({kind:"convert",visualization:"threshold-indicator"})}>
+        Convert to threshold indicator</button>}
       {view.kind === "gradient-meter" ? <>
         <Gradient colors={view.colors} apply={(colors, group) => change({ kind:"colors", colors }, group)}/>
         <button onClick={()=>change({kind:"convert",visualization:"color-scale"})}>Convert to color scale</button>
         <button className="link" onClick={()=>change({kind:"convert",visualization:"color-scale",target:{kind:"whole"}})}>
           Convert and cover entire keyboard</button>
       </> : <>
-        <b>Convert to meter</b>
-        <p>A meter keeps three colors sampled across the signal range.{whole && " Only named keys will be included."}</p>
+        {view.kind==="threshold-indicator" ? <>
+          <p>Converting replaces the thresholds with default colors.</p>
+          <button onClick={()=>change({kind:"convert",visualization:"color-scale"})}>Convert to color scale</button>
+        </> : <p>A meter keeps three colors sampled across the signal range.{whole && " Only named keys will be included."}</p>}
         <button onClick={()=>change({kind:"convert",visualization:"gradient-meter",
           target:whole ? {kind:"selection", keys:presets["F1–F12"]} : undefined})}>
           {whole ? "Convert to F1–F12 meter" : "Convert to gradient meter"}
@@ -254,7 +262,7 @@ export function EditFieldSignal({signal,draft,edit,change}:{
   const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
   const [pending, review] = useState<FieldSettings>();
   const [reset, resetFields] = useState(0);
-  const scales = linked.filter(l=>l.visualization?.kind==="color-scale");
+  const scales = linked.filter(l=>l.visualization && l.visualization.kind!=="gradient-meter");
   return <>
     {linked.length>1 && <p className="shared">Changes affect {linked.map(l=>l.name).join(", ")}</p>}
     <NativeFields key={JSON.stringify([signal.id,signal.key,reset])} initial={signal} change={v=>{review(undefined);change?.(!!v);}}

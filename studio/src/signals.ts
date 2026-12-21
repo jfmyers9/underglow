@@ -107,8 +107,8 @@ export function firstKey(s:FieldSettings,n:number) {
 export function simulationBounds(draft: Draft, signal: ApiSignal | CommandSignal) {
   let min = signal.min_milli, max = signal.max_milli;
   for (const {visualization: v} of draft.layers) {
-    if (v?.kind !== "color-scale" || v.signal !== signal.id) continue;
-    for (const stop of v.stops) {
+    if (!v || v.signal !== signal.id || v.kind === "gradient-meter") continue;
+    for (const stop of v.kind==="color-scale" ? v.stops : v.threshold.bands) {
       min = Math.min(min, stop.value_milli);
       max = Math.max(max, stop.value_milli);
     }

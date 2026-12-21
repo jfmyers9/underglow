@@ -26,6 +26,7 @@ impl LayerTarget {
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
+    ThresholdIndicator,
     GradientMeter,
     ColorScale,
 }
@@ -33,13 +34,30 @@ pub enum Kind {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(super) enum Visualization {
-    GradientMeter { signal: String, colors: Stops },
-    ColorScale { signal: String, stops: ColorScale },
+    ThresholdIndicator {
+        signal: String,
+        threshold: Threshold,
+    },
+    GradientMeter {
+        signal: String,
+        colors: Stops,
+    },
+    ColorScale {
+        signal: String,
+        stops: ColorScale,
+    },
 }
 
 impl From<&Layer> for LayerView {
     fn from(layer: &Layer) -> Self {
         let visualization = match &layer.renderer {
+            Renderer::ThresholdIndicator {
+                signal_id,
+                threshold,
+            } => Some(Visualization::ThresholdIndicator {
+                signal: signal_id.clone(),
+                threshold: threshold.clone(),
+            }),
             Renderer::GradientMeter { signal_id, colors } => Some(Visualization::GradientMeter {
                 signal: signal_id.clone(),
                 colors: *colors,
@@ -165,6 +183,18 @@ pub(super) fn review_units(
     }
     let (_, min, max) = domain(doc, id)?;
     for layer in &mut doc.layers {
+        if let Renderer::ThresholdIndicator {
+            signal_id,
+            threshold,
+        } = &mut layer.renderer
+            && signal_id == id
+        {
+            match policy {
+                None => return Err("Review linked thresholds before changing units.".into()),
+                Some(StopPolicy::Keep) => (),
+                Some(StopPolicy::Reset) => *threshold = threshold_defaults(min, max),
+            }
+        }
         if let Renderer::ColorScale { signal_id, stops } = &mut layer.renderer
             && signal_id == id
         {
@@ -177,6 +207,57 @@ pub(super) fn review_units(
             }
         }
     }
+    Ok(())
+}
+
+fn threshold_defaults(min: i64, max: i64) -> Threshold {
+    let span = max - min;
+    let warning = min + span * 8 / 10;
+    let critical = (min + span * 9 / 10).max(warning + 1);
+    Threshold {
+        bands: vec![
+            ColorStop {
+                value_milli: warning,
+                color: [255, 170, 0],
+            },
+            ColorStop {
+                value_milli: critical,
+                color: [255, 35, 35],
+            },
+        ],
+        idle_color: None,
+        deadband_milli: 0,
+    }
+}
+
+pub(super) fn add_threshold(
+    doc: &mut SetupDocument,
+    signal: &str,
+    target: &LayerTarget,
+) -> Result<(), String> {
+    let (name, min, max) = domain(doc, signal)?;
+    let (id, index) = fresh("threshold", |id| doc.layers.iter().any(|l| l.id == id));
+    let name = if doc.layers.iter().any(|l| l.name == name) {
+        format!("Threshold {index}")
+    } else {
+        name.to_owned()
+    };
+    doc.layers.push(Layer {
+        id,
+        name,
+        enabled: true,
+        brightness: 255,
+        opacity: 255,
+        blend: Default::default(),
+        activation: Default::default(),
+        transition: Default::default(),
+        variants: vec![],
+        target: target.target(),
+        renderer: Renderer::ThresholdIndicator {
+            signal_id: signal.into(),
+            threshold: threshold_defaults(min, max),
+        },
+    });
     Ok(())
 }
 
@@ -287,6 +368,21 @@ pub(super) fn convert(
     let (_, min, max) = domain(doc, &signal_id)?;
     let next_target = target.map_or_else(|| layer.target.clone(), LayerTarget::target);
     let renderer = match (&layer.renderer, kind) {
+        (
+            Renderer::GradientMeter { .. } | Renderer::ColorScale { .. },
+            Kind::ThresholdIndicator,
+        ) => Renderer::ThresholdIndicator {
+            signal_id,
+            threshold: threshold_defaults(min, max),
+        },
+        (Renderer::ThresholdIndicator { .. }, Kind::ColorScale) => Renderer::ColorScale {
+            signal_id,
+            stops: defaults(min, max)?,
+        },
+        (Renderer::ThresholdIndicator { .. }, Kind::GradientMeter) => Renderer::GradientMeter {
+            signal_id,
+            colors: [[45, 212, 191], [250, 189, 62], [246, 79, 97]],
+        },
         (Renderer::GradientMeter { colors, .. }, Kind::ColorScale) => Renderer::ColorScale {
             signal_id,
             stops: ramp(min, max, *colors, true)?,
@@ -317,12 +413,13 @@ pub(super) fn bind(
     policy: Option<StopPolicy>,
 ) -> Result<(), String> {
     let (_, min, max) = domain(doc, signal)?;
-    if let Renderer::ColorScale { signal_id, .. } = &doc.layers[i].renderer
+    if let Renderer::ColorScale { signal_id, .. } | Renderer::ThresholdIndicator { signal_id, .. } =
+        &doc.layers[i].renderer
         && unit(doc, signal_id) != unit(doc, signal)
         && policy.is_none()
     {
         return Err(
-            "The signal unit changed. Confirm keeping the numeric stops before relinking.".into(),
+            "The signal unit changed. Confirm keeping the numeric stops or thresholds before relinking.".into(),
         );
     }
     if policy == Some(StopPolicy::Reset)
@@ -330,10 +427,15 @@ pub(super) fn bind(
     {
         *stops = defaults(min, max)?;
     }
+    if policy == Some(StopPolicy::Reset)
+        && let Renderer::ThresholdIndicator { threshold, .. } = &mut doc.layers[i].renderer
+    {
+        *threshold = threshold_defaults(min, max);
+    }
     match &mut doc.layers[i].renderer {
-        Renderer::ColorScale { signal_id, .. } | Renderer::GradientMeter { signal_id, .. } => {
-            *signal_id = signal.into()
-        }
+        Renderer::ThresholdIndicator { signal_id, .. }
+        | Renderer::ColorScale { signal_id, .. }
+        | Renderer::GradientMeter { signal_id, .. } => *signal_id = signal.into(),
         _ => return Err("This layer is read-only.".into()),
     }
     Ok(())

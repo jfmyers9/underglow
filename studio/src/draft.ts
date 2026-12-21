@@ -15,7 +15,9 @@ export type CommandSignal = FieldSettings & {id:string;key:FieldKey};
 export type ApiSignal = FieldSettings & {offline?:boolean; example:boolean; id:string;key:FieldKey};
 export type ColorStop = { value_milli: number; color: RGB };
 export type Target = { kind: "whole" } | { kind: "selection"; keys: string[] };
+export type Threshold = { bands: ColorStop[]; idle_color?: RGB; deadband_milli: number };
 export type Visualization =
+  | { kind: "threshold-indicator"; signal: string; threshold: Threshold }
   | { kind: "gradient-meter"; signal: string; colors: Stops }
   | { kind: "color-scale"; signal: string; stops: ColorStop[] };
 export type StopPolicy = "keep" | "reset";
@@ -26,6 +28,7 @@ export type VisualizationReading = {
   value_bp: number | null; value_milli: number | null; unit: string | null;
 } & (
   | { kind: "gradient-meter"; normalized_bp: number | null; lit_count: number }
+  | { kind: "threshold-indicator"; band: number | null; resolved_rgb: RGB | null }
   | { kind: "color-scale"; resolved_rgb: RGB | null; clamped: boolean }
 );
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
@@ -37,6 +40,7 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
+  | { kind: "set-threshold"; threshold: Threshold }
   | { kind: "set-target"; target: Target }
   | { kind: "set-stops"; stops: ColorStop[] }
   | { kind: "insert-stop"; after:number }
@@ -51,8 +55,10 @@ export type Change =
   | { kind: "move"; up: boolean }
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
-export type Destination = {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
+export type Destination = {kind:"threshold-indicator"; target:Target} | {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
 export type Edit =
+  | { kind:"edit-threshold"; id:string; update:(current:Threshold)=>Threshold }
+  | { kind:"add-threshold"; signal:string; target:Target }
   | { kind:"edit-stops"; id:string; update:(stops:ColorStop[])=>ColorStop[] }
   | { kind: "temperature-wash"; connection_id:string; field:{field_id:string;unit:string;example:number|null} }
   | { kind: "add-scale"; signal:string; target:Target; stops?:ColorStop[]; temperature?:boolean }
@@ -143,6 +149,14 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             setLoading(true);
             next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, commandRevision:edit.commandRevision??null, sourceRevision:edit.sourceRevision??null });
             break;
+          case "edit-threshold": {
+            const view = current.current?.layers.find(l => l.id === edit.id)?.visualization;
+            if (view?.kind !== "threshold-indicator") throw new Error("Select a threshold indicator.");
+            const threshold = edit.update(view.threshold);
+            next = await invoke<Draft>("edit_draft", {generation, group:group ?? null,
+              edit:{kind:"layer", id:edit.id, change:{kind:"set-threshold",threshold}}});
+            break;
+          }
           case "edit-stops": {
             // A blur can enqueue a value just before a click on Reverse or Remove.
             // Always work from the last accepted stops, not a stale render.
@@ -165,9 +179,9 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        const added = edit.kind === "add-scale" || edit.kind === "add" ||
+        const added = edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
-            ["meter","color-scale"].includes(edit.destination.kind));
+            ["meter","color-scale","threshold-indicator"].includes(edit.destination.kind));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
         accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash"].includes(edit.kind));
         if (created) select(created.id);

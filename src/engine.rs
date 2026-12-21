@@ -429,6 +429,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
             underglow::setup::COLOR_SCALE_SCHEMA_VERSION,
             "before-color-scales",
         ),
+        (
+            underglow::setup::THRESHOLD_SCHEMA_VERSION,
+            "before-thresholds",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -787,6 +791,7 @@ impl Runtime {
         let mut features = vec![
             "gradient-meter".into(),
             control::COLOR_SCALE_FEATURE.into(),
+            control::THRESHOLD_FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),

@@ -114,7 +114,11 @@ impl Binding {
     }
 
     pub(super) fn sample(&self, readings: &Readings) -> ReadingSample {
-        self.preview.unwrap_or_else(|| match self.slot {
+        self.preview.unwrap_or_else(|| self.live_sample(readings))
+    }
+
+    fn live_sample(&self, readings: &Readings) -> ReadingSample {
+        match self.slot {
             Slot::System(metric) => ReadingSample::System(readings.system.get(metric).sample),
             Slot::Field { connection, field } => {
                 let group = &readings.connections[connection];
@@ -128,7 +132,7 @@ impl Binding {
                 )
             }
             Slot::Disabled => ReadingSample::Field(MISSING),
-        })
+        }
     }
 }
 
@@ -232,6 +236,11 @@ impl Readings {
         for binding in &mut self.bindings {
             binding.set_preview(lookup(&binding.id));
         }
+    }
+
+    pub fn samples(&self, slot: SignalSlot) -> (ReadingSample, Option<ReadingSample>) {
+        let binding = &self.bindings[slot.0];
+        (binding.live_sample(self), binding.preview)
     }
 
     pub fn is_ready(&self, slot: SignalSlot) -> bool {

@@ -38,6 +38,10 @@ struct CompiledLayer {
     transition: FrameTransition,
     definition: Layer,
     signal: Option<SignalSlot>,
+    // Simulation never latches an alert into the live reading.
+    live_band: Option<usize>,
+    preview_band: Option<usize>,
+    band: Option<usize>,
     coordinates: Vec<MatrixCoord>,
     zones: Vec<Zone>,
     simulation: Simulation,
@@ -100,6 +104,10 @@ pub struct VisualizationReading {
 #[derive(Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum VisualizationOutput {
+    ThresholdIndicator {
+        band: Option<usize>,
+        resolved_rgb: Option<[u8; 3]>,
+    },
     GradientMeter {
         normalized_bp: Option<u16>,
         lit_count: usize,
@@ -275,6 +283,9 @@ impl CompiledSetup {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
                 signal,
+                live_band: None,
+                preview_band: None,
+                band: None,
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -312,6 +323,7 @@ impl CompiledSetup {
         read: impl FnMut(FieldProvider, &str) -> Option<FieldBatch>,
     ) {
         self.readings.capture(metrics, read);
+        self.update_bands();
     }
 
     pub fn set_preview_samples(&mut self, mut lookup: impl FnMut(&str) -> Option<MetricSample>) {
@@ -321,6 +333,29 @@ impl CompiledSetup {
     /// Replace private preview inputs by signal ID before normalization.
     pub fn set_preview_readings(&mut self, lookup: impl FnMut(&str) -> Option<ReadingSample>) {
         self.readings.set_preview(lookup);
+        self.update_bands();
+    }
+
+    fn update_bands(&mut self) {
+        for layer in &mut self.layers {
+            let Renderer::ThresholdIndicator { threshold, .. } = &layer.definition.renderer else {
+                continue;
+            };
+            let (live, preview) = self
+                .readings
+                .samples(layer.signal.expect("compiled indicator"));
+            layer.live_band = live
+                .value_milli()
+                .and_then(|v| threshold.resolve(v, layer.live_band));
+            layer.preview_band = preview
+                .and_then(|s| s.value_milli())
+                .and_then(|v| threshold.resolve(v, layer.preview_band));
+            layer.band = if preview.is_some() {
+                layer.preview_band
+            } else {
+                layer.live_band
+            };
+        }
     }
 
     /// Sequence and receipt age shared by all fields in the captured batch.
@@ -345,6 +380,14 @@ impl CompiledSetup {
                     ReadingSample::Field(_) => (None, sample.value_milli().map(|v| v.get())),
                 };
                 let output = match &layer.definition.renderer {
+                    Renderer::ThresholdIndicator { threshold, .. } => {
+                        VisualizationOutput::ThresholdIndicator {
+                            band: layer.band,
+                            resolved_rgb: sample
+                                .value_milli()
+                                .and_then(|_| threshold.color(layer.band)),
+                        }
+                    }
                     Renderer::ColorScale { stops, .. } => {
                         let raw = sample.value_milli();
                         let range = stops.stops();
@@ -471,6 +514,7 @@ impl CompiledSetup {
             self.requirements.metrics,
             candidate.requirements.metrics,
         );
+        candidate.update_bands();
         *self = candidate;
     }
 
@@ -502,6 +546,7 @@ impl CompiledSetup {
             return;
         }
         self.readings.advance(now - self.conditions.observed_at());
+        self.update_bands();
         self.conditions.observe(snapshot, events, now);
         for layer in &mut self.layers {
             layer.variant_conditions.observe(snapshot, events, now);
@@ -648,7 +693,7 @@ impl CompiledSetup {
                 elapsed,
                 &mask,
                 layer.reading(&self.readings),
-                &layer.coordinates,
+                layer,
             );
             layer
                 .transition
@@ -780,7 +825,7 @@ impl CompiledSetup {
                                 elapsed,
                                 &mask,
                                 layer.reading(&self.readings),
-                                &layer.coordinates,
+                                layer,
                             )
                         }),
                     mask,
@@ -794,6 +839,11 @@ impl CompiledSetup {
 
 impl CompiledLayer {
     fn has_sample(&self, readings: &Readings) -> bool {
+        if let Renderer::ThresholdIndicator { threshold, .. } = &self.definition.renderer
+            && threshold.color(self.band).is_none()
+        {
+            return false;
+        }
         self.signal.is_none_or(|slot| readings.is_ready(slot))
     }
 
@@ -929,7 +979,7 @@ fn render_appearance(
     elapsed: Duration,
     mask: &KeyMask,
     reading: Option<SignalReading<'_>>,
-    coordinates: &[MatrixCoord],
+    layer: &CompiledLayer,
 ) -> Frame {
     let renderer = appearance.renderer;
     let brightness = appearance.brightness;
@@ -954,8 +1004,19 @@ fn render_appearance(
     match renderer {
         Renderer::GradientMeter { colors, .. } => reading
             .expect("compiled meter")
-            .meter(coordinates)
+            .meter(&layer.coordinates)
             .frame(colors, ctx.brightness),
+        Renderer::ThresholdIndicator { threshold, .. } => {
+            let mut frame = Frame::transparent();
+            if let Some([r, g, b]) = threshold.color(layer.band) {
+                let color = Color::new(r, g, b).scale(ctx.brightness);
+                for key in ctx.layout.keys().iter().filter(|k| mask.contains(k)) {
+                    frame.set_coord(key.coord, color);
+                    frame.set_alpha_coord(key.coord, 255);
+                }
+            }
+            frame
+        }
         Renderer::ColorScale { stops, .. } => stops.render(
             reading.expect("compiled color scale").sample,
             ctx.layout,

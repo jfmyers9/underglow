@@ -28,6 +28,7 @@ pub mod setup_edits;
 pub mod setup_library;
 pub mod setup_sharing;
 pub mod source_capabilities;
+pub mod threshold;
 #[cfg(test)]
 extern crate self as underglow;
 #[cfg(test)]

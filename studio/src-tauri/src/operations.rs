@@ -69,7 +69,10 @@ pub fn lighting(dir: &Path, action: Action) -> Result<(), String> {
     Ok(())
 }
 
-fn check_scale_support(info: &control::StudioInfo, version: u32) -> Result<(), String> {
+fn check_visualization_support(info: &control::StudioInfo, version: u32) -> Result<(), String> {
+    if version == underglow::setup::THRESHOLD_SCHEMA_VERSION && !info.supports_threshold() {
+        return Err("Update the engine to use threshold indicators. Lighting is unchanged.".into());
+    }
     if version == underglow::setup::COLOR_SCALE_SCHEMA_VERSION && !info.supports_color_scale() {
         return Err("Update the engine to use color scales. Lighting is unchanged.".into());
     }
@@ -77,12 +80,12 @@ fn check_scale_support(info: &control::StudioInfo, version: u32) -> Result<(), S
 }
 
 pub fn resume(dir: &Path, expected: control::StudioBase, version: u32) -> Result<(), String> {
-    if version == underglow::setup::COLOR_SCALE_SCHEMA_VERSION {
+    if version >= underglow::setup::COLOR_SCALE_SCHEMA_VERSION {
         let info = control::discover(dir)
             .ok()
             .and_then(|reply| reply.studio)
-            .ok_or("Cannot verify color scale support. Lighting is unchanged.")?;
-        check_scale_support(&info, version)?;
+            .ok_or("Cannot verify visualization support. Lighting is unchanged.")?;
+        check_visualization_support(&info, version)?;
         if !info
             .features
             .iter()
@@ -118,7 +121,7 @@ pub fn save(
         .ok()
         .and_then(|reply| reply.studio)
         .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
-    check_scale_support(&info, doc.schema_version)?;
+    check_visualization_support(&info, doc.schema_version)?;
     if (doc.has_fields(underglow::meter::FieldProvider::Api)
         && !info.features.iter().any(|f| f == control::api::ACTIVATION))
         || !info.setup_versions.contains(&doc.schema_version)
@@ -312,6 +315,22 @@ mod tests {
         assert!(err.contains("Command sources changed"), "{err}");
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn threshold_requires_both_schema_and_feature_even_on_a_scale_capable_engine() {
+        let mut info: control::StudioInfo = serde_json::from_value(json!({
+            "generation":"test","setup_versions":[1,2,3,4,5,6],
+            "features":[control::COLOR_SCALE_FEATURE,control::THRESHOLD_FEATURE],
+            "library_revision":1
+        }))
+        .unwrap();
+        assert!(check_visualization_support(&info, 6).is_ok());
+        assert!(check_visualization_support(&info, 7).is_err());
+        info.setup_versions.push(7);
+        assert!(check_visualization_support(&info, 7).is_ok());
+        info.features.pop();
+        assert!(check_visualization_support(&info, 7).is_err());
     }
 
     #[test]

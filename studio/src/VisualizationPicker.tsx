@@ -12,15 +12,16 @@ export function UnitReview({from,to,layers,choose,cancel,disabled}:{
 }) {
   return <div className="shared unit-review">
     <p>Change {from || "unitless"} to {to || "unitless"} on {layers.map(l=>l.name).join(", ")}?
-      Values won’t be converted. Reset uses two colors at the new range limits.</p>
-    <button disabled={disabled} onClick={()=>choose("keep")}>Keep stop values</button>
-    <button disabled={disabled} onClick={()=>choose("reset")}>Reset stops to range</button>
+      Values won’t be converted. Reset uses the new range for color stops and thresholds.</p>
+    <button disabled={disabled} onClick={()=>choose("keep")}>Keep values</button>
+    <button disabled={disabled} onClick={()=>choose("reset")}>Reset to range</button>
     {cancel && <button className="link" onClick={cancel}>Cancel</button>}
   </div>;
 }
 
 export function linkSignal(signal:string, destination:Destination): Edit {
   switch(destination.kind) {
+    case "threshold-indicator": return {kind:"add-threshold",signal,target:destination.target};
     case "meter": return {kind:"add",signal,keys:destination.keys};
     case "color-scale": return {kind:"add-scale",signal,target:destination.target,temperature:destination.temperature,stops:destination.stops};
     case "bind": return {kind:"layer",id:destination.layer,change:{
@@ -42,33 +43,38 @@ type Props = {
 };
 
 export function VisualizationPicker({draft,keys,metric,preset,existing,bind,unit,temperature,disabled,submit}:Props) {
-  const [scale,chooseScale] = useState(false);
+  const [kind,choose] = useState<"meter"|"scale"|"indicator">("meter");
+  const scale = kind==="scale";
+  const indicator = kind==="indicator";
+  const [alertKey,chooseKey] = useState("Escape");
   const [usePreset,setPreset] = useState(true);
   const [meterKeys,chooseMeter] = useState(preset ?? (metric?defaults[metric]:"F1–F12"));
   const [scaleKeys,chooseTarget] = useState("Entire keyboard");
   if (bind) {
     const from = bind.visualization && signalUnit(draft,bind.visualization.signal);
-    if (bind.visualization?.kind==="color-scale" && from!=null && from!==unit) {
+    if (bind.visualization && bind.visualization.kind!=="gradient-meter" && from!=null && from!==unit) {
       return <UnitReview from={from} to={unit} layers={[bind]} disabled={disabled}
         choose={policy=>submit({kind:"bind",layer:bind.id,policy})}/>;
     }
     return <button className="primary" disabled={disabled}
       onClick={()=>submit({kind:"bind",layer:bind.id})}>Link to {bind.name}</button>;
   }
-  const single = !scale && metric==="battery.charging";
-  const choice = scale?scaleKeys:meterKeys;
+  const single = indicator || (!scale && metric==="battery.charging");
+  const choice = indicator?alertKey:scale?scaleKeys:meterKeys;
   const named = single ? (choice?[choice]:[]) : choice==="All named keys" ? keys.map(k=>k[0]) : presets[choice];
   const target:Target = choice==="Entire keyboard" ? {kind:"whole"} : {kind:"selection",keys:named};
   const shared = draft.layers.filter(l=>overlaps(target,l));
   return <div className="meter-target">
-    <div className="line"><b>Visualization</b><small>Example at 50%</small></div>
+    <div className="line"><b>Visualization</b><small>Choose a layer type</small></div>
     <div className="visualization-picker" role="group" aria-label="Visualization">
-      {[false,true].map(item=><button key={String(item)} aria-pressed={scale===item} onClick={()=>chooseScale(item)}>
-        <Example scale={item}/>
-        {item?"Color scale":"Gradient meter"}
-      </button>)}
+      <button aria-pressed={kind==="meter"} onClick={()=>choose("meter")}><Example scale={false}/>Gradient meter</button>
+      <button aria-pressed={scale} onClick={()=>choose("scale")}><Example scale/>Color scale</button>
+      <button aria-pressed={indicator} className="indicator-choice" onClick={()=>choose("indicator")}>
+        <span className="mini-keys" aria-hidden="true"><i/><i style={{background:"#ffaa00"}}/><i style={{background:"#ff2323"}}/></span>
+        Threshold indicator
+      </button>
     </div>
-    <p>{scale?"Every target key changes color together.":"More keys fill as the reading rises."}</p>
+    <p>{indicator?"Show an alert at or above each threshold. Below the first, the background stays visible.":scale?"Every target key changes color together.":"More keys fill as the reading rises."}</p>
     {scale && temperature && <label>Starting colors
       <select value={usePreset?"weather":"range"} onChange={e=>setPreset(e.target.value==="weather")}>
         <option value="weather">Temperature · 5 stops</option>
@@ -76,19 +82,19 @@ export function VisualizationPicker({draft,keys,metric,preset,existing,bind,unit
       </select>
     </label>}
     <label>{scale?"Scale target":single?"Indicator key":"Meter keys"}
-      <select value={choice} onChange={e=>(scale?chooseTarget:chooseMeter)(e.target.value)}>
+      <select value={choice} onChange={e=>(indicator?chooseKey:scale?chooseTarget:chooseMeter)(e.target.value)}>
         {single && <option value="">Choose a key…</option>}
         {scale && <option>Entire keyboard</option>}
         {(single ? keys.map(k=>k[0]) : [...Object.keys(presets),"All named keys"]).map(p=><option key={p}>{p}</option>)}
       </select>
     </label>
     {!!shared.length && <p className="shared">Overlaps {shared.map(l=>l.name).join(", ")}.
-      {scale?" The scale starts below existing layers.":" The meter starts above existing layers."}</p>}
+      {scale?" The scale starts below existing layers.":" The new layer starts above existing layers."}</p>}
     <div className="actions">
       {!existing && <button disabled={disabled} onClick={()=>submit({kind:"standalone"})}>Create signal</button>}
       <button className="primary" disabled={disabled || (target.kind==="selection" && !target.keys.length)}
-        onClick={()=>submit(scale?{kind:"color-scale",target,temperature:temperature && usePreset}:{kind:"meter",keys:named})}>
-        {scale?"Add color scale":"Add meter"}</button>
+        onClick={()=>submit(indicator?{kind:"threshold-indicator",target}:scale?{kind:"color-scale",target,temperature:temperature && usePreset}:{kind:"meter",keys:named})}>
+        {indicator?"Add indicator":scale?"Add color scale":"Add meter"}</button>
     </div>
     {!existing && <p>Adding a layer also creates its signal.</p>}
   </div>;

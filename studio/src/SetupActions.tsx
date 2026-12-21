@@ -8,7 +8,7 @@ import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
+  thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -58,7 +58,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const hasApi=draft.api_signals.length>0;
   const offline=draft.api_signals.some(s=>s.offline);
   const missingScale = draft.schema_version === 6 && !output?.colorScale;
-  const compatible = !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
+  const missingThreshold = draft.schema_version === 7 && !output?.thresholdIndicator;
+  const compatible = !missingThreshold && !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const [list,setList]=useState<List>();
   const [commands,setCommands]=useState<Commands>();
@@ -114,7 +115,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">{missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
+        {!compatible && <span className="action-hint">{missingThreshold ? "Update the engine to save threshold indicators" : missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
         {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
         <button className="primary" disabled={offline || !compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
@@ -131,14 +132,14 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {confirm && <Dialog title={confirm.action === "library" ? "Saved setups" :
       confirm.action === "resume" ? "Resume lighting?" : "Save setup"} close={close}>
       {!expired && confirm.action!=="library" && pending && <p role="status">{problem || "Checking sources…"}</p>}
-      {!expired && confirm.action!=="library" && draft.schema_version===6 && <div className="binding-review">
+      {!expired && confirm.action!=="library" && draft.schema_version>=6 && <div className="binding-review">
         <b>Enabled layers · top first</b>
         {draft.layers.filter(l=>l.enabled).map(layer=>{
           const id=layerSignal(layer);
           const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===id);
           return <section key={layer.id}>
             <strong>{layer.name}</strong>
-            <p>{!layer.visualization?"Read-only layer":layer.visualization.kind==="color-scale"?"Color scale":"Gradient meter"}
+            <p>{!layer.visualization?"Read-only layer":layer.visualization.kind==="threshold-indicator"?"Threshold indicator":layer.visualization.kind==="color-scale"?"Color scale":"Gradient meter"}
               {signal && " · "+signal.name}{layer.target && " · "+coverage(layer.target)}</p>
             {layer.target?.kind==="selection" && layer.target.keys.length>3 &&
               <details><summary>See keys</summary><p>{layer.target.keys.join(", ")}</p></details>}

@@ -49,9 +49,10 @@ onboard profiles.
 
 ## Priorities and acceptance
 
-**Proposed Phase 10.** Start with a whole-keyboard temperature color scale
-that reuses a saved weather connection. Keep meters available as overlays.
-See the [visualization design and implementation plan](studio-phase-10-design.md).
+**Phase 10.7.** A [disk alert on Escape](../studio/README.md#add-a-disk-alert-on-escape)
+can sit above the whole-keyboard Temperature wash and CPU meter. Next,
+try a battery-driven pulse on the arrows as described in the
+[visualization plan](studio-phase-10-design.md#remaining-phase-10-visualizations).
 
 ### 1. Make the system dashboard easy to try and run
 

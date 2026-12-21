@@ -388,3 +388,95 @@ fn unlinked_temperature_example_cannot_be_saved_even_as_a_copy() {
         json!(vec![[33, 151, 143]; 84])
     );
 }
+
+#[test]
+fn disk_alert_on_escape_over_weather_and_cpu_supports_simulation_undo_and_relink() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    let cpu = edit(
+        &mut editor,
+        json!({"kind":"create-signal","metric":"cpu.usage","name":"CPU",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"meter","keys":["F1","F2"]}}),
+    )
+    .unwrap();
+    edit(
+        &mut editor,
+        json!({"kind":"simulate","id":cpu["signals"][0]["id"],"value_bp":5000}),
+    )
+    .unwrap();
+    let before = frame(&mut editor, 255);
+    let view=edit(&mut editor,json!({"kind":"create-command-field","key":{"connection_id":"drive","field_id":"used"},
+        "settings":{"name":"Space used","unit":"%","min_milli":0,"max_milli":100000},
+        "destination":{"kind":"threshold-indicator","target":{"kind":"selection","keys":["Escape"]}}})).unwrap();
+    assert_eq!(view["schema_version"], 7);
+    assert_eq!(
+        view["layers"][0]["visualization"]["kind"],
+        "threshold-indicator"
+    );
+    assert_eq!(view["layers"][0]["target"]["keys"], json!(["Escape"]));
+    let signal = &view["command_signals"][0]["id"];
+    let change = |change: Value| json!({"kind":"layer","id":"threshold-1","change":change});
+    let saved = editor.draft.doc.clone();
+    assert_eq!(frame(&mut editor, 255)["rgb"], before["rgb"]);
+    for (n, color) in [
+        (79999, [47, 215, 203]),
+        (80000, [255, 170, 0]),
+        (90000, [255, 35, 35]),
+    ] {
+        edit(
+            &mut editor,
+            json!({"kind":"simulate-field","id":signal,"value_milli":n}),
+        )
+        .unwrap();
+        let next = frame(&mut editor, 255);
+        let mut expected = before["rgb"].clone();
+        expected[0] = json!(color);
+        assert_eq!(next["rgb"], expected);
+        assert_eq!(editor.draft.doc, saved);
+    }
+    let mut threshold = view["layers"][0]["visualization"]["threshold"].clone();
+    threshold["deadband_milli"] = json!(-1);
+    assert!(
+        edit(
+            &mut editor,
+            change(json!({"kind":"set-threshold","threshold":threshold}))
+        )
+        .is_err()
+    );
+    assert!(
+        edit(
+            &mut editor,
+            change(json!({"kind":"bind","signal":"temperature"}))
+        )
+        .is_err()
+    );
+    assert_eq!(editor.draft.doc, saved);
+    threshold["deadband_milli"] = json!(2000);
+    threshold["idle_color"] = json!([0, 0, 0]);
+    edit(
+        &mut editor,
+        change(json!({"kind":"set-threshold","threshold":threshold})),
+    )
+    .unwrap();
+    for (n, band) in [(89000, json!(1)), (77999, Value::Null)] {
+        edit(
+            &mut editor,
+            json!({"kind":"simulate-field","id":signal,"value_milli":n}),
+        )
+        .unwrap();
+        assert_eq!(
+            frame(&mut editor, 255)["visualizations"]["threshold-1"]["band"],
+            band
+        );
+    }
+    assert_eq!(frame(&mut editor, 255)["rgb"][0], json!([0, 0, 0]));
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, saved);
+    let removed = edit(&mut editor, change(json!({"kind":"remove"}))).unwrap();
+    assert_eq!(removed["schema_version"], 6);
+    let added=edit(&mut editor,json!({"kind":"add-threshold","signal":signal,"target":{"kind":"selection","keys":["Escape"]}})).unwrap();
+    assert_eq!(
+        added["layers"][0]["visualization"],
+        view["layers"][0]["visualization"]
+    );
+}

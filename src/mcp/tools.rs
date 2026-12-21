@@ -295,6 +295,26 @@ impl Session {
         if !scales.is_empty() {
             result["read_only_color_scales"] = json!(scales);
         }
+        let indicators: Vec<_> = document
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let Renderer::ThresholdIndicator {
+                    signal_id,
+                    threshold,
+                } = &layer.renderer
+                else {
+                    return None;
+                };
+                Some(
+                    json!({"layer_id":layer.id,"name":layer.name,"enabled":layer.enabled,
+                        "signal_id":signal_id,"threshold":threshold,"target":layer.target}),
+                )
+            })
+            .collect();
+        if !indicators.is_empty() {
+            result["read_only_threshold_indicators"] = json!(indicators);
+        }
         Ok(result)
     }
 
