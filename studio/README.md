@@ -132,7 +132,7 @@ at up to 30 fps while the editor is visible.
    draft leaves physical output unchanged. To run a different saved setup,
    choose **Select setup** and confirm. If another client changes the
    selection or library, reload the active setup or save a new copy.
-3. For an 80HE ANSI, [build the RGB SDK](../README.md#1-build-the-rgb-sdk)
+3. For an 80HE ANSI, [build the RGB SDK](../docs/hardware.md#build-the-rgb-sdk)
    or set `WOOTING_RGB_SDK_PATH` before launching the engine. With a clean,
    selected setup, clear all simulations, choose **Resume lighting** and confirm the
    name and engine brightness. The preview brightness slider stays local.
@@ -210,8 +210,8 @@ To build a matched package, work from the repository root on the target OS
 with Python 3.11+, Node 22.12+ and a current stable Rust toolchain.
 Initialize the pinned submodule with `git submodule update --init`. Supply
 trusted native builds of the pinned RGB SDK and Analog SDK v0.9.1 for the
-target architecture. See the [SDK build](../README.md#1-build-the-rgb-sdk)
-and [Analog SDK](../README.md#first-toy-pressure-driven-ripples) instructions.
+target architecture. See the [SDK build](../docs/hardware.md#build-the-rgb-sdk)
+and [Analog SDK](../docs/hardware.md#analog-sdk-for-ripples) instructions.
 
 On macOS install Xcode command line tools and the Homebrew hidapi and libusb
 dependencies. Use the original SDK inputs, before relocation. The output is
