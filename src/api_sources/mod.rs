@@ -1,6 +1,8 @@
 //! Engine-owned public HTTPS sources. The webview never receives a network client.
 mod fields;
+mod live;
 mod studio;
+pub(crate) use live::Live;
 pub(crate) use studio::{Builder, simulation};
 mod harness;
 mod scheduler;

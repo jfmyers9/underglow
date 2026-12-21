@@ -120,6 +120,14 @@ fn approved_address(answers: impl Iterator<Item = SocketAddr>) -> Result<SocketA
 }
 
 pub trait ApiTransport: Send + Sync {
+    fn publication(
+        &self,
+        source: &store::Source,
+        cancel: &AtomicBool,
+    ) -> Result<fields::Publication> {
+        self.fetch(&source.request, cancel)?
+            .extract(source, SystemTime::now())
+    }
     fn fetch(&self, request: &Request, cancel: &AtomicBool) -> Result<Document>;
 }
 pub struct Https {
@@ -167,6 +175,20 @@ impl From<io::Error> for Error {
 }
 
 impl ApiTransport for Https {
+    fn publication(
+        &self,
+        source: &store::Source,
+        cancel: &AtomicBool,
+    ) -> Result<fields::Publication> {
+        // Pin approval and pacing to the exact revision this job was given.
+        let live = Self {
+            dir: self.dir.clone(),
+            live: Some(source.clone()),
+        };
+        live.fetch(&source.request, cancel)?
+            .extract(source, SystemTime::now())
+    }
+
     fn fetch(&self, request: &Request, cancel: &AtomicBool) -> Result<Document> {
         if cfg!(test) || crate::sdk::hardware_disabled() || std::env::var_os("CI").is_some() {
             return Err(Error::Disabled);

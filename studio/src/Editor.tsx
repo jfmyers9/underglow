@@ -5,8 +5,10 @@ import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
 import { Sources } from "./Sources";
-import { SignalPreview } from "./SignalPreview";
-import { display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { fieldTokens } from "./liveSamples";
+import { type ApiSignal } from "./draft";
+import { FieldPreview, SignalPreview } from "./SignalPreview";
+import { fieldDemand,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
@@ -21,15 +23,23 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const layer = draft?.layers.find(l => l.id === selected);
   const meter = layer?.meter;
   const signal = draft?.signals.find(s => s.id === meter?.signal);
+  const field=draft?.api_signals.find(s=>s.id===meter?.signal);
+  const [inspect,focus]=useState<string>();
+  const fields=output?.apiReadings ? fieldDemand(draft,modal==="sources"?inspect:undefined):[];
   const supported = output?.liveMetrics ?? [];
   const requested = metrics.filter(m => supported.includes(m) &&
     needsReading(draft, m, signal?.id, modal === "sources" || (modal === "new" && m !== "battery.charging")));
-  const samples = useLiveSamples(visible ? generation : null, !!output?.batch, requested);
+  // Keep enabled meters ahead of optional Sources panel readings at the protocol limit.
+  const priority=(m:Metric)=>needsReading(draft,m,undefined,false)?2:
+    Number(needsReading(draft,m,signal?.id,false));
+  const demand=requested.sort((a,b)=>priority(b)-priority(a)).slice(0,16-fields.length);
+  const {samples,fields:readings} = useLiveSamples(visible ? generation : null, !!output?.batch, demand, fields);
+  const apiSample=(s:ApiSignal)=>apiReading(s,readings,engine,!!output?.apiReadings,!!output?.apiFixtures);
   const sample = (metric: Metric) => sourceReading(metric, engine, supported, samples);
   const overrides = Object.keys(draft?.overrides ?? {});
   const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
     samples, brightness,
-    JSON.stringify([generation, documentRevision, overrides]));
+    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings));
   const reading = frame?.meters[selected];
   const close = () => setModal(null);
   function sources(initial?: string, bind = false) {
@@ -103,9 +113,19 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               <path d="M1 12h5l3-8 5 16 3-8h6"/></svg>
             <span>{s.name}<small>{detail}</small></span></button>;
         })}
-        {!draft.signals.length && <p>Choose a source to create a signal.</p>}
+        {draft.api_signals.map(s=>{
+          const sim=override(draft,s.id);
+          const current=apiSample(s);
+          return <button className="signal-row" key={s.id} data-simulated={sim!==undefined}
+            title={nativeBounds(s)} onClick={()=>sources(s.id)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18q8-9 0-18"/></svg>
+            <span>{s.name}<small>{sim!==undefined?"Simulated · "+nativeValue(sim,s.unit):
+              current.value!==null?(output?.apiFixtures?"Example · ":"Live · ")+nativeValue(current.value,s.unit):"API · "+nativeBounds(s)}</small></span>
+          </button>;
+        })}
+        {!draft.signals.length && !draft.api_signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
-        <p className="privacy">Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard.</p>
+        <p className="privacy">{draft.api_signals.length?"API signals work in this preview. Source settings are saved, but API setups can’t be saved or sent to the keyboard yet.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
       </aside>
       <div className="canvas">
         {warning && <p className="context" role="status">{warning}</p>}
@@ -127,6 +147,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
+        {field && meter && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
+          normalized={reading?.normalized} keys={meter.keys.length}/>}
         {signal && meter && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
           <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>
             <b>{reading?.normalized == null ? "—" : reading.normalized / 100 + "%"}</b>
@@ -140,9 +162,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           <output>{brightness} / 255</output></div>
       </div>
       {layer && meter ? <Inspector key={formEpoch + ":" + layer.id} draft={draft} layer={layer} edit={edit}
-        sources={bind => sources(bind ? undefined : signal?.id, bind)}/>
+        sources={bind => sources(bind ? undefined : meter.signal, bind)}/>
         : <aside className="inspector"><div className="block">
-            <b>System readings</b><p>Create a reusable signal or add a meter to your keyboard.</p>
+            <b>Signal sources</b><p>Choose a system reading or web API field to create a reusable signal.</p>
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
@@ -173,7 +195,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources key={generation} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "sources" && <Sources key={generation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

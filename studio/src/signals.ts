@@ -73,3 +73,53 @@ export function idleBatteryLayers(draft: Draft, samples: Samples) {
     return [{ name: layer.name, metric: signal.metric }];
   });
 }
+
+import type { ApiSignal, FieldSettings } from "./draft";
+import type { FieldKey, FieldReading } from "./liveSamples";
+
+// Parse decimal text one part at a time, including negative fractions.
+// Editor and protocol use the same exact integer thousandths as the renderer.
+export function parseMilli(text:string) {
+  const match=/^([+-]?)(\d+)(?:\.(\d{0,3}))?$/.exec(text.trim().replace(/^−/,"-").replace(/^([+-]?)\.(?=\d)/,(_,sign)=>sign+"0."));
+  if(!match) return;
+  const value=Number(match[2])*1000+Number((match[3]??"").padEnd(3,"0"));
+  if(value<=1_000_000_000_000) return match[1]==="-" && value ? -value:value;
+}
+export function nativeRange(values:string[]) {
+  const [min_milli,max_milli]=values.map(parseMilli);
+  if(min_milli!==undefined && max_milli!==undefined && min_milli<max_milli) return {min_milli,max_milli};
+}
+export function nativeValue(milli:number|null|undefined,unit:string) {
+  return milli==null?"—":String(milli/1000)+(unit ? (unit==="%"?"":" ")+unit:"");
+}
+export function nativeBounds(s:FieldSettings) {
+  return s.min_milli/1000+" to "+nativeValue(s.max_milli,s.unit);
+}
+export function firstKey(s:FieldSettings,n:number) {
+  return s.min_milli+Math.ceil((s.max_milli-s.min_milli)/n);
+}
+
+export function fieldDemand(draft:Draft|undefined, focused?:string):FieldKey[] {
+  const unique=new Map<string,FieldKey>();
+  for(const s of draft?.api_signals??[]){
+    if(!draft || override(draft,s.id)!==undefined) continue;
+    if(focused===s.id || draft.layers.some(l=>l.enabled && l.meter?.signal===s.id))
+      unique.set(JSON.stringify([s.key.connection_id,s.key.field_id]),s.key);
+  }
+  return [...unique.values()];
+}
+
+export function apiReading(signal:ApiSignal,fields:FieldReading[],engine:string,enabled:boolean,fixture:boolean) {
+  const f=fields.find(f=>f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id);
+  const reason:Record<string,string>={
+    missing:"Needs connection", disabled:"Updates off · Enable in Sources", units:"Units changed · Retest source",
+    field:"Field unavailable · Retest source", retrying:"Request failed · Retrying", store:"Source store unavailable",
+    cooldown:"Waiting for request cooldown", failed:"Request failed · Check source",
+  };
+  const status=engine!=="connected"?"Engine offline":!enabled?"Update the engine":!f?"Waiting for a reading…":
+    f.health==="ready"?(fixture?"Example":"Live")+" · "+Math.floor((f.age_ms??0)/1000)+" s ago"+(f.reason==="retrying"?" · Retrying":""):
+    f.reason && reason[f.reason]?reason[f.reason]:f.health==="warming"?"Measuring…":
+    f.health==="disconnected"?"Connection lost · Retrying":"Waiting for fresh data…";
+  return {status,value:enabled && engine==="connected" && f?.health==="ready"?f.value_milli:null};
+}
+export type ApiReading=ReturnType<typeof apiReading>;

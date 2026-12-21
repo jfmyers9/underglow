@@ -15,7 +15,7 @@ export type Source = {
 export type List = {
   store_revision: string; library_revision: string; sources: Source[]; saved: string | null;
 };
-export type Details = {form: Form; fields: Field[]; revision: string};
+export type Details = {form: Form; fields: (Field & {id:string})[]; revision: string};
 export type Page = {kind: "pending"} | {
   kind: "page"; nodes: Node[]; more: boolean; truncated: boolean; elapsed_ms: number;
 };

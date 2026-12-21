@@ -32,6 +32,33 @@
   };
   try {
     await see(".connection.connected");
+    async function blank() {
+      await click("New setup");
+      (await see(".starters .starter:last-child")).click();
+      await see(".empty");
+    }
+    const source = async name => {
+      await click("Sources");
+      const button=await wait(name,()=>Array.from(document.querySelectorAll(".source-list button"))
+        .find(b=>b.textContent.startsWith(name)));
+      button.click();
+      await see(".api-value");
+    };
+    const choose = async label => {
+      const row=await wait(label,()=>Array.from(document.querySelectorAll(".api-value"))
+        .find(r=>r.textContent.startsWith(label)));
+      row.querySelector("button").click();
+      await see(".native-fields");
+    };
+    const check = async (value,count) => {
+      await wait("reading "+value,()=>document.querySelector(".field-monitor output")?.textContent===value);
+      await wait("key fill "+count,()=>document.querySelector(".stage .count")?.textContent.startsWith(count+" keys filled"));
+    };
+    const pixels=async keys=>wait("keyboard "+keys.join(","),()=>{
+      const lit=Array.from(document.querySelectorAll(".cap.lit[data-key]"),cap=>cap.dataset.key);
+      return lit.length===keys.length && keys.every(k=>lit.includes(k));
+    });
+    await blank();
     await click("Sources");
     await click("+ Add web API");
     await see(".api-demo");
@@ -49,6 +76,29 @@
     await click("Enable live updates");
     await click("Allow live updates");
     await see(".api-status[data-on=true]");
+    await choose("Temperature");
+    await click("Add meter");
+    await check("4.8 °C","4 / 12");
+    const temperature=["f1","f2","f3","f4"];
+    await pixels(temperature);
+    await source("Berlin weather");
+    await choose("Humidity");
+    await click("Add meter");
+    await check("95%","9 / 10");
+    const humid=temperature.concat([..."123456789"]);
+    await pixels(humid);
+    await source("Berlin weather");
+    await choose("Precipitation");
+    await click("Add meter");
+    await check("0 mm","0 / 4");
+    await click("Simulate");
+    await click("Try 1 mm");
+    await check("1 mm","2 / 4");
+    await pixels([...humid,"arrowup","arrowleft"]);
+    await click("Return all to Live");
+    await check("0 mm","0 / 4");
+    await blank();
+    await source("Berlin weather");
     await click("Disable live updates");
     await see(".api-status[data-on=false]");
     await click("Delete source");
@@ -65,6 +115,26 @@
     await click("Review 1 field →");
     await wait("signed sample", () => document.querySelector(".api-value output")?.textContent.includes("-3.501"));
     await click("Save source");
+    await see(".api-status[data-on=false]");
+    await click("Enable live updates");
+    await click("Allow live updates");
+    await see(".api-status[data-on=true]");
+    await choose("sensors");
+    await type('.native-fields [aria-label="Minimum"]',"-5");
+    await type('.native-fields [aria-label="Maximum"]',"0");
+    await type('.native-fields [aria-label="Display unit"]',"m/s");
+    await click("Add meter");
+    await check("-3.501 m/s","3 / 12");
+    const min=document.querySelector('.inspector [aria-label="Minimum"]');
+    min.focus();
+    await type('.inspector [aria-label="Minimum"]',"-7.002");
+    min.blur();
+    await check("-3.501 m/s","6 / 12");
+    await click("↶ Undo");
+    await check("-3.501 m/s","3 / 12");
+    await blank();
+    await source("Wind sensor");
+    await click("Disable live updates");
     await see(".api-status[data-on=false]");
     await click("Delete source");
     await click("Delete permanently");

@@ -66,3 +66,53 @@ export function SignalPreview({ draft, signal, sample, edit, generation, childre
     {children}
   </div>;
 }
+
+import type { ApiSignal } from "./draft";
+import {firstKey,nativeValue,nativeBounds,parseMilli,type ApiReading} from "./signals";
+
+export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
+  draft:Draft;signal:ApiSignal;sample:ApiReading;edit:(edit:Edit)=>void;normalized?:number|null; keys?:number;
+}) {
+  const simulated=override(draft,signal.id);
+  const live=simulated===undefined;
+  const raw=simulated??sample.value;
+  const {min_milli:min,max_milli:max,unit}=signal;
+  const show=(n:number|null)=>nativeValue(n,unit);
+  const set=(value_milli:number|null)=>edit({kind:"simulate-field",id:signal.id,value_milli});
+  const [typed,type]=useState<string>();
+  useEffect(()=>{if(live)type(undefined);},[live]);
+  const parsed=typed===undefined?undefined:parseMilli(typed);
+  function apply(){
+    if(parsed!==undefined){set(parsed);type(undefined);}
+  }
+  return <div className="monitor field-monitor" data-simulated={!live}>
+    <div className="line"><div><b>{signal.name}</b><small>Web API</small></div>
+      <div className="modes" role="group" aria-label={signal.name+" input"}>
+        <button aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>Live</button>
+        <button aria-pressed={!live} onClick={()=>live && set(sample.value??Math.round((min+max)/2))}>Simulate</button>
+      </div>
+    </div>
+    <div className="measure">
+      <div><output aria-label={signal.name}>{show(raw)}</output>
+        <p>{live?sample.status:"Simulated · preview only"}</p></div>
+      {live ? <div className="source-reading"><div><i style={{width:raw==null?0:Math.min(100,Math.max(0,(raw-min)*100/(max-min)))+"%"}}/></div></div> :
+        <div className="simulation">
+          <input type="range" aria-label={"Simulated "+signal.name} min={min} max={max} step="1" value={Math.max(min,Math.min(max,simulated))}
+            aria-valuetext={show(simulated)} onChange={e=>{type(undefined);set(e.currentTarget.valueAsNumber);}}/>
+          <div className="shortcuts">
+            <input aria-label="Simulation value" value={typed??String(simulated/1000)} aria-invalid={typed!==undefined && parsed===undefined}
+              onChange={e=>type(e.target.value)} onBlur={apply}
+              onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();if(e.key==="Escape")type(undefined);}}/>
+            {Array.from(new Set([min,Math.round((min+max)/2),max])).map(n=>
+              <button key={n} onClick={()=>{type(undefined);set(n);}}>{unit==="mm" && n===1000?"Try 1 mm":show(n)}</button>)}
+          </div>
+          {typed!==undefined && parsed===undefined && <p className="invalid">Enter a number with up to three decimals.</p>}
+        </div>}
+    </div>
+    {keys && <>
+      <div className="line scaled"><span>Normalized · {nativeBounds(signal)}</span>
+        <b>{normalized==null?"—":normalized/100+"%"}</b></div>
+      <p>First key at {show(firstKey(signal,keys))}{raw!==null && (raw<min || raw>max)?" · Outside range, fill clamped":""}</p>
+    </>}
+  </div>;
+}

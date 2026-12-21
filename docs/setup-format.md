@@ -106,9 +106,10 @@ strictly smaller. Units are labels of up to 32 UTF-8 bytes. An empty label
 is valid. A field can drive different signals with different bounds.
 The setup contains no endpoint, query, JSON path, approval or readings.
 
-The Phase 8.2 [development harness](api-sources.md) can resolve v4 fields.
-The current Studio editor advertises versions 1–3. The engine keeps setups
-with enabled API meters paused until source-aware activation is available.
+The [Studio preview and development harness](api-sources.md) can resolve
+v4 fields. Studio uses v4 in memory for API drafts. The engine advertises
+versions 1–3 for Studio setup saves and keeps setups with enabled API
+meters paused until source-aware activation is available.
 The v1 sharing restriction still applies.
 
 ### Live readings

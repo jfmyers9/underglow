@@ -132,10 +132,7 @@ pub fn run(opts: Options, stop: &AtomicBool) -> std::result::Result<(), AppError
         Some(path) => Arc::new(Fixture(read(&path, BODY_LIMIT)?)),
         None => Arc::new(Https {
             dir: dir.clone(),
-            live: match &opts.action {
-                Watch { id, .. } => Some(store.get(id)?.clone()),
-                _ => None,
-            },
+            live: None,
         }),
     };
     match opts.action {

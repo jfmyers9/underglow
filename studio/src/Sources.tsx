@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ApiBuilder } from "./ApiBuilder";
 import { ApiSourceDetail } from "./ApiSourceDetail";
-import { count, type Form, type List } from "./apiSources";
+import { count, friendly, partName, pathName, type Details, type Form, type List, type Source } from "./apiSources";
 import { Dialog } from "./Dialog";
-import type { Draft, Edit, Key, Layer, Signal } from "./draft";
-import { fieldKey, RangeFields, SignalFields } from "./Inspector";
-import { SignalPreview } from "./SignalPreview";
-import { display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
+import type { ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
+import { NativeFields, EditApiSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
+import { FieldPreview, SignalPreview } from "./SignalPreview";
+import { nativeBounds, type ApiReading, display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
 
 const descriptions: Record<Metric, string> = {
   "cpu.usage": "Overall processor use across all cores.",
@@ -27,6 +27,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
+  focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
   api:boolean; fixtures:boolean; weather?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
   initial?: string; bind?: Layer; sample: (metric: Metric) => SourceReading;
@@ -37,7 +38,9 @@ export function Sources(props: Props) {
   const { draft, initial, sample, close } = props;
   const [id, select] = useState(initial);
   const [metric, choose] = useState<Metric>("cpu.usage");
-  const [page, open] = useState<string | undefined>(props.weather ? "new" : undefined);
+  const [chosen,pick]=useState<Details["fields"][number]>();
+  function open(next?:string){pick(undefined);setPage(next);}
+  const [page, setPage] = useState<string | undefined>(props.weather ? "new" : undefined);
   const [copy, setCopy] = useState<Form>();
   const [list, setList] = useState<List>();
   const [problem, report] = useState("");
@@ -58,13 +61,16 @@ export function Sources(props: Props) {
   function create(form?:Form) { setCopy(form); open("new"); }
   const signal = draft.signals.find(s => s.id === id);
   const active = signal?.metric ?? metric;
+  const field=draft.api_signals.find(s=>s.id===id);
+  const total=draft.signals.length+draft.api_signals.length;
+  useEffect(()=>{props.focus(page?undefined:field?.id);return ()=>props.focus(undefined);},[field?.id,page,props.focus]);
   return <Dialog title="Sources" close={close}>
     <div className="sources" data-api={!!page}>
       <div className="source-list">
         <div className="label">System readings</div>
         {metrics.map(m => {
           const reading = sample(m);
-          return <button key={m} aria-pressed={!page && !signal && metric === m} title={descriptions[m]}
+          return <button key={m} aria-pressed={!page && !signal && !field && metric === m} title={descriptions[m]}
             onClick={() => {open(undefined); select(undefined); choose(m);}}>
             <span>{labels[m]}<small>{reading.status}</small></span>
             <output>{display(m, reading.value)}</output>
@@ -78,8 +84,8 @@ export function Sources(props: Props) {
           </button>)}
           {problem && <p className="invalid" role="alert">{problem} <button className="link" onClick={()=>refresh(n=>n+1)}>Retry</button></p>}
         </> : <p>{generation?"Update the engine to connect web APIs.":"Connect to the engine to add a web API."}</p>}
-        <div className="label">Your signals · {draft.signals.length}</div>
-        {!draft.signals.length && <p>Choose a reading above to create your first signal.</p>}
+        <div className="label">Your signals · {total}</div>
+        {!total && <p>Choose a reading above to create your first signal.</p>}
         {draft.signals.map(s => {
           const bp = override(draft, s.id);
           return <button key={s.id} aria-pressed={!page && signal?.id === s.id} onClick={() => {open(undefined);select(s.id);}}>
@@ -87,14 +93,22 @@ export function Sources(props: Props) {
             {bp !== undefined && <em>Simulated</em>}
           </button>;
         })}
+        {draft.api_signals.map(s=><button key={s.id} aria-pressed={!page && field?.id===s.id}
+          onClick={()=>{open();select(s.id);}}><span>{s.name}<small>API · {nativeBounds(s)}</small></span>
+          {override(draft,s.id)!==undefined && <em>Simulated</em>}</button>)}
         {!!Object.keys(draft.overrides).length && <button className="link restore" onClick={() => props.edit({kind:"all-live"})}>Return all to Live</button>}
       </div>
       {page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
-        source ? <ApiSourceDetail key={source.id+source.revision+reload} generation={generation} list={list} source={source}
+        source && chosen ? <FieldDetail key={chosen.id} {...props} selected={chosen} source={source}
+          back={()=>pick(undefined)} select={id=>{open();select(id);}}/> :
+        source ? <ApiSourceDetail inDraft={draft.api_signals.filter(s=>s.key.connection_id===source.id).length}
+          choose={props.apiReadings?pick:undefined} key={source.id+source.revision+reload} generation={generation} list={list} source={source}
           duplicate={create} refresh={()=>refresh(n=>n+1)}
           update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
         <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
           refresh={()=>refresh(n=>n+1)} saved={next=>{setList(next);open(next.saved??undefined);}}/>) :
+      field ? <FieldDetail key={field.id} {...props} signal={field} select={select}
+        source={list?.sources.find(s=>s.id===field.key.connection_id)} back={()=>open(field.key.connection_id)}/> :
       <SourceDetail key={signal?.id ?? "new " + active} {...props}
         metric={active} signal={signal} select={select}/>}
     </div>
@@ -111,7 +125,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
   const linked = draft.layers.filter(l => signal && l.meter?.signal === signal.id);
   const charging = metric === "battery.charging";
   const bounds = charging ? {min_bp:0, max_bp:10000} : range(fields);
-  const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length < 16);
+  const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length < 16);
   async function submit(target?: string[]) {
     if (pending || !valid || (!signal && !bounds)) return;
     let action: Edit;
@@ -149,7 +163,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
       <label>Signal name<input aria-label="Signal name" value={name} maxLength={128} onChange={e => setName(e.target.value)}/></label>
       {charging ? <p>Charging has a fixed on/off range.</p> :
         <RangeFields fields={fields} initial={["0","100"]} update={change}/>}
-      {draft.signals.length >= 16 && <p className="invalid">This setup already has 16 signals. Reuse one or delete an unused signal.</p>}
+      {draft.signals.length+draft.api_signals.length >= 16 && <p className="invalid">This setup already has 16 signals. Reuse one or delete an unused signal.</p>}
     </>}
     {metric.startsWith("battery.") && sample(metric).value === null &&
       <p className="shared">{sample(metric).status}. You can still simulate this signal.</p>}
@@ -169,10 +183,10 @@ function SignalReading({ metric, sample }: { metric: Metric; sample: SourceReadi
   </div>;
 }
 
-function MeterTarget({ draft, keys, metric, existing, disabled, submit }: {
-  draft: Draft; keys: Key[]; metric: Metric; existing: boolean; disabled: boolean; submit: (keys?: string[]) => void;
+function MeterTarget({ draft, keys, metric, existing, disabled, submit, preset }: {
+  draft: Draft; keys: Key[]; metric?: Metric; preset?:string; existing: boolean; disabled: boolean; submit: (keys?: string[]) => void;
 }) {
-  const [choice, setChoice] = useState(defaults[metric]);
+  const [choice, setChoice] = useState(preset??(metric?defaults[metric]:"F1–F12"));
   const single = metric === "battery.charging";
   const target = single ? choice ? [choice] : [] : presets[choice];
   const overlaps = draft.layers.filter(l => l.enabled && l.meter?.keys.some(k =>
@@ -190,5 +204,65 @@ function MeterTarget({ draft, keys, metric, existing, disabled, submit }: {
       <button className="primary" disabled={disabled || !target.length} onClick={() => submit(target)}>Add meter</button>
     </div>
     {!existing && <p>Add meter creates the signal and a linked layer together.</p>}
+  </div>;
+}
+
+type Saved = Details["fields"][number];
+function suggest(field:Saved,source:Source) {
+  const label=source.weather?friendly(field):undefined;
+  const last=field.path.at(-1);
+  const unit=field.unit??"";
+  const name=label || (last && partName(last)) || source.name;
+  const [min,max,preset]:[number,number,string]=label==="Temperature" ?
+    (unit==="°F"?[14,86,"F1–F12"]:[-10,30,"F1–F12"]):
+    label==="Humidity"?[0,100,"Number row"]:label==="Precipitation"?[0,unit==="inch"?0.08:2,"Arrows"]:[0,100,"F1–F12"];
+  return {settings:{name,unit,min_milli:min*1000,max_milli:max*1000},preset};
+}
+
+function FieldDetail(props:Props & {source?:Source;selected?:Saved;signal?:ApiSignal;back:()=>void;select:(id?:string)=>void}){
+  const {draft,source,selected,signal,keys,bind,close,edit,back,select,error,apiSample}=props;
+  const suggestion=selected && source?suggest(selected,source):undefined;
+  const [settings,update]=useState<FieldSettings|undefined>(suggestion?.settings);
+  const [pending,wait]=useState(false);
+  const [valid,validate]=useState(true);
+  const linked=signal?draft.layers.filter(l=>l.meter?.signal===signal.id):[];
+  const full=!signal && draft.signals.length+draft.api_signals.length>=16;
+  const disabled=pending || full || !valid || (!signal && !settings);
+  async function submit(target?:string[]) {
+    if(disabled)return;
+    let action:Edit;
+    if(signal && bind)action={kind:"meter",id:bind.id,change:{kind:"bind",signal:signal.id}};
+    else if(signal && target)action={kind:"add",signal:signal.id,keys:target};
+    else if(source && selected && settings)action={kind:"create-field",key:{connection_id:source.id,field_id:selected.id},settings,
+      destination:bind?{kind:"bind",layer:bind.id}:target?{kind:"meter",keys:target}:{kind:"standalone"}};
+    else return;
+    wait(true);
+    const next=await edit(action);
+    wait(false);
+    if(!next)return;
+    if(target || bind)close();
+    else select(next.api_signals.at(-1)?.id);
+  }
+  return <div className="source-detail">
+    <div className="line">
+      <h2>{signal?"Edit API signal":"New API signal"}</h2>
+      {source && <button className="link" onClick={back}>← {source.name}</button>}
+    </div>
+    {selected && <p>{pathName(selected.path)}{selected.unit && " · "+selected.unit}</p>}
+    {source && !source.enabled && <p className="shared">Updates are off. You can simulate this signal or <button
+      className="link" onClick={back}>review source permissions</button>.</p>}
+    {signal ? <>
+      <EditApiSignal signal={signal} draft={draft} edit={edit} change={validate}/>
+      <FieldPreview signal={signal} draft={draft} sample={apiSample(signal)} edit={edit}/>
+      {!linked.length?<button className="link remove" onClick={async()=>{
+        if(await edit({kind:"delete-signal",id:signal.id}))select(undefined);
+      }}>Delete signal</button>:<p>Linked to {linked.map(l=>l.name).join(", ")}</p>}
+    </> : suggestion && <NativeFields initial={suggestion.settings} change={update}/>}
+    {full && <p className="invalid">This draft already has 16 signals. Remove an unused signal to continue.</p>}
+    {error && <p className="invalid" role="alert">{error}</p>}
+    {bind?<><p>Replace the signal on {bind.name} and keep its keys and gradient?</p>
+      <button className="primary" disabled={disabled} onClick={()=>submit()}>Link to {bind.name}</button></>:
+      <MeterTarget draft={draft} keys={keys} preset={suggestion?.preset} existing={!!signal} disabled={disabled} submit={submit}/>}
+    <p>Preview only. The source stays saved. API signals and meters last for this draft.</p>
   </div>;
 }

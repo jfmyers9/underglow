@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 use underglow::meter::FieldBatch;
 
@@ -209,6 +209,11 @@ impl Scheduler {
             },
         );
     }
+    pub(super) fn retain(&mut self, store: &store::Store) {
+        self.entries
+            .retain(|id, e| store.get(id).is_ok_and(|s| s.approved() && s == &e.source));
+    }
+
     pub fn read(&mut self, id: &str, now: Instant) -> Option<FieldBatch> {
         let entry = self.entries.get_mut(id)?;
         if now.saturating_duration_since(self.last_tick) > Duration::from_secs(30) {
@@ -222,6 +227,10 @@ impl Scheduler {
         batch.age = now.saturating_duration_since(*at);
         Some(batch)
     }
+    pub(super) fn sequence(&self, id: &str) -> u64 {
+        self.entries.get(id).map_or(0, |entry| entry.sequence)
+    }
+
     pub fn error(&self, id: &str) -> Option<Error> {
         self.entries.get(id)?.error
     }
@@ -259,10 +268,7 @@ impl Scheduler {
             }
             let source = e.source.clone();
             let transport = self.transport.clone();
-            if let Ok(job) = Job::start(now, move |cancel| {
-                let doc = transport.fetch(&source.request, cancel)?;
-                doc.extract(&source, SystemTime::now())
-            }) {
+            if let Ok(job) = Job::start(now, move |cancel| transport.publication(&source, cancel)) {
                 e.job = Some(job);
                 e.due = now + Duration::from_secs(e.source.request.interval_seconds);
             }

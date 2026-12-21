@@ -1,6 +1,9 @@
 //! Public-only source operations. No method, headers, credentials, arbitrary
 //! file paths, producer commands or caller-provided response data cross IPC.
+use super::{Action, ControlError, Health, Metric, MetricSet, SampleBatch};
 use serde::{Deserialize, Serialize};
+
+pub const READINGS: &str = "studio-readings-v1";
 
 pub const FEATURE: &str = "api-sources-v1";
 pub const FIXTURES: &str = "api-source-fixtures-v1";
@@ -133,4 +136,82 @@ pub enum Reply {
         truncated: bool,
         elapsed_ms: u64,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct FieldKey {
+    pub connection_id: String,
+    pub field_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FieldReading {
+    pub key: FieldKey,
+    pub revision: String,
+    pub sequence: String,
+    pub age_ms: Option<u64>,
+    pub max_age_ms: u64,
+    pub health: Health,
+    pub value_milli: Option<i64>,
+    pub reason: Option<String>,
+}
+
+pub fn validate_keys(metrics: &[Metric], fields: &[FieldKey]) -> Result<MetricSet, &'static str> {
+    let mut unique = std::collections::BTreeSet::new();
+    if fields.is_empty()
+        || fields.len() + metrics.len() > 16
+        || fields.iter().any(|f| {
+            [&f.connection_id, &f.field_id]
+                .iter()
+                .any(|id| id.is_empty() || id.len() > 128)
+                || !unique.insert(f)
+        })
+    {
+        return Err("Request up to 16 unique reading keys");
+    }
+    if metrics.is_empty() {
+        Ok(MetricSet::default())
+    } else {
+        super::requested_metrics(metrics)
+    }
+}
+
+pub fn readings(
+    dir: &std::path::Path,
+    generation: &str,
+    metrics: &[Metric],
+    fields: &[FieldKey],
+) -> Result<SampleBatch, ControlError> {
+    validate_keys(metrics, fields).map_err(|_| ControlError::Invalid)?;
+    let reply = super::request(
+        dir,
+        Action::StudioReadings {
+            generation: generation.into(),
+            metrics: metrics.to_vec(),
+            fields: fields.to_vec(),
+        },
+    )?;
+    if reply["ok"] != true || reply["status"]["schema_version"] != super::SCHEMA_VERSION {
+        return Err(ControlError::Rejected);
+    }
+    let batch: SampleBatch = serde_json::from_value(reply)?;
+    batch.validate(metrics)?;
+    if batch.generation != generation || batch.fields.len() != fields.len() {
+        return Err(ControlError::Invalid);
+    }
+    for (reading, key) in batch.fields.iter().zip(fields) {
+        if reading.key != *key
+            || reading.sequence.parse::<u64>().is_err()
+            || reading.revision.parse::<u64>().is_err()
+            || (reading.health == Health::Ready) != reading.value_milli.is_some()
+            || reading.value_milli.is_some_and(|n| {
+                crate::meter::Milli::new(n).is_err()
+                    || reading.age_ms.is_none_or(|age| age >= reading.max_age_ms)
+            })
+        {
+            return Err(ControlError::Invalid);
+        }
+    }
+    Ok(batch)
 }

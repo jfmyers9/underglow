@@ -28,8 +28,47 @@ Opening **Sources** reads local settings and sends no HTTP requests.
 **Enable live updates** grants permission for future live use. Review the
 host and cadence before confirming. **Disable live updates** revokes that
 permission. Disable an unused source before deleting it. These actions
-leave the current setup and keyboard alone. Phase 8.3 does not yet link API
-fields to Studio meters. Enabling a source alone creates no demand to poll.
+leave the current setup and keyboard alone. Enabling a source alone creates
+no demand to poll.
+
+## Preview live API signals
+
+Choose a saved source in **Sources**. Enable live updates if you want to
+contact the provider. You can also leave updates off and simulate a value.
+
+1. Choose **Use field** beside a saved number. Set a name, display unit
+   and minimum and maximum. Enter up to three decimal places. A unit label
+   does not convert the provider's number. For Fahrenheit, choose Fahrenheit
+   in the weather request before testing and saving.
+2. Choose **Add meter** to create a signal and layer together. Alternatively,
+   choose **Create signal** to keep a separate signal. To replace the input of
+   an existing meter, choose **Linked signal → New signal** in the inspector
+   and confirm the replacement. One Undo reverses the combined edit.
+3. Change the gradient, targets, range or unit in the editor. The value
+   stays visible outside the range. The fill stops at empty or full.
+   A missing or stale value leaves the affected meter idle.
+4. Choose **Simulate** and drag the slider, type an exact value or choose
+   a shortcut. **Live** restores this signal. **Return all to Live** clears
+   every simulation. Simulations are private to the draft.
+
+Try all three fields from the same weather source in a blank setup.
+
+| Field | Suggested range | Keys | Offline example |
+| --- | --- | --- | --- |
+| Temperature | −10 to 30 °C | F1–F12 | 4.8 °C fills four keys |
+| Humidity | 0 to 100% | Number row | 95% fills nine keys |
+| Precipitation | 0 to 2 mm per 15 minutes | Arrows | 0 mm fills none. **Try 1 mm** fills two |
+
+The visible editor reads the engine cache up to twice a second. Enabled
+meters and the API signal open for inspection request data unless simulated.
+All fields from one source share a scheduled request at the configured
+interval. Without renewed demand, the lease expires after five seconds.
+Closing Studio stops preview demand. Browsing saved fields alone does not
+request observations.
+
+**Phase 8.4 is preview-only for API setups.** Source settings and permissions
+persist. Draft API signals and layers are lost when Studio closes.
+Saving and physical activation remain available for system-only setups.
 
 The engine's `api-dev` command below exercises compiled meters from a
 checkout without acquiring the keyboard or starting a background service.

@@ -31,8 +31,15 @@ Choose **Sources → + Add web API**. Try the Berlin weather preset or paste
 a public HTTPS URL into **Custom API**. Review the destination, send one
 request, then search the response and select numeric fields to save.
 The [connection guide](../docs/api-sources.md) covers permissions and limits.
-Saving leaves updates off and keeps your draft intact. Linking API fields
-to meters is planned for Phase 8.4.
+Saving a source leaves updates off and keeps your draft intact.
+
+Choose **Enable live updates** and confirm the host and cadence to get
+live readings. Choose **Use field** beside temperature, set its name, unit
+and range, then **Add meter** to preview it on F1–F12. Repeat with humidity
+and precipitation. All three fields share one scheduled request. Select
+**Simulate** to test a different value without changing the other meters.
+API signals and layers are draft-only in this release. Studio saves the
+connection and field paths. Physical activation is still system-only.
 
 In `make studio-demo`, use **Weather** or **Sensor example** to exercise
 the builder offline. The demo deletes its saved sources on exit.
@@ -238,7 +245,8 @@ the packaged WebView with live CPU and RAM, then reopens a dashboard with
 a charging indicator. It checks the real engine readings before cycling
 20 deterministic WebView frames through charging, off, missing status and
 no battery. The API smoke check uses the compact window to test weather
-and sensor selection, saving, permission changes and deletion offline.
+and sensor selection, live fixture readings, signed ranges, key fills,
+simulation, permission changes and deletion offline.
 Only the isolated `--smoke-test dashboard` host substitutes
 readings. No test value is sent to the engine. The reported timing runs
 from host receipt to a DOM check after two animation callbacks. Compare

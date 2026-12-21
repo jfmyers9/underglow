@@ -747,6 +747,7 @@ impl Runtime {
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
+            control::api::READINGS.into(),
             "setup-show".into(),
             "library-list".into(),
             "preview".into(),
@@ -1305,6 +1306,7 @@ impl Runtime {
             Action::Status
             | Action::StudioInfo
             | Action::StudioSample { .. }
+            | Action::StudioReadings { .. }
             | Action::StudioSamples { .. }
             | Action::Diagnostics
             | Action::Preview
@@ -1641,11 +1643,13 @@ pub fn run(
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     );
+    let mut live_api = crate::api_sources::Live::new(&runtime.dir);
     let mut api_builder = crate::api_sources::Builder::default();
     let mut stop = false;
     while !stop && !interrupted.load(Ordering::SeqCst) {
         // Expiry and ingress stay live while lighting is paused, without touching SDKs.
         api_builder.advance(Instant::now());
+        live_api.advance(Instant::now());
         runtime.sources.expire()?;
         ingress.poll()?;
         // Bounded work per loop prevents a flood of local requests starving frames.
@@ -1683,6 +1687,26 @@ pub fn run(
                     reason = Some(StudioReason::Incompatible);
                     return Err("unsupported protocol version".into());
                 }
+                if let Action::StudioReadings {
+                    generation: expected,
+                    metrics,
+                    fields,
+                } = &request.action
+                {
+                    api_request = true;
+                    if *expected != generation {
+                        return Err("The engine restarted. Refresh Studio.".into());
+                    }
+                    let required = control::api::validate_keys(metrics, fields)?;
+                    let mut readings = control::SampleBatch::from_snapshot(
+                        &generation,
+                        required,
+                        &runtime.sources.metrics(required),
+                    );
+                    readings.fields = live_api.read(&runtime.dir, fields);
+                    batch = Some(readings);
+                    return Ok(());
+                }
                 if let Action::Api {
                     generation: expected,
                     command,
@@ -1692,12 +1716,21 @@ pub fn run(
                     if expected != generation {
                         return Err("The engine restarted. Reopen Sources.".into());
                     }
+                    let change = matches!(
+                        *command,
+                        control::api::Command::Disable { .. }
+                            | control::api::Command::Delete { .. }
+                            | control::api::Command::Enable { .. }
+                    );
                     api = Some(api_builder.handle(
                         &runtime.dir,
                         runtime.config.setup.as_ref(),
                         runtime.library()?,
                         *command,
                     )?);
+                    if change {
+                        live_api.refresh(&runtime.dir);
+                    }
                     return Ok(());
                 }
                 connection_request = matches!(

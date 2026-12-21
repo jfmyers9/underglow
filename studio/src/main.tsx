@@ -6,7 +6,7 @@ import "./studio.css";
 import "./editor.css";
 
 type Details = {
-  api_sources: boolean; api_fixtures: boolean;
+  api_sources: boolean; api_readings:boolean; api_fixtures: boolean;
   live_metrics: string[];
   batch: boolean;
   can_save: boolean;
@@ -165,7 +165,7 @@ function App() {
         <Editor visible={preview} refresh={refresh}
           output={connected ? {
             state: connection.state, error: connection.has_error, brightness: connection.brightness,
-            apiSources: !!connection.studio?.api_sources, apiFixtures: !!connection.studio?.api_fixtures,
+            apiSources: !!connection.studio?.api_sources, apiReadings:!!connection.studio?.api_readings, apiFixtures: !!connection.studio?.api_fixtures,
             setupVersions: connection.studio?.setup_versions ?? [],
             liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,

@@ -4,11 +4,13 @@ import {Credit} from "./ApiBuilder";
 import {cadence, count, friendly, pathName, type Details, type Form, type List, type Source} from "./apiSources";
 
 type Props={
+  choose?:(field:Details["fields"][number])=>void;
+  inDraft:number;
   source:Source; generation:string; list:List; duplicate:(form:Form)=>void;
   update:(list:List,deleted:boolean)=>void; refresh:()=>void;
 };
 
-export function ApiSourceDetail({source,generation,list,duplicate,update,refresh}:Props) {
+export function ApiSourceDetail({choose,inDraft,source,generation,list,duplicate,update,refresh}:Props) {
   const [details,setDetails]=useState<Details>();
   const [error,fail]=useState("");
   const [confirm,setConfirm]=useState<"enable"|"delete">();
@@ -43,21 +45,22 @@ export function ApiSourceDetail({source,generation,list,duplicate,update,refresh
       {error && <div className="line"><p className="invalid" role="alert">{error}</p>
         <button onClick={()=>{fail("");refresh();}}>Refresh</button></div>}
       {details && <>
-        <div><h3>Saved fields</h3><p>Linking API fields to meters isn’t available in this version of Studio.</p></div>
+        <div><h3>Saved fields</h3><p>{choose?"Choose a field to set its range and preview it on the keyboard.":"Update the engine to use these fields in Studio."}</p></div>
         <div className="api-card">{details.fields.map(field=><div className="api-value" key={JSON.stringify(field.path)}>
           <span>{(source.weather && friendly(field)) || pathName(field.path)}
             {source.weather && <small>{pathName(field.path)}</small>}</span>
-          <output>{field.unit}</output></div>)}</div>
+          <output>{field.unit}</output>
+          {choose && <button aria-label={"Use field "+pathName(field.path)} disabled={busy || !!confirm} onClick={()=>choose(field)}>Use field</button>}</div>)}</div>
         <details className="api-request">
           <summary>Request settings</summary>
           <p>GET · {details.form.endpoint}</p>
           {details.form.query.map(([key,value])=><div key={key} className="line"><span>{key}</span><span>{value}</span></div>)}
         </details>
         {source.weather && <Credit/>}
-        <p>{references.length?"Used in "+references.join(", "):"No saved setup uses this source."}</p>
+        <p>{inDraft?"Used by "+inDraft+" signals in this draft. ": ""}{references.length?"Used in "+references.join(", "):"No saved setup uses this source."}</p>
         <div className="line">
           <button onClick={()=>duplicate({...details.form,name:name+" copy"})}>Duplicate and edit</button>
-          {!enabled && !references.length && <button className="link remove" disabled={busy} onClick={()=>setConfirm("delete")}>Delete source</button>}
+          {!enabled && !inDraft && !references.length && <button className="link remove" disabled={busy} onClick={()=>setConfirm("delete")}>Delete source</button>}
         </div>
       </>}
     </div>

@@ -2,8 +2,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
+use underglow::control::api::FieldKey;
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
-use underglow::meter::MetricSample;
+use underglow::meter::{
+    FieldSample, FieldSignal, MetricSample, Milli, NumericRange, ReadingSample,
+};
 use underglow::setup::{
     Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, SignalSource, Target,
 };
@@ -30,6 +33,19 @@ pub enum Edit {
         value_bp: Option<u16>,
     },
     AllLive,
+    SimulateField {
+        id: String,
+        value_milli: Option<i64>,
+    },
+    CreateField {
+        key: FieldKey,
+        settings: FieldSettings,
+        destination: Destination,
+    },
+    UpdateField {
+        id: String,
+        settings: FieldSettings,
+    },
     CreateSignal {
         metric: Metric,
         name: String,
@@ -158,8 +174,34 @@ pub fn load(
     Ok((before, doc))
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSettings {
+    name: String,
+    unit: String,
+    min_milli: i64,
+    max_milli: i64,
+}
+
+impl FieldSettings {
+    fn range(&self) -> Result<NumericRange, String> {
+        Ok(NumericRange::new(
+            Milli::new(self.min_milli)?,
+            Milli::new(self.max_milli)?,
+        )?)
+    }
+}
+
+#[derive(Serialize)]
+struct FieldView {
+    id: String,
+    key: FieldKey,
+    #[serde(flatten)]
+    settings: FieldSettings,
+}
 #[derive(Serialize)]
 pub struct View {
+    api_signals: Vec<FieldView>,
     schema_version: u32,
     pub generation: String,
     name: String,
@@ -169,7 +211,7 @@ pub struct View {
     undo: bool,
     origin: Option<Origin>,
     signals: Vec<SignalDefinition>,
-    overrides: BTreeMap<String, u16>,
+    overrides: BTreeMap<String, i64>,
     layers: Vec<LayerView>,
     animated: bool,
 }
@@ -196,7 +238,7 @@ pub struct Draft {
     pub doc: SetupDocument,
     generation: u64,
     history: VecDeque<SetupDocument>,
-    overrides: BTreeMap<String, MetricSample>,
+    overrides: BTreeMap<String, ReadingSample>,
     group: Option<String>,
 }
 
@@ -296,10 +338,37 @@ impl Draft {
             undo: !self.history.is_empty(),
             origin: self.origin.clone(),
             signals: self.doc.signals.clone(),
+            api_signals: self
+                .doc
+                .api_signals
+                .iter()
+                .map(|s| FieldView {
+                    id: s.id.clone(),
+                    key: FieldKey {
+                        connection_id: s.connection_id.clone(),
+                        field_id: s.field_id.clone(),
+                    },
+                    settings: FieldSettings {
+                        name: s.name.clone(),
+                        unit: s.unit.clone(),
+                        min_milli: s.range.min().get(),
+                        max_milli: s.range.max().get(),
+                    },
+                })
+                .collect(),
             overrides: self
                 .overrides
                 .iter()
-                .filter_map(|(id, s)| Some((id.clone(), s.value_bp()?)))
+                .filter_map(|(id, s)| {
+                    Some((
+                        id.clone(),
+                        match s {
+                            ReadingSample::System(v) => i64::from(v.value_bp()?),
+                            ReadingSample::Field(FieldSample::Ready(v)) => v.get(),
+                            _ => return None,
+                        },
+                    ))
+                })
                 .collect(),
             layers,
             animated: self.doc.layers.iter().any(|l| {
@@ -312,7 +381,7 @@ impl Draft {
         }
     }
 
-    pub fn sample(&self, id: &str) -> Option<MetricSample> {
+    pub fn sample(&self, id: &str) -> Option<ReadingSample> {
         self.overrides.get(id).copied()
     }
 
@@ -335,7 +404,21 @@ impl Draft {
                     if signal.metric == Metric::BatteryCharging && !matches!(bp, 0 | 10000) {
                         return Err("Charging must be on or off.".into());
                     }
-                    self.overrides.insert(id.clone(), MetricSample::ready(*bp)?);
+                    self.overrides
+                        .insert(id.clone(), ReadingSample::System(MetricSample::ready(*bp)?));
+                } else {
+                    self.overrides.remove(id);
+                }
+            }
+            Edit::SimulateField { id, value_milli } => {
+                if !self.doc.api_signals.iter().any(|s| s.id == *id) {
+                    return Err("API signal no longer exists.".into());
+                }
+                if let Some(value) = value_milli {
+                    self.overrides.insert(
+                        id.clone(),
+                        ReadingSample::Field(FieldSample::Ready(Milli::new(*value)?)),
+                    );
                 } else {
                     self.overrides.remove(id);
                 }
@@ -349,7 +432,14 @@ impl Draft {
 
     fn retain_compatible(&mut self, next: &SetupDocument) {
         self.overrides.retain(|id, _| {
-            self.doc.signals.iter().any(|old| {
+            self.doc.api_signals.iter().any(|old| {
+                old.id == *id
+                    && next.api_signals.iter().any(|s| {
+                        s.id == *id
+                            && s.connection_id == old.connection_id
+                            && s.field_id == old.field_id
+                    })
+            }) || self.doc.signals.iter().any(|old| {
                 old.id == *id
                     && next
                         .signals
@@ -378,6 +468,9 @@ impl Draft {
         expected: &Origin,
         copy: Option<String>,
     ) -> Result<(SaveMode, SetupDocument), String> {
+        if !self.doc.api_signals.is_empty() {
+            return Err("API setups are preview-only in this version of Studio.".into());
+        }
         let mut doc = self.doc.clone();
         let mode = if let Some(name) = copy {
             doc.id = blank().id;
@@ -426,10 +519,36 @@ impl Draft {
             }
             Edit::Discard => return Ok(self.base.clone()),
             Edit::Rename { name } => doc.name = name.trim().into(),
-            Edit::Simulate { .. } | Edit::AllLive => {
+            Edit::Simulate { .. } | Edit::SimulateField { .. } | Edit::AllLive => {
                 return Err("Preview inputs cannot edit a setup.".into());
             }
             Edit::Add { signal, keys } => add_meter(&mut doc, signal, keys)?,
+            Edit::CreateField {
+                key,
+                settings,
+                destination,
+            } => {
+                let id = fresh_signal(&doc);
+                doc.api_signals.push(FieldSignal {
+                    id: id.clone(),
+                    connection_id: key.connection_id.clone(),
+                    field_id: key.field_id.clone(),
+                    name: settings.name.trim().into(),
+                    unit: settings.unit.trim().into(),
+                    range: settings.range()?,
+                });
+                connect(&mut doc, id, destination)?;
+            }
+            Edit::UpdateField { id, settings } => {
+                let s = doc
+                    .api_signals
+                    .iter_mut()
+                    .find(|s| s.id == *id)
+                    .ok_or("API signal no longer exists.")?;
+                s.name = settings.name.trim().into();
+                s.unit = settings.unit.trim().into();
+                s.range = settings.range()?;
+            }
             Edit::CreateSignal {
                 metric,
                 name,
@@ -437,7 +556,7 @@ impl Draft {
                 max_bp,
                 destination,
             } => {
-                let (id, _) = fresh("signal", |id| doc.signals.iter().any(|s| s.id == id));
+                let id = fresh_signal(&doc);
                 doc.signals.push(SignalDefinition {
                     id: id.clone(),
                     name: name.trim().into(),
@@ -446,13 +565,7 @@ impl Draft {
                     min_bp: *min_bp,
                     max_bp: *max_bp,
                 });
-                match destination {
-                    Destination::Standalone => (),
-                    Destination::Meter { keys } => add_meter(&mut doc, &id, keys)?,
-                    Destination::Bind { layer } => {
-                        edit_meter(&mut doc, layer, &Change::Bind { signal: id })?
-                    }
-                }
+                connect(&mut doc, id, destination)?;
             }
             Edit::Signal {
                 id,
@@ -475,12 +588,12 @@ impl Draft {
                 if doc.layers.iter().any(|l| matches!(&l.renderer, Renderer::GradientMeter {signal_id,..} if signal_id == id)) {
                     return Err("Remove or reassign layers using this signal first.".into());
                 }
-                let index = doc
-                    .signals
-                    .iter()
-                    .position(|s| s.id == *id)
-                    .ok_or("Signal no longer exists.")?;
-                doc.signals.remove(index);
+                let count = doc.signals.len() + doc.api_signals.len();
+                doc.signals.retain(|s| s.id != *id);
+                doc.api_signals.retain(|s| s.id != *id);
+                if count == doc.signals.len() + doc.api_signals.len() {
+                    return Err("Signal no longer exists.".into());
+                }
             }
             Edit::Meter { id, change } => edit_meter(&mut doc, id, change)?,
         }
@@ -520,20 +633,38 @@ fn fresh(prefix: &str, mut taken: impl FnMut(&str) -> bool) -> (String, usize) {
         .unwrap()
 }
 
+fn fresh_signal(doc: &SetupDocument) -> String {
+    fresh("signal", |id| {
+        doc.signals.iter().any(|s| s.id == id) || doc.api_signals.iter().any(|s| s.id == id)
+    })
+    .0
+}
+
+fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Result<(), String> {
+    match destination {
+        Destination::Standalone => Ok(()),
+        Destination::Meter { keys } => add_meter(doc, &id, keys),
+        Destination::Bind { layer } => edit_meter(doc, layer, &Change::Bind { signal: id }),
+    }
+}
+
 fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), String> {
-    let signal = doc
+    let field = doc.api_signals.iter().find(|s| s.id == id);
+    let (name, metric) = doc
         .signals
         .iter()
-        .find(|signal| signal.id == id)
+        .find(|s| s.id == id)
+        .map(|s| (&s.name, s.metric))
+        .or_else(|| field.map(|f| (&f.name, Metric::CpuUsage)))
         .ok_or("Signal no longer exists.")?;
     let template = meter_template()?;
-    let metric = if signal.metric == Metric::BatteryCharging {
+    let metric = if metric == Metric::BatteryCharging {
         if keys.len() != 1 {
             return Err("Choose one key for the charging indicator.".into());
         }
         Metric::BatteryLevel
     } else {
-        signal.metric
+        metric
     };
     let source = template
         .signals
@@ -545,18 +676,25 @@ fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), S
     }).ok_or("Missing meter template.")?;
     let (layer_id, index) = fresh("meter", |id| doc.layers.iter().any(|l| l.id == id));
     layer.id = layer_id;
-    layer.name = if doc.layers.iter().any(|l| l.name == signal.name) {
+    layer.name = if doc.layers.iter().any(|l| l.name == *name) {
         format!("Gradient meter {index}")
     } else {
-        signal.name.clone()
+        name.clone()
     };
     layer.target = Target::Selection {
         keys: keys.to_vec(),
         groups: vec![],
         zones: vec![],
     };
-    if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
-        signal_id.clone_from(&signal.id);
+    if let Renderer::GradientMeter { signal_id, colors } = &mut layer.renderer {
+        *signal_id = id.to_owned();
+        if let Some(field) = field {
+            *colors = match field.unit.as_str() {
+                "%" => [[46, 222, 237], [52, 124, 255], [157, 91, 252]],
+                "mm" | "inch" => [[162, 222, 255], [92, 98, 239], [165, 66, 221]],
+                _ => [[79, 151, 255], [91, 226, 181], [255, 118, 75]],
+            };
+        }
     }
     doc.layers.push(layer);
     Ok(())

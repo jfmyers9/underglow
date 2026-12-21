@@ -110,7 +110,8 @@ export function Inspector({ draft, layer, edit, sources }: {
 }) {
   const gesture = useRef<string | undefined>(undefined);
   const meter = layer.meter!;
-  const signal = draft.signals.find(s => s.id === meter.signal)!;
+  const signal = draft.signals.find(s => s.id === meter.signal);
+  const field=draft.api_signals.find(s=>s.id===meter.signal);
   function change(change: Change, group?: string) { edit({ kind: "meter", id: layer.id, change }, group); }
   return <aside className="inspector">
     <div className="block">
@@ -122,12 +123,14 @@ export function Inspector({ draft, layer, edit, sources }: {
     </div>
     <div className="block">
       <div className="line"><b>Signal</b><button className="link" onClick={() => sources(false)}>Sources</button></div>
-      <select aria-label="Linked signal" value={signal.id}
+      <select aria-label="Linked signal" value={meter.signal}
         onChange={e => e.currentTarget.value ? change({ kind:"bind", signal: e.currentTarget.value }) : sources(true)}>
         {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}{s.name !== labels[s.metric] && " · " + labels[s.metric]}</option>)}
+        {draft.api_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Web API</option>)}
         <option value="">＋ New signal…</option>
       </select>
-      <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>
+      {signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}
+      {field && <EditApiSignal signal={field} draft={draft} edit={edit}/>}
     </div>
     <div className="block">
       <Gradient colors={meter.colors} apply={(colors, group) => change({ kind:"colors", colors }, group)}/>
@@ -142,4 +145,49 @@ export function Inspector({ draft, layer, edit, sources }: {
     </div>
     <div className="block"><button className="link remove" onClick={() => change({kind:"remove"})}>Remove layer</button></div>
   </aside>;
+}
+
+import type {ApiSignal,FieldSettings} from "./draft";
+import {nativeRange} from "./signals";
+
+export function NativeFields({initial,change,commit}:{
+  initial:FieldSettings; change?:(settings:FieldSettings|undefined)=>void; commit?:(settings:FieldSettings)=>void;
+}) {
+  const [values,set]=useState({name:initial.name,unit:initial.unit,min:String(initial.min_milli/1000),max:String(initial.max_milli/1000)});
+  const settings=(v:typeof values)=>{
+    const bounds=nativeRange([v.min,v.max]);
+    const unit=v.unit.trim(),name=v.name.trim();
+    if(bounds && name && new TextEncoder().encode(name).length<=128 && new TextEncoder().encode(unit).length<=32)
+      return {name,unit,...bounds};
+  };
+  function input(key:keyof typeof values,label:string) {
+    return <label>{label}<input aria-label={label} value={values[key]} maxLength={key==="name"?128:32}
+      onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}}
+      onChange={e=>{
+        const next={...values,[key]:e.target.value};
+        set(next);change?.(settings(next));
+      }}/></label>;
+  }
+  const valid=settings(values);
+  return <div className="native-fields" onBlur={()=>{
+    if(valid && (Object.keys(valid) as (keyof FieldSettings)[]).some(k=>valid[k]!==initial[k]))commit?.(valid);
+  }}>
+    {input("name","Signal name")}{input("unit","Display unit")}
+    <p>Changing the label keeps the original measurement.</p>
+    <div className="pair">{input("min","Minimum")}{input("max","Maximum")}</div>
+    {!valid && <p role="alert" className="invalid">{nativeRange([values.min,values.max])?
+      "Enter a name and a unit label of up to 32 bytes. The unit can be blank.":
+      "Use up to three decimals between −1 billion and 1 billion. Minimum must be lower than maximum."}</p>}
+  </div>;
+}
+
+export function EditApiSignal({signal,draft,edit,change}:{
+  signal:ApiSignal;draft:Draft;edit:(e:Edit)=>void;change?:(valid:boolean)=>void;
+}) {
+  const linked=draft.layers.filter(l=>l.meter?.signal===signal.id);
+  return <>
+    {linked.length>1 && <p className="shared">Changes affect {linked.map(l=>l.name).join(", ")}</p>}
+    <NativeFields key={signal.id} initial={signal} change={v=>change?.(!!v)}
+      commit={settings=>edit({kind:"update-field",id:signal.id,settings})}/>
+  </>;
 }

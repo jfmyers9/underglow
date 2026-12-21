@@ -7,7 +7,7 @@ export type Reading = {
   value_bp: number | null;
 };
 export type Samples = Partial<Record<LiveMetric, Reading>>;
-export type Batch = { generation: string; samples: Samples };
+export type Batch = { generation: string; samples: Samples; fields?:FieldReading[] };
 
 const maxAge: Record<LiveMetric, number> = { "cpu.usage": 3000, "memory.usage": 6000, "battery.level": 15000, "battery.charging": 15000 };
 
@@ -26,4 +26,34 @@ export function advance(metric: LiveMetric, previous: Reading | undefined,
   return gap || age_ms >= maxAge[metric]
     ? { ...previous, health: "stale", age_ms, value_bp: null }
     : { ...previous, age_ms };
+}
+
+export type FieldKey = {connection_id:string; field_id:string};
+export type FieldReading = {
+  key:FieldKey; revision:string; sequence:string; health:Reading["health"];
+  age_ms:number|null; max_age_ms:number; value_milli:number|null; reason:string|null;
+};
+export const sameField = (a:FieldKey,b:FieldKey) =>
+  a.connection_id===b.connection_id && a.field_id===b.field_id;
+
+export function advanceField(previous:FieldReading|undefined, elapsed:number, wall:number,
+  next?:FieldReading):FieldReading|undefined {
+  if (!previous) return next;
+  if (next) {
+    // A missing source has no revision. Never keep a prior value on removal.
+    if (next.revision==="0" || BigInt(next.revision)>BigInt(previous.revision)) return next;
+    if (next.revision!==previous.revision || BigInt(next.sequence)<BigInt(previous.sequence)) next=undefined;
+    else if (next.sequence!==previous.sequence || next.health!=="ready") return next;
+  }
+  if (previous.health!=="ready" || previous.age_ms===null) return previous;
+  const age_ms=Math.max(next?.age_ms??0, previous.age_ms+Math.max(elapsed,wall));
+  if (Math.abs(elapsed-wall)>=1000 || age_ms>=previous.max_age_ms)
+    return {...previous,health:"stale",value_milli:null,age_ms};
+  return {...(next??previous),age_ms};
+}
+
+export function fieldTokens(generation:string|null, fields:FieldReading[]) {
+  return fields.filter(f=>f.health==="ready").map(f=>[
+    generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
+  ].join(":"));
 }

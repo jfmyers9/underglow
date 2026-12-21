@@ -30,6 +30,7 @@ struct Details {
     live_metrics: Vec<Metric>,
     batch: bool,
     api_sources: bool,
+    api_readings: bool,
     api_fixtures: bool,
     can_save: bool,
     can_resume: bool,
@@ -57,6 +58,7 @@ impl From<Result<Discovery, ControlError>> for Connection {
                 protocol: status.schema_version,
                 studio: studio.map(|info| {
                     Box::new(Details {
+                        api_readings: info.features.iter().any(|f| f == control::api::READINGS),
                         api_sources: info.features.iter().any(|f| f == control::api::FEATURE),
                         api_fixtures: info.features.iter().any(|f| f == control::api::FIXTURES),
                         can_save: info.features.iter().any(|f| f == "studio-save"),
@@ -92,18 +94,30 @@ async fn engine_status() -> Connection {
     .unwrap_or(Connection::Failed)
 }
 
-// Only a bounded, typed list of metric IDs crosses into the engine.
+// Only bounded system keys and saved field identities cross into the engine.
 #[tauri::command]
 async fn live_samples(
     smoke: tauri::State<'_, SmokeTest>,
+    editor: tauri::State<'_, std::sync::Mutex<preview::Editor>>,
+    generation: String,
+    fields: Vec<control::api::FieldKey>,
     metrics: Vec<Metric>,
     legacy: bool,
 ) -> Result<control::SampleBatch, ()> {
-    control::requested_metrics(&metrics).map_err(|_| ())?;
+    if fields.is_empty() {
+        control::requested_metrics(&metrics).map_err(|_| ())?;
+    } else {
+        control::api::validate_keys(&metrics, &fields).map_err(|_| ())?;
+        if legacy || !editor.lock().map_err(|_| ())?.accepts(&fields) {
+            return Err(());
+        }
+    }
     let start = std::time::Instant::now();
     let mut batch = tauri::async_runtime::spawn_blocking(move || {
         let dir = control::state_dir().map_err(|_| ())?;
-        if legacy {
+        if !fields.is_empty() {
+            control::api::readings(&dir, &generation, &metrics, &fields).map_err(|_| ())
+        } else if legacy {
             if metrics != [Metric::CpuUsage] {
                 return Err(());
             }
@@ -118,6 +132,7 @@ async fn live_samples(
     .map_err(|_| ())??;
     batch.advance(start.elapsed());
     smoke.sample(&mut batch)?;
+    editor.lock().map_err(|_| ())?.cache(&batch);
     Ok(batch)
 }
 

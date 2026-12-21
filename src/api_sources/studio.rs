@@ -47,7 +47,7 @@ fn settings(source: &Source) -> Form {
     }
 }
 
-fn fixture(request: &Request) -> Result<Document> {
+pub(super) fn fixture(request: &Request) -> Result<Document> {
     let data: &[u8] = match request.endpoint.as_str() {
         "https://api.open-meteo.com/v1/forecast" => {
             include_bytes!("../../tests/fixtures/open_meteo_current.json")

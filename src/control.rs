@@ -103,6 +103,11 @@ pub enum Action {
         #[serde(deserialize_with = "parse_metrics")]
         metrics: Vec<Metric>,
     },
+    StudioReadings {
+        generation: String,
+        metrics: Vec<Metric>,
+        fields: Vec<api::FieldKey>,
+    },
     LibraryList,
     LibraryGet {
         id: String,
@@ -264,6 +269,8 @@ pub struct Observation {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SampleBatch {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<api::FieldReading>,
     pub generation: String,
     pub samples: BTreeMap<Metric, Observation>,
 }
@@ -290,6 +297,7 @@ impl SampleBatch {
             .collect();
         Self {
             generation: generation.to_owned(),
+            fields: vec![],
             samples,
         }
     }
@@ -297,6 +305,7 @@ impl SampleBatch {
     pub fn from_cpu(cpu: CpuObservation) -> Self {
         Self {
             generation: cpu.generation,
+            fields: vec![],
             samples: BTreeMap::from([(
                 Metric::CpuUsage,
                 Observation {
@@ -341,6 +350,15 @@ impl SampleBatch {
     }
 
     pub fn advance(&mut self, elapsed: Duration) {
+        for field in &mut self.fields {
+            if let Some(age) = &mut field.age_ms {
+                *age = age.saturating_add(elapsed.as_millis() as u64);
+                if *age >= field.max_age_ms && field.health == Health::Ready {
+                    field.value_milli = None;
+                    field.health = Health::Stale;
+                }
+            }
+        }
         for (metric, sample) in &mut self.samples {
             if let Some(age) = &mut sample.age_ms {
                 *age = age.saturating_add(elapsed.as_millis() as u64);
@@ -394,7 +412,10 @@ pub enum ControlError {
 pub fn request(dir: &Path, action: Action) -> Result<serde_json::Value, ControlError> {
     let timeout = if matches!(
         action,
-        Action::StudioInfo | Action::StudioSample { .. } | Action::StudioSamples { .. }
+        Action::StudioInfo
+            | Action::StudioSample { .. }
+            | Action::StudioSamples { .. }
+            | Action::StudioReadings { .. }
     ) {
         2
     } else {

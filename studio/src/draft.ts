@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
-import type { LiveMetric, Samples } from "./liveSamples";
+import type { LiveMetric, Samples, FieldKey } from "./liveSamples";
 
 export type RGB = [number, number, number];
 export type Stops = [RGB, RGB, RGB];
@@ -10,6 +10,8 @@ export type Signal = {
   metric: LiveMetric;
   id: string; name: string; min_bp: number; max_bp: number;
 };
+export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
+export type ApiSignal = FieldSettings & {id:string;key:FieldKey};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
@@ -17,7 +19,7 @@ export type Draft = {
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   overrides: Record<string, number>;
-  origin: Origin | null; signals: Signal[]; layers: Layer[]; animated: boolean;
+  origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
   | { kind: "name"; name: string }
@@ -40,6 +42,9 @@ export type Edit =
   | ({ kind: "create-signal"; destination: Destination } & Omit<Signal, "id">)
   | { kind: "signal"; id: string; changes: Partial<Omit<Signal, "id">> }
   | { kind: "simulate"; id: string; value_bp: number | null }
+  | {kind:"create-field";key:FieldKey;settings:FieldSettings;destination:Destination}
+  | {kind:"update-field";id:string;settings:FieldSettings}
+  | {kind:"simulate-field";id:string;value_milli:number|null}
   | { kind: "all-live" }
   | { kind: "delete-signal"; id: string }
   | { kind: "meter"; id: string; change: Change };
@@ -62,7 +67,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   const chain = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
   const [documentRevision, setDocumentRevision] = useState("0");
   const started = useRef(false);
-  const queuedInput = useRef<Extract<Edit, {kind:"simulate"}> | null>(null);
+  const queuedInput = useRef<Extract<Edit, {kind:"simulate"|"simulate-field"}> | null>(null);
 
   function accept(next: Draft, first: boolean) {
     current.current = next;
@@ -77,11 +82,16 @@ export function useDraft(active: Origin | null, refresh: () => void) {
     if (edit.kind !== "start") started.current = true;
     // A drag can outpace host round trips. Replace the last unsent position
     // only when no other signal, mode switch or document edit intervened.
-    if (edit.kind === "simulate" && edit.value_bp !== null && queuedInput.current?.id === edit.id) {
+    if (edit.kind === "simulate" && edit.value_bp !== null && queuedInput.current?.kind==="simulate" && queuedInput.current.id === edit.id) {
       queuedInput.current.value_bp = edit.value_bp;
       return chain.current;
     }
-    queuedInput.current = edit.kind === "simulate" && edit.value_bp !== null ? edit : null;
+    if(edit.kind==="simulate-field" && edit.value_milli!==null && queuedInput.current?.kind==="simulate-field" && queuedInput.current.id===edit.id) {
+      queuedInput.current.value_milli=edit.value_milli;
+      return chain.current;
+    }
+    queuedInput.current = (edit.kind === "simulate" && edit.value_bp !== null) ||
+      (edit.kind==="simulate-field" && edit.value_milli!==null) ? edit : null;
     chain.current = chain.current.then(async () => {
       if (queuedInput.current === edit) queuedInput.current = null;
       const generation = current.current?.generation;
@@ -119,8 +129,8 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
         accept(next, ["load", "add", "discard", "new", "dashboard"].includes(edit.kind)
-          || (edit.kind === "create-signal" && edit.destination.kind === "meter"));
-        if (edit.kind !== "simulate" && edit.kind !== "all-live") setDocumentRevision(next.generation);
+          || ((edit.kind === "create-signal" || edit.kind==="create-field") && edit.destination.kind === "meter"));
+        if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
         if (["load", "discard", "undo", "new", "dashboard"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
@@ -154,9 +164,9 @@ export function useDraft(active: Origin | null, refresh: () => void) {
 type Frame = {
   probe?: boolean;
   generation: string; sequence: string; rgb: RGB[];
-  meters: Record<string, { lit: number; normalized: number | null; active: boolean }>;
+  meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };
-type Values = { cpu: number | null; memory: number | null; level: number | null; charging: number | null };
+type Values = { fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
 type Request = { generation: string; values: Values; brightness: number; source: string; animated: boolean };
 
 function receiveFrame({ generation, brightness, values }: Request) {
@@ -169,12 +179,12 @@ function receiveFrame({ generation, brightness, values }: Request) {
 // Pull the next frame only after delivery. Changes during a render replace
 // the pending input, never queue up obsolete frames or request engine samples.
 export function useFrame(visible: boolean, generation: string | undefined, animated: boolean,
-  samples: Samples, brightness: number, identity: string) {
+  samples: Samples, brightness: number, identity: string, fields:string[]) {
   const cpu = samples["cpu.usage"]?.value_bp ?? null;
   const memory = samples["memory.usage"]?.value_bp ?? null;
   const level = samples["battery.level"]?.value_bp ?? null;
   const charging = samples["battery.charging"]?.value_bp ?? null;
-  const source = identity + [cpu, memory, level, charging].map(v => v !== null).join(",");
+  const source = identity + JSON.stringify(fields) + [cpu, memory, level, charging].map(v => v !== null).join(",");
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const nextFrame = useRef(0);
@@ -184,7 +194,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, values: {cpu, memory, level, charging}, brightness, source };
+    const request = { generation, animated, values: {cpu, memory, level, charging, fields}, brightness, source };
 
     async function render() {
       const input = latest.current;

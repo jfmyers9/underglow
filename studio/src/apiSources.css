@@ -80,3 +80,17 @@
   .api-footer button { font-size:12px }
   .api-grid { gap:8px }
 }
+
+.native-fields { display:grid; gap:10px }
+.native-fields p { font-size:12px }
+.field-monitor .measure { flex-wrap:wrap; overflow-wrap:anywhere }
+.field-monitor .simulation { flex:1 1 180px }
+.field-monitor .shortcuts { flex-wrap:wrap }
+.field-monitor .shortcuts input { width:88px; font-size:13px; text-align:center; padding:5px }
+.field-monitor .source-reading { flex:1; padding:0; border:0; min-width:65px }
+.field-monitor .source-reading > div:last-child { margin:0; height:8px }
+.field-monitor .shortcuts button { overflow-wrap:anywhere }
+.api-value button { flex:none }
+.source-detail .line > button { overflow-wrap:anywhere; min-width:0 }
+.source-detail .actions { flex-wrap:wrap }
+.source-detail p { overflow-wrap:anywhere }

@@ -906,6 +906,7 @@ fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
     let info = control::discover(&dir).unwrap().studio.unwrap();
     assert!(info.features.iter().any(|s| s == FEATURE));
     assert!(info.features.iter().any(|s| s == FIXTURES));
+    assert!(info.features.iter().any(|s| s == READINGS));
     let before = h.disk();
     let file = dir.join("api-sources.json");
     let call = |command| {
@@ -980,6 +981,37 @@ fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
     assert!(!fs::read_to_string(&file).unwrap().contains("-3501"));
     let details = call(Command::Details { id: id.clone() });
     assert_eq!(details["api"]["fields"][0]["path"][1]["index"], 1);
+    let key = FieldKey {
+        connection_id: id.clone(),
+        field_id: details["api"]["fields"][0]["id"].as_str().unwrap().into(),
+    };
+    let read = || {
+        readings(
+            &dir,
+            &info.generation,
+            &[underglow::setup::Metric::CpuUsage],
+            std::slice::from_ref(&key),
+        )
+        .unwrap()
+    };
+    assert_eq!(read().fields[0].reason.as_deref(), Some("disabled"));
+    assert!(readings(&dir, "old", &[], std::slice::from_ref(&key)).is_err());
+    assert!(validate_keys(&[], &[key.clone(), key.clone()]).is_err());
+    let keys = (0..16)
+        .map(|i| FieldKey {
+            connection_id: id.clone(),
+            field_id: format!("field-{i}"),
+        })
+        .collect::<Vec<_>>();
+    assert!(validate_keys(&[], &keys).is_ok());
+    assert!(validate_keys(&[underglow::setup::Metric::CpuUsage], &keys).is_err());
+    assert!(
+        serde_json::from_value::<control::Request>(
+            json!({"action":"studio-readings","schema_version":1,"generation":info.generation,
+        "metrics":[],"fields":[{"connection_id":id,"field_id":"field-1","value_milli":0}]})
+        )
+        .is_err()
+    );
     let guard = |r: u64| Guard {
         id: id.clone(),
         revision: r.to_string(),
@@ -993,6 +1025,20 @@ fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
     };
     assert_eq!(enable("other.org")["ok"], false);
     assert_eq!(enable("example.org")["api"]["sources"][0]["enabled"], true);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let batch = read();
+        assert_eq!(batch.samples.len(), 1);
+        if let Some(value) = batch.fields[0].value_milli {
+            assert_eq!(value, -3501);
+            assert_eq!(batch.fields[0].revision, "2");
+            assert_eq!(batch.fields[0].sequence, "1");
+            assert_eq!(batch.fields[0].max_age_ms, 120000);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{batch:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(call(Command::Disable { guard: guard(1) })["ok"], false);
     let delete = |r| {
         call(Command::Delete {
@@ -1002,7 +1048,11 @@ fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
     };
     assert_eq!(delete(2)["ok"], false);
     assert_eq!(call(Command::Disable { guard: guard(2) })["ok"], true);
+    let revoked = read();
+    assert_eq!(revoked.fields[0].reason.as_deref(), Some("disabled"));
+    assert_eq!(revoked.fields[0].value_milli, None);
     assert_eq!(delete(3)["ok"], true);
+    assert_eq!(read().fields[0].reason.as_deref(), Some("missing"));
     assert_eq!(
         call(Command::TestCancel {
             ticket: ticket.clone()

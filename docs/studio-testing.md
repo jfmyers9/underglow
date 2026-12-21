@@ -129,9 +129,18 @@ three selections persist. Edit the connection, test again, review and save.
 Close and reopen Sources. Check that the source starts with updates off,
 enable it, then disable it and delete it. The original draft should be intact.
 
+In a blank setup, enable the example weather connection and use **Use field**
+and **Add meter** for each of its three fields. Expect 4 of 12 function keys,
+9 of 10 number keys and no arrows. Simulate 1 mm to light two arrows. Return
+to Live and confirm the arrows clear. Mix in CPU on WASD. Change the
+temperature range and verify CPU keeps updating. Disable the source and
+check that only its live meters go idle. Remove draft references before
+deleting the source.
+
 Repeat with **Sensor example**. Expand `sensors`, choose index 1 and select
-the literal key `speed.m/s`. Expect approximately −3.501. The packaged API
-smoke check exercises both examples in the minimum window size.
+the literal key `speed.m/s`. Use a range of −5 to 0 and a unit of m/s.
+Expect −3.501 m/s and 3 of 12 function keys. The packaged API smoke check
+exercises both examples in the minimum window size.
 For an optional real request, follow the [connection guide](api-sources.md)
 outside simulation.
 

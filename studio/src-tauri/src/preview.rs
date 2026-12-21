@@ -2,20 +2,25 @@
 use crate::draft::{self, Draft, Edit, Origin, View};
 use crate::operations;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
+use underglow::control::{SampleBatch, api::FieldKey};
 use underglow::device::DeviceInfo;
 use underglow::external::Registry;
 use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::{KeyboardLayout, MatrixCoord};
+use underglow::meter::{FieldBatch, FieldSample, Milli};
 use underglow::meter::{MetricObservation, MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
 use underglow::setup::{Metric, SetupDocument};
 
 pub struct Editor {
     draft: Draft,
+    // A local frame can name a publication but cannot supply a live API value.
+    fields: BTreeMap<String, (Instant, FieldKey, u64, Milli)>,
     operation: Weak<()>,
     runtime: CompiledSetup,
     info: DeviceInfo,
@@ -49,6 +54,8 @@ pub struct PreviewFrame {
 struct Reading {
     lit: usize,
     normalized: Option<u16>,
+    value_milli: Option<i64>,
+    unit: Option<String>,
     active: bool,
 }
 
@@ -75,6 +82,7 @@ impl Editor {
         Ok(Self {
             runtime: compile(&draft.doc, &info)?,
             draft,
+            fields: BTreeMap::new(),
             operation: Weak::new(),
             info,
             layout,
@@ -104,7 +112,8 @@ impl Editor {
     }
 
     fn sync_preview(&mut self) {
-        self.runtime.set_preview_samples(|id| self.draft.sample(id));
+        self.runtime
+            .set_preview_readings(|id| self.draft.sample(id));
     }
 
     fn install(&mut self, runtime: CompiledSetup) {
@@ -141,7 +150,56 @@ impl Editor {
         values: Values,
         brightness: u8,
     ) -> Result<PreviewFrame, String> {
-        self.frame_with_fields(generation, values, brightness, |_| None)
+        let mut groups = BTreeMap::new();
+        for token in &values.fields {
+            let Some((until, key, sequence, value)) = self.fields.get(token) else {
+                continue;
+            };
+            let Some(ttl) = until.checked_duration_since(Instant::now()) else {
+                continue;
+            };
+            let batch = groups
+                .entry(key.connection_id.clone())
+                .or_insert_with(|| FieldBatch {
+                    sequence: *sequence,
+                    age: Duration::ZERO,
+                    max_age: ttl,
+                    fields: Arc::new(BTreeMap::new()),
+                });
+            Arc::make_mut(&mut batch.fields)
+                .insert(key.field_id.clone(), FieldSample::Ready(*value));
+        }
+        self.frame_with_fields(generation, values, brightness, |id| groups.remove(id))
+    }
+
+    pub fn accepts(&self, keys: &[FieldKey]) -> bool {
+        keys.iter().all(|k| {
+            self.draft.doc.api_signals.iter().any(|s| {
+                s.connection_id == k.connection_id
+                    && s.field_id == k.field_id
+                    && self.draft.sample(&s.id).is_none()
+            })
+        })
+    }
+
+    pub fn cache(&mut self, batch: &SampleBatch) {
+        self.fields.clear();
+        let now = Instant::now();
+        for f in &batch.fields {
+            if let (Some(raw), Some(age), Ok(seq)) =
+                (f.value_milli, f.age_ms, f.sequence.parse::<u64>())
+                && let Ok(value) = Milli::new(raw)
+                && let Some(until) =
+                    now.checked_add(Duration::from_millis(f.max_age_ms.saturating_sub(age)))
+            {
+                let token = format!(
+                    "{}:{}:{}:{}:{}",
+                    batch.generation, f.key.connection_id, f.key.field_id, f.revision, f.sequence
+                );
+                self.fields
+                    .insert(token, (until, f.key.clone(), seq, value));
+            }
+        }
     }
 
     fn frame_with_fields(
@@ -202,6 +260,8 @@ impl Editor {
                     Reading {
                         lit: if active { reading.lit_count } else { 0 },
                         normalized: reading.normalized_bp,
+                        value_milli: reading.value_milli,
+                        unit: reading.unit.map(str::to_owned),
                         active,
                     },
                 ))
@@ -346,6 +406,8 @@ pub fn edit_draft(
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Values {
+    #[serde(default)]
+    fields: Vec<String>,
     cpu: Option<u16>,
     memory: Option<u16>,
     level: Option<u16>,
@@ -469,6 +531,96 @@ mod tests {
     }
 
     #[test]
+    fn field_draft_preview_reuses_live_batch_and_keeps_simulation_private() {
+        use serde_json::json;
+        let mut editor = Editor::new().unwrap();
+        apply(&mut editor, create(Metric::CpuUsage));
+        let key = json!({"connection_id":"weather","field_id":"temp"});
+        let settings = json!({"name":"Outside","min_milli":-10000,"max_milli":30000,"unit":"°C"});
+        apply(
+            &mut editor,
+            serde_json::from_value(json!({
+                "kind":"create-field","key":key,"settings":settings,
+                "destination":{"kind":"meter","keys":["1","2","3","4"]}
+            }))
+            .unwrap(),
+        );
+        let signal = editor.draft.doc.api_signals[0].id.clone();
+        let doc = editor.draft.doc.clone();
+        assert_eq!(doc.schema_version, 4);
+        let batch = serde_json::from_value(json!({"generation":"engine","samples":{},"fields":[{
+            "key":key,"revision":"2","sequence":"1","age_ms":10,"max_age_ms":60000,
+            "health":"ready","value_milli":-1000,"reason":null
+        }]}))
+        .unwrap();
+        editor.cache(&batch);
+        let render = |e: &mut Editor, token: &str| {
+            e.frame(
+                e.draft.view().generation,
+                Values {
+                    cpu: Some(5000),
+                    fields: vec![token.into()],
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap()
+        };
+        let token = "engine:weather:temp:2:1";
+        let frame = render(&mut editor, token);
+        assert_eq!(frame.meters["meter-1"].lit, 6);
+        assert_eq!(frame.meters["meter-2"].value_milli, Some(-1000));
+        assert_eq!(frame.meters["meter-2"].normalized, Some(2250));
+        assert_eq!(frame.meters["meter-2"].lit, 0);
+        assert_eq!(
+            render(&mut editor, "old:weather:temp:2:1").meters["meter-2"].value_milli,
+            None
+        );
+        apply(
+            &mut editor,
+            Edit::SimulateField {
+                id: signal.clone(),
+                value_milli: Some(0),
+            },
+        );
+        assert_eq!(editor.draft.doc, doc);
+        assert_eq!(render(&mut editor, token).meters["meter-2"].lit, 1);
+        let update = |high: i64| {
+            serde_json::from_value(json!({"kind":"update-field","id":signal,
+                "settings":{"name":"Room","min_milli":-2000,"max_milli":high,"unit":"degrees"}
+            }))
+            .unwrap()
+        };
+        assert!(
+            editor
+                .edit(&editor.draft.view().generation, update(-2000), None)
+                .is_err()
+        );
+        assert_eq!(editor.draft.doc, doc);
+        apply(&mut editor, update(2000));
+        let frame = render(&mut editor, token);
+        assert_eq!(frame.meters["meter-2"].lit, 2);
+        assert_eq!(frame.meters["meter-2"].unit.as_deref(), Some("degrees"));
+        assert_eq!(frame.meters["meter-1"].lit, 6);
+        apply(&mut editor, Edit::AllLive);
+        assert_eq!(render(&mut editor, token).meters["meter-2"].lit, 1);
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc, doc);
+        assert!(
+            editor
+                .edit(
+                    &editor.draft.view().generation,
+                    Edit::DeleteSignal { id: signal },
+                    None
+                )
+                .is_err()
+        );
+        apply(&mut editor, Edit::Undo);
+        assert!(editor.draft.doc.api_signals.is_empty());
+        assert_eq!(editor.draft.doc.layers.len(), 1);
+    }
+
+    #[test]
     fn weather_host_matches_reference_pixels_with_cpu() {
         use dashboard::weather;
         let mut editor = Editor::new().unwrap();
@@ -514,6 +666,7 @@ mod tests {
                         memory: value(Metric::MemoryUsage),
                         level: value(Metric::BatteryLevel),
                         charging: None,
+                        fields: vec![],
                     },
                     128,
                 )
@@ -555,6 +708,7 @@ mod tests {
                 memory,
                 level,
                 charging: None,
+                fields: vec![],
             };
             let frame = editor
                 .frame(editor.draft.view().generation, values, 255)
