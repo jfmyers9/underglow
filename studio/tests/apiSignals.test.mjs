@@ -51,7 +51,7 @@ test("source revision outranks sequence and equal publications age without repla
     assert.equal(stale.value_milli,null);
     assert.deepEqual(fieldTokens("g",[stale]),[]);
   }
-  assert.deepEqual(fieldTokens("g",[newer,disabled]),["g:source:temperature:5:1"]);
+  assert.deepEqual(fieldTokens("g",[newer,disabled]),["api:g:source:temperature:5:1"]);
   assert.equal(apiReading(temp,[newer],"connected",true,false).value,0);
   assert.match(apiReading(temp,[newer],"connected",true,true).status,/Example/);
   assert.equal(apiReading(temp,[disabled],"connected",true,false).value,null);

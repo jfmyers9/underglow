@@ -7,7 +7,9 @@ use crate::setup::{Metric, MetricKind};
 mod numeric;
 mod readings;
 pub use numeric::{Milli, NumericRange, ParsedMilli};
-pub use readings::{FieldBatch, FieldSample, FieldSignal, ReadingKey, ReadingSample};
+pub use readings::{
+    FieldBatch, FieldProvider, FieldSample, FieldSignal, ReadingKey, ReadingSample,
+};
 pub(crate) use readings::{Readings, SignalSlot};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -205,6 +207,8 @@ impl MetricSnapshot {
 pub struct MeterReading<'a> {
     pub signal_id: &'a str,
     pub signal_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<FieldProvider>,
     pub health: Health,
     pub value_bp: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,6 +239,7 @@ impl<'a> MeterReading<'a> {
         Self {
             signal_id: &signal.id,
             signal_name: &signal.name,
+            provider: signal.provider,
             health,
             value_bp,
             value_milli,

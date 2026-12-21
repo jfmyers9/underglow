@@ -586,6 +586,8 @@ the shared engine/GUI renderers.
 
 Try the [disk utilization preview](docs/command-sources.md) to render a single
 recorded or live `df` sample on F1–F12 without changing the active keyboard.
+The [local storage walkthrough](docs/command-sources.md#save-and-reopen-a-disk-definition)
+creates a disk source and a v5 setup for offline simulation in Studio.
 
 ```sh
 make check

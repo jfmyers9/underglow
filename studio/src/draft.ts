@@ -11,6 +11,7 @@ export type Signal = {
   id: string; name: string; min_bp: number; max_bp: number;
 };
 export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
+export type CommandSignal = FieldSettings & {id:string};
 export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
@@ -19,6 +20,7 @@ export type Draft = {
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   overrides: Record<string, number>;
+  command_signals: CommandSignal[];
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
@@ -34,7 +36,7 @@ export type Destination = { kind: "standalone" } | { kind: "meter"; keys: string
 export type Edit =
   | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
-  | { kind: "save"; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
+  | { kind: "save"; commandRevision?:string; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
   | { kind: "resume" | "pause"; sourceRevision?:string; expected: Origin }
   | { kind: "start" }
   | { kind: "rename"; name: string }
@@ -116,7 +118,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             break;
           case "save":
             setLoading(true);
-            next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, sourceRevision:edit.sourceRevision??null });
+            next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, commandRevision:edit.commandRevision??null, sourceRevision:edit.sourceRevision??null });
             break;
           case "signal": {
             // Resolve fields after any preceding blur edit has been accepted.

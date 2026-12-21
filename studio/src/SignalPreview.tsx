@@ -67,15 +67,15 @@ export function SignalPreview({ draft, signal, sample, edit, generation, childre
   </div>;
 }
 
-import type { ApiSignal } from "./draft";
+import type { ApiSignal, CommandSignal } from "./draft";
 import {firstKey,nativeValue,nativeBounds,parseMilli,type ApiReading} from "./signals";
 
 export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
-  draft:Draft;signal:ApiSignal;sample:ApiReading;edit:(edit:Edit)=>void;normalized?:number|null; keys?:number;
+  draft:Draft;signal:ApiSignal|CommandSignal;sample?:ApiReading;edit:(edit:Edit)=>void;normalized?:number|null; keys?:number;
 }) {
   const simulated=override(draft,signal.id);
   const live=simulated===undefined;
-  const raw=simulated??sample.value;
+  const raw=simulated??sample?.value??null;
   const {min_milli:min,max_milli:max,unit}=signal;
   const show=(n:number|null)=>nativeValue(n,unit);
   const set=(value_milli:number|null)=>edit({kind:"simulate-field",id:signal.id,value_milli});
@@ -86,15 +86,15 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
     if(parsed!==undefined){set(parsed);type(undefined);}
   }
   return <div className="monitor field-monitor" data-simulated={!live}>
-    <div className="line"><div><b>{signal.name}</b><small>Web API</small></div>
+    <div className="line"><div><b>{signal.name}</b><small>{sample?"Web API":"Command"}</small></div>
       <div className="modes" role="group" aria-label={signal.name+" input"}>
-        <button aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>Live</button>
-        <button aria-pressed={!live} onClick={()=>live && set(sample.value??Math.round((min+max)/2))}>Simulate</button>
+        <button aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>{sample?"Live":"Off"}</button>
+        <button aria-pressed={!live} onClick={()=>live && set(sample?.value??Math.round((min+max)/2))}>Simulate</button>
       </div>
     </div>
     <div className="measure">
       <div><output aria-label={signal.name}>{show(raw)}</output>
-        <p>{live?sample.status:signal.example?"Example · test reading":"Simulated · preview only"}</p></div>
+        <p>{live?sample?.status??"Live commands are unavailable":"example" in signal && signal.example?"Example · test reading":"Simulated · preview only"}</p></div>
       {live ? <div className="source-reading"><div><i style={{width:raw==null?0:Math.min(100,Math.max(0,(raw-min)*100/(max-min)))+"%"}}/></div></div> :
         <div className="simulation">
           <input type="range" aria-label={"Simulated "+signal.name} min={min} max={max} step="1" value={Math.max(min,Math.min(max,simulated))}

@@ -38,6 +38,7 @@ struct Details {
     generation: String,
     setup_versions: Vec<u32>,
     library_revision: String,
+    command_revision: Option<String>,
     active_setup: Option<Setup>,
 }
 
@@ -70,6 +71,7 @@ impl From<Result<Discovery, ControlError>> for Connection {
                         generation: info.generation,
                         setup_versions: info.setup_versions,
                         library_revision: info.library_revision.to_string(),
+                        command_revision: info.command_revision.map(|n| n.to_string()),
                         active_setup: info.active_setup.map(|setup| Setup {
                             id: setup.id,
                             name: setup.name,
@@ -231,6 +233,7 @@ mod tests {
                 generation: "test".into(),
                 features: vec![],
                 setup_versions: vec![1],
+                command_revision: Some(u64::MAX - 2),
                 supported_metrics: vec![],
                 library_revision: u64::MAX,
                 active_setup: Some(ActiveSetup {
@@ -246,6 +249,10 @@ mod tests {
         else {
             panic!("expected connection details");
         };
+        assert_eq!(
+            info.command_revision.as_deref(),
+            Some("18446744073709551613")
+        );
         assert_eq!(info.library_revision, "18446744073709551615");
         assert_eq!(info.active_setup.unwrap().revision, "18446744073709551614");
     }

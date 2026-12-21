@@ -14,6 +14,7 @@ type Details = {
   generation: string;
   setup_versions: number[];
   library_revision: string;
+  command_revision: string | null;
   active_setup: { id: string; name: string; revision: string } | null;
 };
 
@@ -166,6 +167,7 @@ function App() {
           output={connected ? {
             state: connection.state, error: connection.has_error, brightness: connection.brightness,
             apiSources: !!connection.studio?.api_sources, apiReadings:!!connection.studio?.api_readings,apiActivation:!!connection.studio?.api_activation, apiFixtures: !!connection.studio?.api_fixtures,
+            commandRevision: connection.studio?.command_revision ?? null,
             setupVersions: connection.studio?.setup_versions ?? [],
             liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,

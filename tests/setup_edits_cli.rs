@@ -489,7 +489,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5]);
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();
@@ -794,6 +794,7 @@ fn studio_batches_live_dashboard_in_the_same_frame_without_persisting_samples() 
                 id: active.id,
                 revision: active.revision,
                 library_revision: info.library_revision,
+                command_revision: None,
                 source_revision: None,
             },
             mode: control::SaveMode::Create,
@@ -1277,4 +1278,175 @@ fn mcp_round_trip(current: bool) {
     );
     assert_eq!(engine.show(), original);
     engine.stop();
+}
+
+#[test]
+fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let dev = |h: &Harness, args: &[&str], ok: bool| {
+        let out = h
+            .command()
+            .args(["command-dev", "--state-dir"])
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if ok {
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        } else {
+            Value::Null
+        }
+    };
+    let prior = h.disk();
+    let registry = fs::read(dir.join("connections.json")).unwrap();
+    let file = dir.join("command-sources.json");
+    assert!(!file.exists());
+    let create = [
+        "save-disk",
+        "--operation-id",
+        "first",
+        "--expected-revision",
+        "0",
+    ];
+    let saved = dev(&h, &create, true);
+    assert_eq!(saved["sources"][0]["enabled"], false);
+    let metadata = fs::read(&file).unwrap();
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(dev(&h, &create, true), saved);
+    assert_eq!(fs::read(&file).unwrap(), metadata);
+    dev(
+        &h,
+        &[
+            "save-disk",
+            "--operation-id",
+            "second",
+            "--expected-revision",
+            "0",
+        ],
+        false,
+    );
+    assert_eq!(h.disk(), prior);
+    let id = saved["saved"].as_str().unwrap();
+    let mut wire = dev(&h, &["setup", id], true);
+    assert_eq!(wire["schema_version"], 5);
+    assert_eq!(
+        wire["signals"][0]["field_id"],
+        saved["sources"][0]["fields"][0]["field_id"]
+    );
+    let mut api = wire["signals"][0].clone();
+    api["source"] = json!("api");
+    api["id"] = json!("weather");
+    let cpu: Value = serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    wire["signals"]
+        .as_array_mut()
+        .unwrap()
+        .extend([api, cpu["signals"][0].clone()]);
+    let doc: underglow::setup::SetupDocument = serde_json::from_value(wire).unwrap();
+    let guard = || {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let active = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: active.id,
+            revision: active.revision,
+            library_revision: info.library_revision,
+            source_revision: Some(0),
+            command_revision: info.command_revision,
+        }
+    };
+    let save = |expected| {
+        control::request(
+            &dir,
+            Action::StudioSave {
+                expected,
+                mode: SaveMode::Create,
+                document: doc.clone(),
+            },
+        )
+        .unwrap()
+    };
+    let base = guard();
+    assert_eq!(base.command_revision, Some(1));
+    for (api, command) in [
+        (Some(0), None),
+        (None, Some(1)),
+        (Some(1), Some(1)),
+        (Some(0), Some(0)),
+    ] {
+        let stale = StudioBase {
+            source_revision: api,
+            command_revision: command,
+            ..base.clone()
+        };
+        assert_eq!(save(stale)["reason"], "source_changed");
+        assert_eq!(h.disk(), prior);
+    }
+    let lock = fs::File::open(&dir).unwrap();
+    lock.try_lock().unwrap();
+    assert_eq!(save(base.clone())["reason"], "source_changed");
+    drop(lock);
+    let backup = dir.join("state.before-command-signals.json");
+    fs::create_dir(&backup).unwrap();
+    assert_eq!(save(base.clone())["reason"], "persistence_failed");
+    assert_eq!(h.disk(), prior);
+    assert_eq!(guard(), base);
+    fs::remove_dir(&backup).unwrap();
+    let response = save(base);
+    assert_eq!(response["ok"], true, "{response}");
+    let active = h.show();
+    assert_eq!(
+        active["document"]["signals"],
+        serde_json::to_value(&doc).unwrap()["signals"]
+    );
+    for boundary in [
+        "signals",
+        "system-metrics",
+        "api-signals",
+        "command-signals",
+    ] {
+        let path = dir.join(format!("state.before-{boundary}.json"));
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), active);
+    assert_eq!(
+        control::request(&dir, Action::StudioResume { expected: guard() }).unwrap()["reason"],
+        "source_unavailable"
+    );
+    assert_eq!(
+        h.call(&["resume"], None, false)["status"]["state"],
+        "paused"
+    );
+    let shown = h.call(&["preview"], None, true);
+    assert_eq!(shown["preview"]["meters"]["meter"]["health"], "unavailable");
+    assert_eq!(fs::read(&file).unwrap(), metadata);
+    assert_eq!(fs::read(dir.join("connections.json")).unwrap(), registry);
+    let state = String::from_utf8(h.disk()).unwrap();
+    for private in [
+        "/bin/df",
+        "-Pk",
+        "minimal-c-v1",
+        "sha256",
+        "execution_revision",
+    ] {
+        assert!(!state.contains(private), "{private}");
+    }
+    assert!(!dir.join("api-sources.json").exists());
 }

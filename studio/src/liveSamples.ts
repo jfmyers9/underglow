@@ -54,6 +54,6 @@ export function advanceField(previous:FieldReading|undefined, elapsed:number, wa
 
 export function fieldTokens(generation:string|null, fields:FieldReading[]) {
   return fields.filter(f=>f.health==="ready").map(f=>[
-    generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
+    "api",generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
   ].join(":"));
 }

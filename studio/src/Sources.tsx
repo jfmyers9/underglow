@@ -5,7 +5,7 @@ import { ApiSourceDetail } from "./ApiSourceDetail";
 import { count, friendly, partName, pathName, type Details, type Form, type List, type Source } from "./apiSources";
 import { Dialog } from "./Dialog";
 import type { ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
-import { NativeFields, EditApiSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
+import { NativeFields, EditFieldSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
 import { nativeBounds, type ApiReading, display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
 
@@ -63,7 +63,8 @@ export function Sources(props: Props) {
   const signal = draft.signals.find(s => s.id === id);
   const active = signal?.metric ?? metric;
   const field=draft.api_signals.find(s=>s.id===id);
-  const total=draft.signals.length+draft.api_signals.length;
+  const command=draft.command_signals.find(s=>s.id===id);
+  const total=draft.signals.length+draft.api_signals.length+draft.command_signals.length;
   useEffect(()=>{props.focus(page?undefined:field?.id);return ()=>props.focus(undefined);},[field?.id,page,props.focus]);
   return <Dialog title="Sources" close={close}>
     <div className="sources" data-api={!!page}>
@@ -71,7 +72,7 @@ export function Sources(props: Props) {
         <div className="label">System readings</div>
         {metrics.map(m => {
           const reading = sample(m);
-          return <button key={m} aria-pressed={!page && !signal && !field && metric === m} title={descriptions[m]}
+          return <button key={m} aria-pressed={!page && !signal && !field && !command && metric === m} title={descriptions[m]}
             onClick={() => {open(undefined); select(undefined); choose(m);}}>
             <span>{labels[m]}<small>{reading.status}</small></span>
             <output>{display(m, reading.value)}</output>
@@ -97,6 +98,9 @@ export function Sources(props: Props) {
         {draft.api_signals.map(s=><button key={s.id} aria-pressed={!page && field?.id===s.id}
           onClick={()=>{open();select(s.id);}}><span>{s.name}<small>API · {nativeBounds(s)}</small></span>
           {override(draft,s.id)!==undefined && <em>{s.example?"Example":"Simulated"}</em>}</button>)}
+        {draft.command_signals.map(s=><button key={s.id} aria-pressed={!page && command?.id===s.id}
+          onClick={()=>{open();select(s.id);}}><span>{s.name}<small>Command · {nativeBounds(s)}</small></span>
+          {override(draft,s.id)!==undefined && <em>Simulated</em>}</button>)}
         {!!Object.keys(draft.overrides).length && <button className="link restore" onClick={() => props.edit({kind:"all-live"})}>Return all to Live</button>}
       </div>
       {page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
@@ -117,6 +121,16 @@ export function Sources(props: Props) {
           update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
         <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
           refresh={()=>refresh(n=>n+1)} saved={(next,values)=>{if(next.saved)setExample({source:next.saved,values});setList(next);open(next.saved??undefined);}}/>) :
+      command ? <div className="source-detail" key={command.id}>
+        <h2>Edit command signal</h2>
+        <p>Simulate a value to preview this meter. Live command execution is unavailable.</p>
+        <EditFieldSignal signal={command} draft={draft} edit={props.edit}/>
+        <FieldPreview signal={command} draft={draft} edit={props.edit}/>
+        {!draft.layers.some(l=>l.meter?.signal===command.id) && <button className="link remove" onClick={async()=>{
+          if(await props.edit({kind:"delete-signal",id:command.id}))select(undefined);
+        }}>Delete signal</button>}
+        {props.error && <p className="invalid" role="alert">{props.error}</p>}
+      </div> :
       field ? <FieldDetail key={field.id} {...props} available={list?.sources} signal={field} select={select}
         source={list?.sources.find(s=>s.id===field.key.connection_id)} back={()=>open(field.key.connection_id)}/> :
       <SourceDetail key={signal?.id ?? "new " + active} {...props}
@@ -135,7 +149,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
   const linked = draft.layers.filter(l => signal && l.meter?.signal === signal.id);
   const charging = metric === "battery.charging";
   const bounds = charging ? {min_bp:0, max_bp:10000} : range(fields);
-  const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length < 16);
+  const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length+draft.command_signals.length < 16);
   async function submit(target?: string[]) {
     if (pending || !valid || (!signal && !bounds)) return;
     let action: Edit;
@@ -173,7 +187,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
       <label>Signal name<input aria-label="Signal name" value={name} maxLength={128} onChange={e => setName(e.target.value)}/></label>
       {charging ? <p>Charging has a fixed on/off range.</p> :
         <RangeFields fields={fields} initial={["0","100"]} update={change}/>}
-      {draft.signals.length+draft.api_signals.length >= 16 && <p className="invalid">This setup already has 16 signals. Reuse one or delete an unused signal.</p>}
+      {draft.signals.length+draft.api_signals.length+draft.command_signals.length >= 16 && <p className="invalid">This setup already has 16 signals. Reuse one or delete an unused signal.</p>}
     </>}
     {metric.startsWith("battery.") && sample(metric).value === null &&
       <p className="shared">{sample(metric).status}. You can still simulate this signal.</p>}
@@ -236,7 +250,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
   const [pending,wait]=useState(false);
   const [valid,validate]=useState(true);
   const linked=signal?draft.layers.filter(l=>l.meter?.signal===signal.id):[];
-  const full=!signal && draft.signals.length+draft.api_signals.length>=16;
+  const full=!signal && draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
   const disabled=pending || full || !valid || (!signal && !settings);
   async function submit(target?:string[]) {
     if(disabled)return;
@@ -263,7 +277,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
       className="link" onClick={back}>review source permissions</button>.</p>}
     {signal ? <>
       {props.generation && props.available && <Repair signal={signal} linked={linked} available={props.available} generation={props.generation} edit={edit}/>}
-      <EditApiSignal signal={signal} draft={draft} edit={edit} change={validate}/>
+      <EditFieldSignal signal={signal} draft={draft} edit={edit} change={validate}/>
       <FieldPreview signal={signal} draft={draft} sample={apiSample(signal)} edit={edit}/>
       {!linked.length?<button className="link remove" onClick={async()=>{
         if(await edit({kind:"delete-signal",id:signal.id}))select(undefined);

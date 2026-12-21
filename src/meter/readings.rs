@@ -1,5 +1,15 @@
 //! In-memory bindings for compiled meters. Field identities and units never
 //! enter the v1–v3 setup format or the system sample protocol.
+use serde::{Deserialize, Serialize};
+
+/// Provider identity is explicit even when two stores issue identical IDs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldProvider {
+    Api,
+    Command,
+}
+
 use super::{
     Health, MetricSample, MetricSet, MetricSnapshot, Milli, NumericRange, UnavailableReason,
 };
@@ -10,6 +20,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 pub enum ReadingKey<'a> {
     System(Metric),
     Field {
+        provider: FieldProvider,
         connection_id: &'a str,
         field_id: &'a str,
     },
@@ -17,6 +28,7 @@ pub enum ReadingKey<'a> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FieldSignal {
+    pub provider: FieldProvider,
     pub id: String,
     pub name: String,
     pub connection_id: String,
@@ -79,6 +91,7 @@ pub(crate) struct SignalSlot(usize);
 pub(super) struct Binding {
     pub(super) id: String,
     pub(super) name: String,
+    pub(super) provider: Option<FieldProvider>,
     pub(super) unit: Option<String>,
     pub(super) min: i64,
     pub(super) max: i64,
@@ -121,8 +134,8 @@ pub(crate) struct Readings {
     connections: Vec<Connection>,
 }
 
-#[derive(Default)]
 struct Connection {
+    provider: FieldProvider,
     id: String,
     sequence: Option<u64>,
     age: Duration,
@@ -166,13 +179,14 @@ impl Readings {
                 )
             } else {
                 let s = document
-                    .api_signals
+                    .field_signals
                     .iter()
                     .chain(fields)
                     .find(|s| s.id == id)
                     .expect("validated field signal");
                 (
                     ReadingKey::Field {
+                        provider: s.provider,
                         connection_id: &s.connection_id,
                         field_id: &s.field_id,
                     },
@@ -190,12 +204,17 @@ impl Readings {
                 Slot::System(metric)
             }
             ReadingKey::Field {
+                provider,
                 connection_id,
                 field_id,
-            } if enabled => self.field_slot(connection_id, field_id),
+            } if enabled => self.field_slot(provider, connection_id, field_id),
             ReadingKey::Field { .. } => Slot::Disabled,
         };
         self.bindings.push(Binding {
+            provider: match key {
+                ReadingKey::Field { provider, .. } => Some(provider),
+                ReadingKey::System(_) => None,
+            },
             id: id.into(),
             name: name.clone(),
             unit,
@@ -226,20 +245,27 @@ impl Readings {
         super::MeterReading::new(binding, binding.sample(self), coordinates)
     }
 
-    pub fn publication(&self, id: &str) -> Option<(u64, Duration)> {
-        let group = self.connections.iter().find(|g| g.id == id)?;
+    pub fn publication(&self, provider: FieldProvider, id: &str) -> Option<(u64, Duration)> {
+        let group = self
+            .connections
+            .iter()
+            .find(|g| g.provider == provider && g.id == id)?;
         Some((group.sequence?, group.age))
     }
 
-    fn field_slot(&mut self, connection_id: &str, field_id: &str) -> Slot {
+    fn field_slot(&mut self, provider: FieldProvider, connection_id: &str, field_id: &str) -> Slot {
         let connection = self
             .connections
             .iter()
-            .position(|c| c.id == connection_id)
+            .position(|c| c.provider == provider && c.id == connection_id)
             .unwrap_or_else(|| {
                 self.connections.push(Connection {
                     id: connection_id.into(),
-                    ..Default::default()
+                    provider,
+                    sequence: None,
+                    age: Duration::ZERO,
+                    max_age: Duration::ZERO,
+                    fields: vec![],
                 });
                 self.connections.len() - 1
             });
@@ -260,11 +286,11 @@ impl Readings {
     pub fn capture(
         &mut self,
         system: MetricSnapshot,
-        mut read: impl FnMut(&str) -> Option<FieldBatch>,
+        mut read: impl FnMut(FieldProvider, &str) -> Option<FieldBatch>,
     ) {
         self.system = system;
         for group in &mut self.connections {
-            let batch = read(&group.id);
+            let batch = read(group.provider, &group.id);
             group.sequence = batch.as_ref().map(|b| b.sequence);
             group.age = batch.as_ref().map_or(Duration::ZERO, |b| b.age);
             group.max_age = batch.as_ref().map_or(Duration::ZERO, |b| b.max_age);
@@ -288,7 +314,11 @@ impl Readings {
     pub fn retain_from(&mut self, previous: &Self, old: MetricSet, new: MetricSet) {
         self.system = previous.system.retained(old, new);
         for group in &mut self.connections {
-            if let Some(prior) = previous.connections.iter().find(|c| c.id == group.id) {
+            if let Some(prior) = previous
+                .connections
+                .iter()
+                .find(|c| c.provider == group.provider && c.id == group.id)
+            {
                 group.sequence = prior.sequence;
                 group.age = prior.age;
                 group.max_age = prior.max_age;

@@ -12,6 +12,7 @@ pub use crate::compositor::BlendMode;
 use crate::effects::EffectKind;
 use crate::key_targets::canonical_coord;
 use crate::layout::Zone;
+use crate::meter::{FieldProvider, FieldSignal};
 use crate::reactive::ReactiveKind;
 use crate::render::PaletteName;
 pub use crate::transitions::{Transition, TransitionCurve};
@@ -24,11 +25,13 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const SIGNAL_SCHEMA_VERSION: u32 = 2;
 pub const SYSTEM_METRICS_SCHEMA_VERSION: u32 = 3;
 pub const API_SCHEMA_VERSION: u32 = 4;
-pub const SUPPORTED_VERSIONS: [u32; 4] = [
+pub const COMMAND_SCHEMA_VERSION: u32 = 5;
+pub const SUPPORTED_VERSIONS: [u32; 5] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
     API_SCHEMA_VERSION,
+    COMMAND_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -45,7 +48,7 @@ pub struct SetupDocument {
     pub id: String,
     pub name: String,
     pub signals: Vec<SignalDefinition>,
-    pub api_signals: Vec<crate::meter::FieldSignal>,
+    pub field_signals: Vec<FieldSignal>,
     /// Bottom to top. Higher layers blend over lower layers.
     pub layers: Vec<Layer>,
     pub groups: BTreeMap<String, Vec<String>>,
@@ -76,21 +79,15 @@ struct SetupWire {
 #[serde(untagged)]
 enum WireSignal {
     System(SignalDefinition),
-    Api(ApiDefinition),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum ApiSource {
-    Api,
+    Field(FieldDefinition),
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ApiDefinition {
+struct FieldDefinition {
     id: String,
     name: String,
-    source: ApiSource,
+    source: FieldProvider,
     connection_id: String,
     field_id: String,
     unit: String,
@@ -101,13 +98,14 @@ struct ApiDefinition {
 impl TryFrom<SetupWire> for SetupDocument {
     type Error = &'static str;
     fn try_from(w: SetupWire) -> Result<Self, Self::Error> {
-        use crate::meter::{FieldSignal, Milli, NumericRange};
+        use crate::meter::{Milli, NumericRange};
         let mut signals = vec![];
-        let mut api_signals = vec![];
+        let mut field_signals = vec![];
         for item in w.signals {
             match item {
                 WireSignal::System(s) => signals.push(s),
-                WireSignal::Api(s) => api_signals.push(FieldSignal {
+                WireSignal::Field(s) => field_signals.push(FieldSignal {
+                    provider: s.source,
                     id: s.id,
                     name: s.name,
                     connection_id: s.connection_id,
@@ -123,7 +121,7 @@ impl TryFrom<SetupWire> for SetupDocument {
             id: w.id,
             name: w.name,
             signals,
-            api_signals,
+            field_signals,
             layers: w.layers,
             groups: w.groups,
         })
@@ -136,11 +134,11 @@ impl From<SetupDocument> for SetupWire {
             .signals
             .into_iter()
             .map(WireSignal::System)
-            .chain(doc.api_signals.into_iter().map(|s| {
-                WireSignal::Api(ApiDefinition {
+            .chain(doc.field_signals.into_iter().map(|s| {
+                WireSignal::Field(FieldDefinition {
                     id: s.id,
                     name: s.name,
-                    source: ApiSource::Api,
+                    source: s.provider,
                     connection_id: s.connection_id,
                     field_id: s.field_id,
                     unit: s.unit,
@@ -511,9 +509,30 @@ fn validate_keys(keys: &[String]) -> Result<(), String> {
 }
 
 impl SetupDocument {
+    pub fn fields_for(&self, provider: FieldProvider) -> impl Iterator<Item = &FieldSignal> {
+        self.field_signals
+            .iter()
+            .filter(move |s| s.provider == provider)
+    }
+
+    pub fn has_fields(&self, provider: FieldProvider) -> bool {
+        self.fields_for(provider).next().is_some()
+    }
+
+    pub fn required_fields(&self, provider: FieldProvider) -> impl Iterator<Item = &FieldSignal> {
+        self.fields_for(provider).filter(|s| {
+            self.layers.iter().any(|layer| {
+                layer.enabled && matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == &s.id)
+            })
+        })
+    }
+
     /// Include unused definitions. Older readers deserialize the entire document.
     pub fn minimum_schema_version(&self) -> u32 {
-        if !self.api_signals.is_empty() {
+        if self.has_fields(FieldProvider::Command) {
+            return COMMAND_SCHEMA_VERSION;
+        }
+        if !self.field_signals.is_empty() {
             return API_SCHEMA_VERSION;
         }
         self.signals
@@ -532,13 +551,10 @@ impl SetupDocument {
 
     // Extra definitions are available only to the in-memory compiler. A
     // v1–v3 document with dangling references still fails normal validation.
-    pub(crate) fn validate_with_fields(
-        &self,
-        fields: &[crate::meter::FieldSignal],
-    ) -> Result<(), String> {
+    pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3 or 4",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4 or 5",
                 self.schema_version
             ));
         }
@@ -549,7 +565,7 @@ impl SetupDocument {
                 self.schema_version
             ));
         }
-        if self.signals.len() + self.api_signals.len() + fields.len() > MAX_SIGNALS {
+        if self.signals.len() + self.field_signals.len() + fields.len() > MAX_SIGNALS {
             return Err("at most 16 signals are supported".into());
         }
         let mut signals = BTreeSet::new();
@@ -575,7 +591,7 @@ impl SetupDocument {
                 ));
             }
         }
-        for (index, field) in self.api_signals.iter().chain(fields).enumerate() {
+        for (index, field) in self.field_signals.iter().chain(fields).enumerate() {
             if !token(&field.id)
                 || !signals.insert(&field.id)
                 || !label(&field.name)

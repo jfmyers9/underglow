@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v4)
+# Canonical lighting setup format (v1–v5)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -34,6 +34,7 @@ control protocol all remain at v1.
 | 2 | CPU signals only | [CPU meter](../examples/cpu-meter.json) |
 | 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
 | 4 | At least one API field, optionally mixed with system signals | [Studio and engine](api-sources.md) |
+| 5 | At least one command field, optionally mixed with API and system signals | [Local disk preset](command-sources.md) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -111,6 +112,27 @@ v4 setups. Disabled meters and unused signals can reference unavailable
 fields. An enabled API meter needs a locally approved connection to resume.
 The v1 sharing restriction still applies.
 
+### Command signals in v5
+
+```json
+{"id":"disk-used","name":"Space used","source":"command",
+ "connection_id":"cmd-01","field_id":"field-01",
+ "unit":"%","min_milli":0,"max_milli":100000}
+```
+
+The IDs here are illustrative. The provider, connection ID and field ID
+together identify a reading. Matching IDs from another provider cannot
+supply its value. All three signal kinds share the same 16-signal limit
+and unique signal ID namespace. Command fields use the v4 numeric bounds.
+Executable paths, arguments, selectors and permission flags are invalid
+inside setups. Sharing rejects command signals, including unused ones.
+
+Removing the final command signal lets Studio select the minimum earlier
+schema. Removing only its layer keeps the field and still requires v5.
+Missing local bindings can be saved for repair. Live command approval is
+unavailable in Phase 9.2, so an enabled command meter blocks Resume.
+Opening, editing and simulating a setup never runs a command.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -186,6 +208,11 @@ records the required source revisions separately in engine state. Engine
 restart verifies those revisions before opening the keyboard. A user pause
 clears the activation record.
 
+For v5 saves pass `--command-revision` from `control studio-info`. Mixed
+API and command setups require both source revisions. The engine checks
+them under one lock before saving. The setup version advertises storage
+support only. It conveys no authority to execute a program.
+
 Studio checks `setup_versions` and the save and pause features before
 requesting a pause. The engine checks the selected setup and the entire
 library. Even one inactive setup can require a newer reader. Existing
@@ -198,21 +225,22 @@ snapshots next to `state.json`, including when running in simulation.
 | v2 → v3 | `state.before-system-metrics.json` |
 | v1 → v3 | Both files contain the same previous v1 state |
 | v3 → v4 | `state.before-api-signals.json` |
-| v1 or v2 → v4 | One identical copy for each crossed boundary |
+| v4 → v5 | `state.before-command-signals.json` |
+| Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
 
 To roll back, disable API updates and preserve the private `api-sources.json`
-separately. Pause lighting, stop the engine and ensure a service will not
+and `command-sources.json` separately. Pause lighting, stop the engine and ensure a service will not
 restart it. Preserve the newer `state.json` separately. Copy the appropriate
 pre-upgrade snapshot to `state.json` with private permissions (0600), leaving
 the original backup and `connections.json` intact. Start the older engine
 with `--paused` in the same state directory and verify the selected setup.
 Keep the matching `api-cooldowns.json` with the newer source store.
 Restoring an earlier setup snapshot does not revoke approvals or restore
-deleted fields. To return to v4, stop the earlier engine, restore the
+deleted fields. To return to the newer version, stop the earlier engine, restore the
 preserved library and matching private source files with mode 0600, and
 start the matching engine paused. Check every connection and shared copy
 before enabling requests or lighting. Later edits stay in the version

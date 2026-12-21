@@ -108,7 +108,7 @@ pub(super) fn live(cancelled: Arc<AtomicBool>) -> Result<Disk, Error> {
 
 struct SystemDf;
 
-fn df_path() -> Result<PathBuf, Error> {
+pub(super) fn df_path() -> Result<PathBuf, Error> {
     #[cfg(target_os = "macos")]
     let path = Path::new("/bin/df");
     #[cfg(not(target_os = "macos"))]
@@ -133,8 +133,9 @@ fn df_path() -> Result<PathBuf, Error> {
     Ok(canonical)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct FileIdentity {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FileIdentity {
     device: u64,
     inode: u64,
     changed: (i64, i64),
@@ -149,7 +150,7 @@ impl FileIdentity {
         }
     }
 
-    fn check_path(&self, path: &Path) -> Result<(), Error> {
+    pub(super) fn check_path(&self, path: &Path) -> Result<(), Error> {
         let meta = path.symlink_metadata().map_err(|_| Error::Identity)?;
         if !meta.is_file() || Self::from_metadata(&meta) != *self {
             return Err(Error::Identity);
@@ -158,14 +159,14 @@ impl FileIdentity {
     }
 }
 
-fn executable_id(file: Metadata) -> Result<FileIdentity, Error> {
+pub(super) fn executable_id(file: Metadata) -> Result<FileIdentity, Error> {
     if !file.is_file() || file.uid() != 0 || file.mode() & 0o6022 != 0 || file.mode() & 0o111 == 0 {
         return Err(Error::Identity);
     }
     Ok(FileIdentity::from_metadata(&file))
 }
 
-fn volume_id() -> Result<(u64, u64), Error> {
+pub(super) fn volume_id() -> Result<(u64, u64), Error> {
     let meta = fs::symlink_metadata(MOUNT).map_err(|_| Error::Identity)?;
     if !meta.is_dir() {
         return Err(Error::Identity);

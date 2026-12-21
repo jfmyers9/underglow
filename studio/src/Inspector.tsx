@@ -111,7 +111,7 @@ export function Inspector({ draft, layer, edit, sources }: {
   const gesture = useRef<string | undefined>(undefined);
   const meter = layer.meter!;
   const signal = draft.signals.find(s => s.id === meter.signal);
-  const field=draft.api_signals.find(s=>s.id===meter.signal);
+  const field=draft.api_signals.find(s=>s.id===meter.signal) ?? draft.command_signals.find(s=>s.id===meter.signal);
   function change(change: Change, group?: string) { edit({ kind: "meter", id: layer.id, change }, group); }
   return <aside className="inspector">
     <div className="block">
@@ -127,10 +127,11 @@ export function Inspector({ draft, layer, edit, sources }: {
         onChange={e => e.currentTarget.value ? change({ kind:"bind", signal: e.currentTarget.value }) : sources(true)}>
         {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}{s.name !== labels[s.metric] && " · " + labels[s.metric]}</option>)}
         {draft.api_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Web API</option>)}
+        {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command (offline)</option>)}
         <option value="">＋ New signal…</option>
       </select>
       {signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}
-      {field && <EditApiSignal signal={field} draft={draft} edit={edit}/>}
+      {field && <EditFieldSignal signal={field} draft={draft} edit={edit}/>}
     </div>
     <div className="block">
       <Gradient colors={meter.colors} apply={(colors, group) => change({ kind:"colors", colors }, group)}/>
@@ -147,7 +148,7 @@ export function Inspector({ draft, layer, edit, sources }: {
   </aside>;
 }
 
-import type {ApiSignal,FieldSettings} from "./draft";
+import type {ApiSignal,CommandSignal,FieldSettings} from "./draft";
 import {nativeRange} from "./signals";
 
 export function NativeFields({initial,change,commit}:{
@@ -181,8 +182,8 @@ export function NativeFields({initial,change,commit}:{
   </div>;
 }
 
-export function EditApiSignal({signal,draft,edit,change}:{
-  signal:ApiSignal;draft:Draft;edit:(e:Edit)=>void;change?:(valid:boolean)=>void;
+export function EditFieldSignal({signal,draft,edit,change}:{
+  signal:ApiSignal|CommandSignal;draft:Draft;edit:(e:Edit)=>void;change?:(valid:boolean)=>void;
 }) {
   const linked=draft.layers.filter(l=>l.meter?.signal===signal.id);
   return <>

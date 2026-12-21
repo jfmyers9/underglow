@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use underglow::external::{self, EventBatch, Limits, Message, Payload, Registry, Snapshot};
-use underglow::meter::{FieldBatch, MetricSet, MetricSnapshot};
+use underglow::meter::{FieldBatch, FieldProvider, MetricSet, MetricSnapshot};
 use underglow::setup::Metric;
 
 const MAX_FRAME: usize = 4096;
@@ -33,7 +33,8 @@ type FieldReader = dyn Fn(&str) -> Option<FieldBatch> + Send + Sync;
 #[derive(Clone)]
 pub(crate) struct SharedSources {
     external: Arc<Mutex<SourceState>>,
-    pub(crate) field_reader: Option<Arc<FieldReader>>,
+    pub(crate) api_reader: Option<Arc<FieldReader>>,
+    pub(crate) command_reader: Option<Arc<FieldReader>>,
     pub(crate) cpu: Monitor,
     pub(crate) memory: Monitor,
     pub(crate) battery: Monitor<2>,
@@ -48,7 +49,8 @@ pub(crate) struct Observation {
 impl Default for SharedSources {
     fn default() -> Self {
         Self {
-            field_reader: None,
+            api_reader: None,
+            command_reader: None,
             cpu: Monitor::new::<crate::cpu::Cpu>(),
             memory: Monitor::new::<crate::memory::Memory>(),
             battery: Monitor::new::<crate::battery::Battery>(),
@@ -66,7 +68,10 @@ impl SharedSources {
         runtime: &mut underglow::layer_runtime::CompiledSetup,
         metrics: MetricSnapshot,
     ) {
-        runtime.set_readings(metrics, |id| self.field_reader.as_ref()?(id));
+        runtime.set_readings(metrics, |provider, id| match provider {
+            FieldProvider::Api => self.api_reader.as_ref()?(id),
+            FieldProvider::Command => self.command_reader.as_ref()?(id),
+        });
     }
 
     /// Only renew demand for caches used by this frame. Workers own all OS reads.

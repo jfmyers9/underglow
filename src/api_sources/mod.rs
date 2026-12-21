@@ -2,7 +2,7 @@
 mod fields;
 mod live;
 mod studio;
-pub(crate) use live::{Live, authorization, required, review};
+pub(crate) use live::{Live, authorization, required, revision};
 pub(crate) use studio::{Builder, simulation};
 mod harness;
 mod scheduler;

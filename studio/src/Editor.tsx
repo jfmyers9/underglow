@@ -24,6 +24,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const meter = layer?.meter;
   const signal = draft?.signals.find(s => s.id === meter?.signal);
   const field=draft?.api_signals.find(s=>s.id===meter?.signal);
+  const command=draft?.command_signals.find(s=>s.id===meter?.signal);
   const [inspect,focus]=useState<string>();
   const fields=output?.apiReadings ? fieldDemand(draft,modal==="sources"?inspect:undefined):[];
   const supported = output?.liveMetrics ?? [];
@@ -129,9 +130,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               current.value!==null?(output?.apiFixtures?"Example · ":"Live · ")+nativeValue(current.value,s.unit):"API · "+nativeBounds(s)}</small></span>
           </button>;
         })}
-        {!draft.signals.length && !draft.api_signals.length && <p>Choose a source to create a signal.</p>}
+        {draft.command_signals.map(s=><button className="signal-row" key={s.id} onClick={()=>sources(s.id)}
+          data-simulated={override(draft,s.id)!==undefined}>
+          <span>{s.name}<small>{override(draft,s.id)===undefined?"Command · Offline":"Simulated · "+nativeValue(override(draft,s.id),s.unit)}</small></span>
+        </button>)}
+        {!draft.signals.length && !draft.api_signals.length && !draft.command_signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
-        <p className="privacy">{draft.api_signals.length?"Save selects this setup with lighting paused. Resume uses approved API sources and keeps running after Studio closes.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
+        <p className="privacy">{draft.command_signals.length?"Command signals are saved locally. Disable command layers to resume other lighting.":draft.api_signals.length?"Save selects this setup with lighting paused. Resume uses approved API sources and keeps running after Studio closes.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
       </aside>
       <div className="canvas">
         {!!idleApi.length && <p className="context" role="status">Idle API meters · {idleApi.join(" / ")}</p>}
@@ -155,6 +160,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           </div>}
         </div>
         {field && meter && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
+          normalized={reading?.normalized} keys={meter.keys.length}/>}
+        {command && meter && <FieldPreview key={command.id} draft={draft} signal={command} edit={edit}
           normalized={reading?.normalized} keys={meter.keys.length}/>}
         {signal && meter && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
           <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>

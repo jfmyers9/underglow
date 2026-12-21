@@ -23,6 +23,7 @@ mod profile;
 mod runner;
 mod sdk;
 mod signals;
+mod source_store;
 mod toys;
 
 use underglow::{effects, layout, render, scenes};
@@ -67,6 +68,9 @@ enum Command {
     /// Render one disk sample without a keyboard or persistent engine.
     #[command(hide = true)]
     DiskDev(command_sources::Options),
+    /// Inspect or save inert disk definitions in an explicit development directory.
+    #[command(name = "command-dev", hide = true)]
+    SourceDev(command_sources::store::Options),
     /// Control a running engine over its user-private Unix socket; emits JSON.
     Control(engine::ControlOptions),
     /// Serve lighting setup tools over local MCP stdio.
@@ -344,6 +348,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         | Command::Mcp
         | Command::ApiDev(_)
         | Command::DiskDev(_)
+        | Command::SourceDev(_)
         | Command::Control(_)
         | Command::External(_)
         | Command::Diagnostics(_)
@@ -363,6 +368,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     match cli.command {
+        Command::SourceDev(options) => command_sources::store::run(options)?,
         Command::DiskDev(options) => command_sources::run(options, interrupted)?,
         Command::ApiDev(options) => api_sources::run(options, &interrupted)?,
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
@@ -698,6 +704,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     preview_format,
                 );
             } else if !dry_run {
+                if config.setup.as_ref().is_some_and(command_sources::required) {
+                    return Err(command_sources::UNAVAILABLE.into());
+                }
                 let sdk_path = cli.sdk_path.or(config.sdk_path.clone());
                 let mut signal = build_config_signal(&config)?;
                 run_keyboard_signal(

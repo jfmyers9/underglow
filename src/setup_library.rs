@@ -82,7 +82,7 @@ pub fn same_content(left: &SetupDocument, right: &SetupDocument) -> bool {
 pub fn starter(starter: Starter, id: String, name: String) -> Result<SetupDocument, String> {
     let mut document = SetupDocument {
         signals: vec![],
-        api_signals: vec![],
+        field_signals: vec![],
         schema_version: crate::setup::SCHEMA_VERSION,
         revision: 0,
         id,

@@ -534,7 +534,7 @@ mod numeric {
             with_context(brightness, |ctx| {
                 runtime.validate_device(ctx.info).unwrap();
                 for case in weather::cases(brightness) {
-                    runtime.set_readings(cpu(MetricSample::ready(5000).unwrap()), |id| {
+                    runtime.set_readings(cpu(MetricSample::ready(5000).unwrap()), |_, id| {
                         case.provider.read(id)
                     });
                     assert_eq!(
@@ -609,7 +609,7 @@ mod numeric {
         doc.layers.push(duplicate);
         let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
         let provider = Provider::new([10000, 0, 0]);
-        runtime.set_readings(Default::default(), |id| provider.read(id));
+        runtime.set_readings(Default::default(), |_, id| provider.read(id));
         let check = |rt: &CompiledSetup, expected| {
             for id in ["temperature", "copy"] {
                 assert_eq!(rt.meter_reading(id).unwrap().normalized_bp, Some(expected));
@@ -636,15 +636,15 @@ mod numeric {
         let (doc, fields) = weather::mixed();
         let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
         let mut provider = Provider::new([10000, 95000, 500]);
-        runtime.set_readings(Default::default(), |id| provider.read(id));
+        runtime.set_readings(Default::default(), |_, id| provider.read(id));
         provider.batch.sequence += 1;
         provider.batch.age = Duration::from_secs(899);
         let data = Arc::make_mut(&mut provider.batch.fields);
         data.remove("relative_humidity_2m");
         data.insert("temperature_2m".into(), ready(0));
-        runtime.set_readings(Default::default(), |id| provider.read(id));
+        runtime.set_readings(Default::default(), |_, id| provider.read(id));
         assert_eq!(
-            runtime.field_publication("berlin"),
+            runtime.field_publication(underglow::meter::FieldProvider::Api, "berlin"),
             Some((2, Duration::from_secs(899)))
         );
         let temp = runtime.meter_reading("temperature").unwrap();
@@ -677,7 +677,7 @@ mod numeric {
             "precipitation".into(),
             FieldSample::Unavailable(UnavailableReason::IncompatibleUnits),
         );
-        runtime.set_readings(Default::default(), |id| provider.read(id));
+        runtime.set_readings(Default::default(), |_, id| provider.read(id));
         assert_eq!(
             runtime.meter_reading("humidity").unwrap().health,
             Health::Ready
@@ -686,8 +686,11 @@ mod numeric {
             runtime.meter_reading("rain").unwrap().health,
             Health::Unavailable
         );
-        runtime.set_readings(Default::default(), |_| None);
-        assert_eq!(runtime.field_publication("berlin"), None);
+        runtime.set_readings(Default::default(), |_, _| None);
+        assert_eq!(
+            runtime.field_publication(underglow::meter::FieldProvider::Api, "berlin"),
+            None
+        );
         assert_eq!(
             runtime.meter_reading("temperature").unwrap().health,
             Health::Unavailable
@@ -700,7 +703,7 @@ mod numeric {
         let mut runtime = CompiledSetup::compile_with_fields(&doc, &fields).unwrap();
         let berlin = Provider::new([10000, 95000, 0]);
         let oslo = Provider::new([-5000, 40000, 1000]);
-        runtime.set_readings(Default::default(), |id| berlin.read(id));
+        runtime.set_readings(Default::default(), |_, id| berlin.read(id));
         let registry = Registry::default();
         let install = |runtime: &mut CompiledSetup, doc: &SetupDocument, fields: &[_]| {
             runtime.reconfigure(
@@ -724,7 +727,7 @@ mod numeric {
             Some(10000)
         );
         assert_eq!(runtime.meter_reading("rain").unwrap().value_milli, None);
-        runtime.set_readings(Default::default(), |id| match id {
+        runtime.set_readings(Default::default(), |_, id| match id {
             "berlin" => berlin.read(id),
             "oslo" => Some(oslo.batch.clone()),
             _ => unreachable!(),
@@ -741,7 +744,9 @@ mod numeric {
             layer.enabled = false;
         }
         install(&mut runtime, &doc, &fields);
-        runtime.set_readings(Default::default(), |_| panic!("disabled field requested"));
+        runtime.set_readings(Default::default(), |_, _| {
+            panic!("disabled field requested")
+        });
         doc.layers[1].enabled = true;
         install(&mut runtime, &doc, &fields);
         assert_eq!(
@@ -765,7 +770,7 @@ mod numeric {
             (Milli::LIMIT, 12),
         ] {
             let provider = Provider::new([value, 0, 0]);
-            runtime.set_readings(Default::default(), |id| provider.read(id));
+            runtime.set_readings(Default::default(), |_, id| provider.read(id));
             let reading = runtime.meter_reading("temperature").unwrap();
             assert_eq!(reading.unit, Some("m/s"));
             assert_eq!(reading.value_milli, Some(value));
@@ -792,7 +797,7 @@ mod numeric {
 #[test]
 fn v4_has_local_bindings_only_and_compiles_like_the_in_memory_meter() {
     let (mut doc, fields) = dashboard::weather::mixed();
-    doc.api_signals = fields;
+    doc.field_signals = fields;
     doc.schema_version = doc.minimum_schema_version();
     assert_eq!(doc.schema_version, 4);
     let wire = serde_json::to_value(&doc).unwrap();
@@ -813,7 +818,7 @@ fn v4_has_local_bindings_only_and_compiles_like_the_in_memory_meter() {
     assert!(export_document(&doc, Format::Json).is_err());
     let mut runtime = CompiledSetup::compile(&doc).unwrap();
     let provider = dashboard::weather::Provider::new([-3500, 95000, 0]);
-    runtime.set_readings(Default::default(), |id| provider.read(id));
+    runtime.set_readings(Default::default(), |_, id| provider.read(id));
     assert_eq!(runtime.meter_reading("temperature").unwrap().lit_count, 1);
     for (key, value) in [
         ("source", json!("system")),
@@ -836,8 +841,171 @@ fn v4_has_local_bindings_only_and_compiles_like_the_in_memory_meter() {
     }
     doc.layers.clear();
     assert_eq!(doc.minimum_schema_version(), 4);
-    doc.api_signals.clear();
+    doc.field_signals.clear();
     assert_eq!(doc.minimum_schema_version(), 2);
     doc.signals.clear();
     assert_eq!(doc.minimum_schema_version(), 1);
+}
+
+#[test]
+fn v5_is_strict_and_downgrades_after_the_last_command_binding_is_removed() {
+    use underglow::meter::FieldProvider;
+    let (mut doc, fields) = dashboard::weather::mixed();
+    doc.field_signals = fields;
+    let mut command = doc.field_signals[0].clone();
+    command.id = "disk".into();
+    command.provider = FieldProvider::Command;
+    doc.field_signals.push(command.clone());
+    doc.schema_version = doc.minimum_schema_version();
+    assert_eq!(doc.schema_version, 5);
+    doc.validate().unwrap();
+    let wire = serde_json::to_value(&doc).unwrap();
+    assert_eq!(wire["signals"][4]["source"], "command");
+    assert_eq!(
+        serde_json::from_value::<SetupDocument>(wire.clone()).unwrap(),
+        doc
+    );
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+    for format in [Format::Json, Format::Toml] {
+        let bytes = match format {
+            Format::Json => wire.to_string(),
+            Format::Toml => doc.to_toml().unwrap(),
+        };
+        assert!(
+            ImportPreview::parse(bytes.as_bytes(), format)
+                .err()
+                .unwrap()
+                .contains("Command signals")
+        );
+        assert!(
+            export_document(&doc, format)
+                .unwrap_err()
+                .contains("Command signals")
+        );
+    }
+    for (key, bad) in [
+        ("program", json!("/bin/df")),
+        ("args", json!([])),
+        ("enabled", json!(true)),
+        ("grant", json!(true)),
+        ("sha256", json!("x")),
+        ("source", json!("cli")),
+        ("min_milli", json!(30000)),
+        ("max_milli", json!(1000000000001_i64)),
+        ("unit", json!("a\nb")),
+        ("connection_id", json!("")),
+        ("id", json!("temperature")),
+        ("id", wire["signals"][0]["id"].clone()),
+    ] {
+        let mut invalid = wire.clone();
+        invalid["signals"][4][key] = bad;
+        assert!(
+            serde_json::from_value::<SetupDocument>(invalid)
+                .map_or(true, |d| d.validate().is_err()),
+            "{key}"
+        );
+    }
+    doc.schema_version = 4;
+    assert!(doc.validate().is_err());
+    doc.schema_version = 5;
+    for i in 5..=16 {
+        let mut extra = command.clone();
+        extra.id = format!("disk-{i}");
+        doc.field_signals.push(extra);
+        assert_eq!(doc.validate().is_ok(), i < 16);
+    }
+    doc.field_signals
+        .retain(|s| s.provider == FieldProvider::Api);
+    assert!(doc.validate().is_err());
+    doc.schema_version = doc.minimum_schema_version();
+    assert_eq!(doc.schema_version, 4);
+    doc.validate().unwrap();
+}
+
+#[test]
+fn v5_identical_provider_ids_keep_independent_values_ages_and_sequences() {
+    use underglow::meter::{
+        FieldBatch,
+        FieldProvider::{Api, Command},
+        FieldSample, Milli,
+    };
+    let (mut doc, mut fields) = dashboard::weather::mixed();
+    fields[1].provider = Command;
+    fields[1].field_id = fields[0].field_id.clone();
+    doc.field_signals = fields;
+    doc.schema_version = 5;
+    let mut runtime = CompiledSetup::compile(&doc).unwrap();
+    let mut calls = vec![];
+    runtime.set_readings(cpu(MetricSample::ready(7500).unwrap()), |provider, id| {
+        assert_eq!(id, "berlin");
+        calls.push(provider);
+        let (sequence, age, value) = match provider {
+            Api => (1, 1, -3000),
+            Command => (42, 4, 44000),
+        };
+        Some(FieldBatch {
+            sequence,
+            age: Duration::from_secs(age),
+            max_age: Duration::from_secs(5),
+            fields: std::sync::Arc::new(
+                [(
+                    "temperature_2m".into(),
+                    FieldSample::Ready(Milli::new(value).unwrap()),
+                )]
+                .into(),
+            ),
+        })
+    });
+    calls.sort();
+    assert_eq!(calls, [Api, Command]);
+    assert_eq!(
+        runtime.field_publication(Api, "berlin"),
+        Some((1, Duration::from_secs(1)))
+    );
+    assert_eq!(
+        runtime.field_publication(Command, "berlin"),
+        Some((42, Duration::from_secs(4)))
+    );
+    assert_eq!(
+        runtime.meter_reading("humidity").unwrap().value_milli,
+        Some(44000)
+    );
+    assert_eq!(
+        runtime.meter_reading("temperature").unwrap().value_milli,
+        Some(-3000)
+    );
+    let registry = Registry::default();
+    let replace = |runtime: &mut CompiledSetup, doc: &SetupDocument| {
+        runtime.reconfigure(
+            CompiledSetup::compile(doc).unwrap(),
+            &registry.snapshot(),
+            &registry.events_since(0),
+            Duration::ZERO,
+        )
+    };
+    replace(&mut runtime, &doc);
+    assert_eq!(
+        runtime.meter_reading("humidity").unwrap().value_milli,
+        Some(44000)
+    );
+    // Remove all command slots, then change the provider of a retained field.
+    doc.field_signals[1].provider = Api;
+    doc.schema_version = 4;
+    replace(&mut runtime, &doc);
+    assert_eq!(runtime.field_publication(Command, "berlin"), None);
+    doc.field_signals[0].provider = Command;
+    doc.schema_version = 5;
+    replace(&mut runtime, &doc);
+    assert_eq!(
+        runtime.meter_reading("temperature").unwrap().value_milli,
+        None
+    );
+    assert_eq!(runtime.field_publication(Command, "berlin"), None);
+    assert_eq!(
+        runtime.field_publication(Api, "berlin"),
+        Some((1, Duration::from_secs(1)))
+    );
 }

@@ -72,7 +72,10 @@ impl Library<'_> {
         self.active
             .into_iter()
             .chain(&self.library.documents)
-            .filter(|doc| doc.api_signals.iter().any(|s| s.connection_id == id))
+            .filter(|doc| {
+                doc.fields_for(underglow::meter::FieldProvider::Api)
+                    .any(|s| s.connection_id == id)
+            })
             .map(|doc| doc.name.clone())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -411,7 +414,8 @@ mod tests {
         // Inactive setups also prevent deletion of a disabled source.
         let mut doc: SetupDocument =
             serde_json::from_str(include_str!("../../examples/cpu-meter.json")).unwrap();
-        doc.api_signals.push(FieldSignal {
+        doc.field_signals.push(FieldSignal {
+            provider: underglow::meter::FieldProvider::Api,
             id: "reading".into(),
             name: "Reading".into(),
             connection_id: source.id.clone(),

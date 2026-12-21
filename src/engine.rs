@@ -1,4 +1,5 @@
 //! User-local engine. No TCP listener; one bounded JSON request per connection.
+use crate::command_sources::{self, store::Store as CommandStore};
 use crate::config::AppConfig;
 use crate::ownership::{self, Error, Lease};
 use crate::render::PaletteName;
@@ -8,7 +9,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use underglow::control::{
     self, Action, ActiveSetup, Request, SaveMode, StudioBase, StudioInfo, StudioReason,
 };
 use underglow::layer_runtime::CompiledSetup;
-use underglow::meter::MetricSnapshot;
+use underglow::meter::{FieldProvider, MetricSnapshot};
 use underglow::setup::{
     Metric, SCHEMA_VERSION, SIGNAL_SCHEMA_VERSION, SYSTEM_METRICS_SCHEMA_VERSION, SetupDocument,
 };
@@ -413,6 +414,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
         (SIGNAL_SCHEMA_VERSION, "before-signals"),
         (SYSTEM_METRICS_SCHEMA_VERSION, "before-system-metrics"),
         (underglow::setup::API_SCHEMA_VERSION, "before-api-signals"),
+        (
+            underglow::setup::COMMAND_SCHEMA_VERSION,
+            "before-command-signals",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -426,7 +431,11 @@ fn publish_backup(dir: &Path, name: &str, bytes: &str) -> ProgramResult {
     let directory = File::open(dir)?;
     if let Ok(meta) = fs::symlink_metadata(&backup) {
         // A retry after a failed state commit may find an identical backup.
-        if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.uid() != directory.metadata()?.uid()
+            || meta.permissions().mode() & 0o7777 != 0o600
+        {
             return Err(format!("cannot replace existing state.{name}.json backup").into());
         }
         if read_limited(&backup)? == bytes {
@@ -464,7 +473,14 @@ fn needs_api(config: &AppConfig) -> bool {
         .is_some_and(|doc| !crate::api_sources::required(doc).is_empty())
 }
 
+fn needs_command(config: &AppConfig) -> bool {
+    config.setup.as_ref().is_some_and(command_sources::required)
+}
+
 fn authorized(dir: &Path, config: &AppConfig, state: &Saved) -> bool {
+    if needs_command(config) {
+        return false;
+    }
     !needs_api(config)
         || config
             .setup
@@ -474,8 +490,16 @@ fn authorized(dir: &Path, config: &AppConfig, state: &Saved) -> bool {
 }
 
 fn save(dir: &Path, state: &Saved) -> ProgramResult {
-    if state.enabled && !authorized(dir, &toml::from_str(&state.config)?, state) {
-        return Err("Review and enable the required API sources in Studio before resuming.".into());
+    if state.enabled {
+        let config = toml::from_str(&state.config)?;
+        if needs_command(&config) {
+            return Err(command_sources::UNAVAILABLE.into());
+        }
+        if !authorized(dir, &config, state) {
+            return Err(
+                "Review and enable the required API sources in Studio before resuming.".into(),
+            );
+        }
     }
     if let Some(library) = &state.setup_library {
         library.validate()?;
@@ -761,12 +785,10 @@ impl Runtime {
         }
         Ok(StudioInfo {
             generation: generation.into(),
-            setup_versions: vec![
-                SCHEMA_VERSION,
-                SIGNAL_SCHEMA_VERSION,
-                SYSTEM_METRICS_SCHEMA_VERSION,
-                underglow::setup::API_SCHEMA_VERSION,
-            ],
+            setup_versions: underglow::setup::SUPPORTED_VERSIONS.to_vec(),
+            command_revision: CommandStore::load(&self.dir)
+                .ok()
+                .map(|store| store.revision),
             supported_metrics: control::LIVE_METRICS.to_vec(),
             features,
             active_setup: self.config.setup.as_ref().map(|setup| ActiveSetup {
@@ -810,24 +832,45 @@ impl Runtime {
                 "The engine or setup changed. Reload or save a new copy.".into(),
             ));
         }
-        let needs_review = match &action {
-            Action::StudioSave { document, .. } => !document.api_signals.is_empty(),
-            Action::StudioResume { .. } => needs_api(&self.config),
-            _ => false,
-        };
-        let _review = match expected.source_revision {
-            Some(revision) => Some(crate::api_sources::review(&self.dir, revision).ok_or_else(
-                || {
-                    (
-                        SourceChanged,
-                        Error::from("Source settings changed. Review them again."),
-                    )
-                },
-            )?),
-            None if needs_review => {
-                return Err((SourceChanged, "Review API sources in Studio first.".into()));
+        let (api, command) = match &action {
+            Action::StudioSave { document, .. } => (
+                document.has_fields(FieldProvider::Api),
+                document.has_fields(FieldProvider::Command),
+            ),
+            Action::StudioResume { .. } if needs_command(&self.config) => {
+                return Err((SourceUnavailable, command_sources::UNAVAILABLE.into()));
             }
-            None => None,
+            Action::StudioResume { .. } => (needs_api(&self.config), false),
+            _ => (false, false),
+        };
+        let changed = || {
+            (
+                SourceChanged,
+                Error::from("Source settings changed. Review them again."),
+            )
+        };
+        // One lock spans both independent revision checks and the setup commit.
+        // A standalone pause without review guards never needs either store.
+        let _review = if api
+            || command
+            || expected.source_revision.is_some()
+            || expected.command_revision.is_some()
+        {
+            let lock = crate::source_store::lock(&self.dir).map_err(|_| changed())?;
+            if (api && expected.source_revision.is_none())
+                || expected
+                    .source_revision
+                    .is_some_and(|rev| crate::api_sources::revision(&self.dir) != Some(rev))
+                || (command && expected.command_revision.is_none())
+                || expected.command_revision.is_some_and(|rev| {
+                    !CommandStore::load(&self.dir).is_ok_and(|store| store.revision == rev)
+                })
+            {
+                return Err(changed());
+            }
+            Some(lock)
+        } else {
+            None
         };
         if matches!(action, Action::StudioPause { .. }) {
             return self.pause().map_err(|e| {
@@ -1100,6 +1143,9 @@ impl Runtime {
         table.insert("setup".into(), toml::Value::try_from(&document)?);
         let config = toml::to_string(&value)?;
         let parsed = validate(&config)?;
+        if self.saved.enabled && needs_command(&parsed) {
+            return Err(command_sources::UNAVAILABLE.into());
+        }
         if self.saved.enabled && (needs_api(&parsed) || needs_api(&self.config)) {
             return Err("Pause lighting before changing a setup with live API meters.".into());
         }
@@ -1404,6 +1450,9 @@ impl Runtime {
             }
             Action::Pause | Action::Stop => self.pause()?,
             Action::Resume => {
+                if needs_command(&self.config) {
+                    return Err(command_sources::UNAVAILABLE.into());
+                }
                 if crate::sdk::hardware_disabled() {
                     return Err(crate::sdk::SIMULATION_NOTICE.into());
                 }
@@ -1421,6 +1470,9 @@ impl Runtime {
                 };
                 migrate_saved(&mut candidate)?;
                 let parsed = validate(&candidate.config)?;
+                if candidate.enabled && needs_command(&parsed) {
+                    return Err(command_sources::UNAVAILABLE.into());
+                }
                 if candidate.enabled && needs_api(&parsed) {
                     return Err("Pause lighting and review API sources in Studio first.".into());
                 }
@@ -2079,7 +2131,7 @@ mod tests {
         let mut sources = crate::ingress::SharedSources::default();
         let provider = Arc::new(weather::Provider::new([-3500, 50000, 500]));
         let cache = provider.clone();
-        sources.field_reader = Some(Arc::new(move |id| cache.read(id)));
+        sources.api_reader = Some(Arc::new(move |id| cache.read(id)));
         let mut program = SetupProgram::from_runtime(
             CompiledSetup::compile_with_fields(&doc, &fields).unwrap(),
             sources,
@@ -2097,7 +2149,10 @@ mod tests {
         }
         program.shutdown(false).unwrap();
         let runtime = program.setup_runtime().unwrap();
-        assert_eq!(runtime.field_publication("berlin"), None);
+        assert_eq!(
+            runtime.field_publication(underglow::meter::FieldProvider::Api, "berlin"),
+            None
+        );
         assert!(runtime.selected_appearance("temperature").is_none());
     }
 
@@ -2115,7 +2170,7 @@ mod tests {
         for case in weather::cases(engine.config.brightness) {
             let provider = std::sync::Arc::new(case.provider);
             let cache = provider.clone();
-            engine.sources.field_reader = Some(std::sync::Arc::new(move |id| cache.read(id)));
+            engine.sources.api_reader = Some(std::sync::Arc::new(move |id| cache.read(id)));
             let cpu = MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(5000).unwrap());
             let preview = engine.preview(cpu).unwrap();
             assert_eq!(preview["rgb"], serde_json::json!(case.expected.as_bytes()));
@@ -2208,6 +2263,88 @@ mod tests {
     }
 
     #[test]
+    fn studio_direct_v5_ingress_never_falls_back_to_a_different_provider() {
+        let (mut doc, mut fields) = dashboard::weather::mixed();
+        fields[0].provider = FieldProvider::Command;
+        doc.field_signals = fields;
+        doc.schema_version = 5;
+        assert!(
+            crate::api_sources::required(&doc)
+                .iter()
+                .all(|key| key.field_id != "temperature_2m")
+        );
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        let api = dashboard::weather::Provider::new([28000, 90000, 200]);
+        let mut sources = crate::ingress::SharedSources::default();
+        sources.api_reader = Some(std::sync::Arc::new(move |id| api.read(id)));
+        sources.apply_readings(&mut runtime, MetricSnapshot::default());
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().value_milli,
+            None
+        );
+        let command = dashboard::weather::Provider::new([-1000, 12000, 0]);
+        sources.command_reader = Some(std::sync::Arc::new(move |id| command.read(id)));
+        sources.apply_readings(&mut runtime, MetricSnapshot::default());
+        assert_eq!(
+            runtime.meter_reading("temperature").unwrap().value_milli,
+            Some(-1000)
+        );
+        assert_eq!(
+            runtime.meter_reading("humidity").unwrap().value_milli,
+            Some(90000)
+        );
+    }
+
+    #[test]
+    fn studio_direct_v5_inactive_command_entry_and_rollback() {
+        let dir = std::env::temp_dir().join(crate::source_store::id("ug-v5").unwrap());
+        fs::create_dir(&dir).unwrap();
+        let mut prior = runtime(
+            include_str!("../examples/layers-profile.toml").into(),
+            dir.clone(),
+        )
+        .saved;
+        save(&dir, &prior).unwrap();
+        let bytes = fs::read(dir.join("state.json")).unwrap();
+        let (mut doc, mut fields) = dashboard::weather::mixed();
+        fields[0].provider = FieldProvider::Command;
+        doc.field_signals = fields;
+        doc.schema_version = doc.minimum_schema_version();
+        let mut next = prior.clone();
+        next.setup_library
+            .as_mut()
+            .unwrap()
+            .documents
+            .push(doc.clone());
+        let backup = dir.join("state.before-command-signals.json");
+        next.enabled = true;
+        assert!(save(&dir, &next).is_err());
+        assert!(!backup.exists());
+        next.enabled = false;
+        save(&dir, &next).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), bytes);
+        assert_eq!(required_setup_version(&next).unwrap(), 5);
+        prior.setup_library.as_mut().unwrap().revision += 1;
+        save(&dir, &prior).unwrap();
+        let second = fs::read(dir.join("state.json")).unwrap();
+        save(&dir, &next).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), bytes);
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("state.before-command-signals.")
+                && fs::read(f.path()).unwrap() == second
+        }));
+        next.config =
+            toml::to_string(&std::collections::BTreeMap::from([("setup", &doc)])).unwrap();
+        next.enabled = true;
+        let parsed = toml::from_str(&next.config).unwrap();
+        assert!(!authorized(&dir, &parsed, &next));
+        assert!(save(&dir, &next).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn studio_direct_v4_upgrade_includes_inactive_entries_and_fails_closed() {
         let dir = std::env::temp_dir().join(format!("ug-v4-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -2219,7 +2356,7 @@ mod tests {
         save(&dir, &old).unwrap();
         let prior = fs::read(dir.join("state.json")).unwrap();
         let (mut doc, fields) = dashboard::weather::mixed();
-        doc.api_signals = fields;
+        doc.field_signals = fields;
         doc.schema_version = 4;
         let mut next = old.clone();
         next.setup_library

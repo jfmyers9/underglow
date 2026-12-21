@@ -1,6 +1,17 @@
-//! Developer-only, one-shot disk preview. No connection store, polling, IPC or SDK.
+//! Private command definitions and an independent one-shot disk preview.
+//! Saving metadata never starts the runner.
 mod readers;
 mod runner;
+pub(crate) mod store;
+
+pub(crate) const UNAVAILABLE: &str =
+    "Live commands are unavailable. Disable command layers before resuming lighting.";
+
+pub(crate) fn required(doc: &SetupDocument) -> bool {
+    doc.required_fields(underglow::meter::FieldProvider::Command)
+        .next()
+        .is_some()
+}
 
 use crate::ownership::Error;
 use crate::preview::{self, PreviewFormat};
@@ -75,6 +86,7 @@ impl Disk {
 
 fn meter() -> Result<(SetupDocument, FieldSignal), Error> {
     let signal = FieldSignal {
+        provider: underglow::meter::FieldProvider::Command,
         id: "disk-used".into(),
         name: "Space used".into(),
         connection_id: CONNECTION.into(),
@@ -108,7 +120,7 @@ fn meter() -> Result<(SetupDocument, FieldSignal), Error> {
         schema_version: 1,
         revision: 0,
         signals: vec![],
-        api_signals: vec![],
+        field_signals: vec![],
         layers: vec![layer],
         groups: Default::default(),
     };
@@ -129,8 +141,9 @@ pub fn run(options: Options, interrupted: Arc<AtomicBool>) -> Result<(), Error> 
     let layout = KeyboardLayout::for_device(&info);
     runtime.validate_device(&info)?;
     let batch = disk.batch();
-    runtime.set_readings(MetricSnapshot::default(), |id| {
-        (id == CONNECTION).then(|| batch.clone())
+    runtime.set_readings(MetricSnapshot::default(), |provider, id| {
+        (provider == underglow::meter::FieldProvider::Command && id == CONNECTION)
+            .then(|| batch.clone())
     });
     let frame = runtime.render(
         &RenderContext {
@@ -198,6 +211,7 @@ mod tests {
     fn two_fields_share_a_batch_and_reveal_the_current_cpu_layer() {
         let (mut doc, used) = meter().unwrap();
         let available = FieldSignal {
+            provider: underglow::meter::FieldProvider::Command,
             id: "free".into(),
             name: "Available".into(),
             connection_id: CONNECTION.into(),
@@ -285,7 +299,8 @@ mod tests {
             let mut calls = 0;
             runtime.set_readings(
                 MetricSnapshot::single(Metric::CpuUsage, MetricSample::ready(cpu_bp).unwrap()),
-                |id| {
+                |provider, id| {
+                    assert_eq!(provider, underglow::meter::FieldProvider::Command);
                     assert_eq!(id, CONNECTION);
                     calls += 1;
                     Some(disk.batch())

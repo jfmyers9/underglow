@@ -41,9 +41,9 @@ fn rejection(reply: &serde_json::Value) -> String {
     use StudioReason::*;
     let message = match serde_json::from_value(reply["reason"].clone()).ok() {
         Some(Conflict) => CONFLICT,
-        Some(SourceChanged) => "API source settings changed. Review them again before continuing.",
+        Some(SourceChanged) => "Source settings changed. Review them again before continuing.",
         Some(SourceUnavailable) => {
-            "Open Sources to enable or repair the API fields used by enabled meters."
+            "Review the sources used by enabled meters. Disable layers whose sources are unavailable."
         }
         Some(PauseRequired) => "The engine has not confirmed a clean pause. Pause lighting first.",
         Some(InvalidDocument) => "Check the setup and library size limits. Your draft is intact.",
@@ -76,9 +76,10 @@ pub fn save(
     doc: SetupDocument,
     pause: bool,
     source_revision: Option<String>,
+    command_revision: Option<String>,
 ) -> Result<(Origin, SetupDocument), String> {
     let mut base = expected.guard()?;
-    if !doc.api_signals.is_empty() {
+    if doc.has_fields(underglow::meter::FieldProvider::Api) {
         base.source_revision = Some(
             source_revision
                 .ok_or("Review API sources before saving.")?
@@ -92,7 +93,8 @@ pub fn save(
         .ok()
         .and_then(|reply| reply.studio)
         .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
-    if (!doc.api_signals.is_empty() && !info.features.iter().any(|f| f == control::api::ACTIVATION))
+    if (doc.has_fields(underglow::meter::FieldProvider::Api)
+        && !info.features.iter().any(|f| f == control::api::ACTIVATION))
         || !info.setup_versions.contains(&doc.schema_version)
         || !info.features.iter().any(|f| f == "studio-save")
         || (pause && !info.features.iter().any(|f| f == "studio-pause"))
@@ -101,6 +103,18 @@ pub fn save(
             "Update the engine to save setup v{}. Lighting is unchanged.",
             doc.schema_version
         ));
+    }
+    if doc.has_fields(underglow::meter::FieldProvider::Command) {
+        let reviewed = command_revision
+            .ok_or("Review command sources before saving.")?
+            .parse()
+            .map_err(|_| "Invalid command source revision.")?;
+        if Some(reviewed) != info.command_revision {
+            return Err(
+                "Command sources changed. Review them again. Lighting is unchanged.".into(),
+            );
+        }
+        base.command_revision = Some(reviewed);
     }
     let supported = info.live_metrics();
     if doc.signals.iter().any(|s| !supported.contains(&s.metric)) {
@@ -236,6 +250,45 @@ mod tests {
     }
 
     #[test]
+    fn changed_command_revision_blocks_save_before_pause() {
+        let dir = std::env::temp_dir().join(format!("ug-v5-guard-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let doc: SetupDocument = serde_json::from_value(json!({
+            "schema_version":5,"id":"disk","name":"Disk","layers":[],
+            "signals":[{"id":"used","source":"command","name":"Disk","unit":"%",
+                "connection_id":"local","field_id":"used","min_milli":0,"max_milli":100000}]
+        }))
+        .unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+                "studio-info"
+            );
+            let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"active","brightness":255},
+                "studio":{"generation":"test","setup_versions":[1,2,3,4,5],"features":["studio-save","studio-pause"],
+                "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8,"command_revision":2}});
+            writeln!(stream, "{reply}").unwrap();
+        });
+        let err = save(
+            &dir,
+            origin(),
+            SaveMode::Create,
+            doc,
+            true,
+            None,
+            Some("1".into()),
+        )
+        .unwrap_err();
+        assert!(err.contains("Command sources changed"), "{err}");
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn older_engine_is_rejected_before_requesting_a_pause_for_v3() {
         let dir = std::env::temp_dir().join(format!("ug-v3-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -255,7 +308,7 @@ mod tests {
                 "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8}});
             writeln!(stream, "{reply}").unwrap();
         });
-        let error = save(&dir, origin(), SaveMode::Create, doc, true, None).unwrap_err();
+        let error = save(&dir, origin(), SaveMode::Create, doc, true, None, None).unwrap_err();
         assert!(error.contains("Update the engine"), "{error}");
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
@@ -298,7 +351,7 @@ mod tests {
                 writeln!(stream, "{reply}").unwrap();
             }
         });
-        let (ack, saved) = save(&dir, origin(), SaveMode::Active, doc, false, None).unwrap();
+        let (ack, saved) = save(&dir, origin(), SaveMode::Active, doc, false, None, None).unwrap();
         assert_eq!(saved.revision, 4);
         assert_eq!(ack.guard().unwrap().library_revision, 9);
         server.join().unwrap();

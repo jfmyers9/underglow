@@ -174,11 +174,14 @@ impl Editor {
 
     pub fn accepts(&self, keys: &[FieldKey]) -> bool {
         keys.iter().all(|k| {
-            self.draft.doc.api_signals.iter().any(|s| {
-                s.connection_id == k.connection_id
-                    && s.field_id == k.field_id
-                    && self.draft.sample(&s.id).is_none()
-            })
+            self.draft
+                .doc
+                .fields_for(underglow::meter::FieldProvider::Api)
+                .any(|s| {
+                    s.connection_id == k.connection_id
+                        && s.field_id == k.field_id
+                        && self.draft.sample(&s.id).is_none()
+                })
         })
     }
 
@@ -193,7 +196,7 @@ impl Editor {
                     now.checked_add(Duration::from_millis(f.max_age_ms.saturating_sub(age)))
             {
                 let token = format!(
-                    "{}:{}:{}:{}:{}",
+                    "api:{}:{}:{}:{}:{}",
                     batch.generation, f.key.connection_id, f.key.field_id, f.revision, f.sequence
                 );
                 self.fields
@@ -207,7 +210,7 @@ impl Editor {
         generation: String,
         values: Values,
         brightness: u8,
-        read: impl FnMut(&str) -> Option<underglow::meter::FieldBatch>,
+        mut read_api: impl FnMut(&str) -> Option<underglow::meter::FieldBatch>,
     ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
         let cpu = values.cpu.map(MetricSample::ready).transpose()?;
@@ -230,7 +233,11 @@ impl Editor {
                 ..Default::default()
             }
         });
-        self.runtime.set_readings(snapshot, read);
+        self.runtime
+            .set_readings(snapshot, |provider, id| match provider {
+                underglow::meter::FieldProvider::Api => read_api(id),
+                underglow::meter::FieldProvider::Command => None,
+            });
         let elapsed = self.start.elapsed();
         let dt = elapsed.saturating_sub(self.previous).as_secs_f32().min(0.1);
         self.previous = elapsed;
@@ -340,6 +347,7 @@ pub async fn save_setup(
     copy: Option<String>,
     pause: bool,
     source_revision: Option<String>,
+    command_revision: Option<String>,
 ) -> Result<View, String> {
     let (_reservation, (mode, doc)) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
@@ -356,6 +364,7 @@ pub async fn save_setup(
             doc,
             pause,
             source_revision,
+            command_revision,
         )
     })
     .await?;
@@ -553,6 +562,77 @@ mod tests {
     }
 
     #[test]
+    fn command_signals_never_consume_matching_api_tokens_or_keep_foreign_overrides() {
+        use serde_json::json;
+        use underglow::meter::FieldProvider;
+        let mut editor = Editor::new().unwrap();
+        let key = json!({"connection_id":"same","field_id":"same"});
+        apply(&mut editor,serde_json::from_value(json!({
+            "kind":"create-field","key":key,"settings":{"name":"Disk","min_milli":0,"max_milli":100000,"unit":"%"},
+            "destination":{"kind":"meter","keys":["F1","F2","F3","F4"]}
+        })).unwrap());
+        let id = editor.draft.doc.field_signals[0].id.clone();
+        apply(
+            &mut editor,
+            Edit::SimulateField {
+                id: id.clone(),
+                value_milli: Some(10000),
+            },
+        );
+        let mut doc = editor.draft.doc.clone();
+        doc.field_signals[0].provider = FieldProvider::Command;
+        doc.schema_version = doc.minimum_schema_version();
+        editor.draft.commit(
+            doc.clone(),
+            &Edit::Rename {
+                name: "test".into(),
+            },
+            None,
+        );
+        editor.install(compile(&doc, &editor.info).unwrap());
+        let view = serde_json::to_value(editor.draft.view()).unwrap();
+        assert_eq!(view["command_signals"][0]["name"], "Disk");
+        assert_eq!(view["api_signals"], json!([]));
+        assert_eq!(view["overrides"], json!({}));
+        assert!(!editor.accepts(&[serde_json::from_value(key.clone()).unwrap()]));
+        let relink =
+            serde_json::from_value(json!({"kind":"relink-field","id":id,"key":key})).unwrap();
+        assert!(editor.draft.candidate(&relink).is_err());
+        let batch = serde_json::from_value(json!({"generation":"engine","samples":{},"fields":[{
+            "key":key,"revision":"2","sequence":"1","age_ms":1,"max_age_ms":60000,
+            "health":"ready","value_milli":100000,"reason":null
+        }]}))
+        .unwrap();
+        editor.cache(&batch);
+        let frame = editor
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    fields: vec!["api:engine:same:same:2:1".into()],
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
+        assert_eq!(frame.meters["meter-1"].value_milli, None);
+        apply(
+            &mut editor,
+            Edit::SimulateField {
+                id: id.clone(),
+                value_milli: Some(50000),
+            },
+        );
+        assert_eq!(render(&mut editor, None).meters["meter-1"].lit, 2);
+        assert_eq!(editor.draft.doc, doc);
+        apply(&mut editor, meter(Change::Remove));
+        assert_eq!(editor.draft.doc.schema_version, 5);
+        apply(&mut editor, Edit::DeleteSignal { id });
+        assert_eq!(editor.draft.doc.schema_version, 1);
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.schema_version, 5);
+    }
+
+    #[test]
     fn field_draft_preview_reuses_live_batch_and_keeps_simulation_private() {
         use serde_json::json;
         let mut editor = Editor::new().unwrap();
@@ -567,7 +647,7 @@ mod tests {
             }))
             .unwrap(),
         );
-        let signal = editor.draft.doc.api_signals[0].id.clone();
+        let signal = editor.draft.doc.field_signals[0].id.clone();
         let doc = editor.draft.doc.clone();
         assert_eq!(doc.schema_version, 4);
         let batch = serde_json::from_value(json!({"generation":"engine","samples":{},"fields":[{
@@ -588,7 +668,7 @@ mod tests {
             )
             .unwrap()
         };
-        let token = "engine:weather:temp:2:1";
+        let token = "api:engine:weather:temp:2:1";
         let frame = render(&mut editor, token);
         assert_eq!(frame.meters["meter-1"].lit, 6);
         assert_eq!(frame.meters["meter-2"].value_milli, Some(-1000));
@@ -638,7 +718,7 @@ mod tests {
                 .is_err()
         );
         apply(&mut editor, Edit::Undo);
-        assert!(editor.draft.doc.api_signals.is_empty());
+        assert!(editor.draft.doc.field_signals.is_empty());
         assert_eq!(editor.draft.doc.layers.len(), 1);
     }
 
@@ -677,8 +757,8 @@ mod tests {
         let wire = serde_json::to_string(&saved).unwrap();
         assert!(!wire.contains("example") && !wire.contains("overrides"));
         let mut expected = editor.draft.doc.clone();
-        expected.api_signals[0].connection_id = "replacement".into();
-        expected.api_signals[0].field_id = "reading".into();
+        expected.field_signals[0].connection_id = "replacement".into();
+        expected.field_signals[0].field_id = "reading".into();
         apply(
             &mut editor,
             Edit::RelinkField {
@@ -693,7 +773,7 @@ mod tests {
         assert!(editor.draft.sample("temperature").is_none());
         assert!(editor.draft.sample("humidity").is_some());
         apply(&mut editor, Edit::Undo);
-        assert_eq!(editor.draft.doc.api_signals[0].connection_id, "berlin");
+        assert_eq!(editor.draft.doc.field_signals[0].connection_id, "berlin");
         let reopened: SetupDocument = serde_json::from_str(&wire).unwrap();
         editor.draft.replace(origin, reopened);
         assert!(editor.draft.live());

@@ -2796,6 +2796,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "png",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

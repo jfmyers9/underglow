@@ -90,7 +90,7 @@ impl Live {
     // publication. Demand and access checks happen separately from rendering.
     pub fn attach(&self, sources: &mut crate::ingress::SharedSources) {
         let cache = self.0.clone();
-        sources.field_reader = Some(Arc::new(move |id| {
+        sources.api_reader = Some(Arc::new(move |id| {
             cache.lock().ok()?.peek(id, Instant::now())
         }));
     }
@@ -180,15 +180,10 @@ impl Live {
     }
 }
 
-use underglow::setup::{Renderer, SetupDocument};
+use underglow::setup::SetupDocument;
 
 pub(crate) fn required(doc: &SetupDocument) -> Vec<FieldKey> {
-    doc.api_signals
-        .iter()
-        .filter(|s| {
-            doc.layers.iter().any(|layer|layer.enabled &&
-        matches!(&layer.renderer,Renderer::GradientMeter{signal_id,..} if *signal_id==s.id))
-        })
+    doc.required_fields(underglow::meter::FieldProvider::Api)
         .map(|s| FieldKey {
             connection_id: s.connection_id.clone(),
             field_id: s.field_id.clone(),
@@ -198,12 +193,9 @@ pub(crate) fn required(doc: &SetupDocument) -> Vec<FieldKey> {
         .collect()
 }
 
-// Source mutations and admission use the same directory lock, including
-// writes from a separate CLI process. Hold it through the setup commit.
-pub(crate) fn review(dir: &Path, expected: u64) -> Option<std::fs::File> {
-    let file = std::fs::File::open(dir).ok()?;
-    file.try_lock().ok()?;
-    (Store::load(dir).ok()?.revision == expected).then_some(file)
+// The engine holds the shared source directory lock during review.
+pub(crate) fn revision(dir: &Path) -> Option<u64> {
+    Some(Store::load(dir).ok()?.revision)
 }
 
 pub(crate) fn authorization(dir: &Path, doc: &SetupDocument) -> Option<BTreeMap<String, u64>> {

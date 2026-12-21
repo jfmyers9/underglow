@@ -1,15 +1,23 @@
 //! Separate from managed executable connections. Only reviewed, typed edits
 //! reach the writer. Nothing here loads an SDK or sends a request.
 use super::*;
-use std::{
-    collections::BTreeSet,
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path as FsPath,
-};
+use crate::source_store::{self, label, private_read, private_write, valid_id};
+use std::{collections::BTreeSet, path::Path as FsPath};
 
-const LIMIT: usize = 256 * 1024;
+impl From<source_store::Error> for Error {
+    fn from(value: source_store::Error) -> Self {
+        match value {
+            source_store::Error::Definition => Error::Definition,
+            source_store::Error::Store => Error::Store,
+            source_store::Error::Conflict => Error::Conflict,
+        }
+    }
+}
+
+pub(super) fn id(prefix: &str) -> Result<String> {
+    Ok(source_store::id(prefix)?)
+}
+
 const FILE: &str = "api-sources.json";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,20 +50,6 @@ impl Default for Store {
     }
 }
 
-pub(super) fn id(prefix: &str) -> Result<String> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| Error::Store)?;
-    Ok(format!("{prefix}-{:032x}", u128::from_be_bytes(bytes)))
-}
-fn valid_id(id: &str, prefix: &str) -> bool {
-    id.strip_prefix(prefix)
-        .and_then(|v| v.strip_prefix('-'))
-        .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-fn label(s: &str) -> bool {
-    !s.is_empty() && s.trim() == s && s.len() <= 128 && !s.chars().any(char::is_control)
-}
-
 impl Source {
     pub fn approved(&self) -> bool {
         self.enabled && self.approved_revision == Some(self.revision)
@@ -83,20 +77,6 @@ impl Source {
         }
         Ok(())
     }
-}
-
-fn directory(dir: &FsPath) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(dir)
-        .map_err(|_| Error::Store)?;
-    let meta = file.metadata().map_err(|_| Error::Store)?;
-    // SAFETY: geteuid reads the process identity and takes no arguments.
-    if meta.mode() & 0o777 != 0o700 || meta.uid() != unsafe { libc::geteuid() } {
-        return Err(Error::Store);
-    }
-    Ok(file)
 }
 
 impl Store {
@@ -137,8 +117,7 @@ impl Store {
     // A single process serializes mutations. Lock the directory across the final
     // compare and rename as a guard against a second development process.
     fn commit(&mut self, dir: &FsPath, mut next: Self) -> Result<()> {
-        let directory = directory(dir)?;
-        directory.try_lock().map_err(|_| Error::Conflict)?;
+        let directory = source_store::lock(dir)?;
         if Self::load(dir)? != *self {
             return Err(Error::Conflict);
         }
@@ -296,56 +275,6 @@ pub struct Draft {
     pub fields: Vec<Selection>,
 }
 
-fn private_read(dir: &FsPath, name: &str) -> Result<Option<Vec<u8>>> {
-    let owner = directory(dir)?.metadata().map_err(|_| Error::Store)?.uid();
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(dir.join(name))
-    {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(Error::Store),
-    };
-    let meta = file.metadata().map_err(|_| Error::Store)?;
-    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o777 != 0o600 || meta.uid() != owner {
-        return Err(Error::Store);
-    }
-    let mut bytes = vec![];
-    file.take(LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Error::Store)?;
-    if bytes.len() > LIMIT {
-        return Err(Error::Store);
-    }
-    Ok(Some(bytes))
-}
-
-fn private_write(dir: &FsPath, name: &str, value: &impl Serialize) -> Result<()> {
-    let mut bytes = serde_json::to_vec(value).map_err(|_| Error::Definition)?;
-    bytes.push(b'\n');
-    if bytes.len() > LIMIT {
-        return Err(Error::Definition);
-    }
-    let tmp = dir.join(id(".api-sources")?);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|_| Error::Store)?;
-    if file
-        .write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .and_then(|_| fs::rename(&tmp, dir.join(name)))
-        .is_err()
-    {
-        let _ = fs::remove_file(tmp);
-        return Err(Error::Store);
-    }
-    Ok(())
-}
-
 // Development commands are separate processes. Preserve admission times and
 // server cooldowns across restarts without saving queries or numeric data.
 pub fn pace(
@@ -357,8 +286,7 @@ pub fn pace(
 ) -> Result<()> {
     use std::collections::BTreeMap;
     const FILE: &str = "api-cooldowns.json";
-    let directory = directory(dir)?;
-    directory.try_lock().map_err(|_| Error::Conflict)?;
+    let directory = source_store::lock(dir)?;
     let mut due: BTreeMap<String, u64> = match private_read(dir, FILE)? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| Error::Store)?,
         None => BTreeMap::new(),

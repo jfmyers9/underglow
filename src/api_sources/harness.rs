@@ -205,7 +205,7 @@ pub fn run(opts: Options, stop: &AtomicBool) -> std::result::Result<(), AppError
             let scheduler = Arc::new(Mutex::new(scheduler));
             let mut shared = crate::ingress::SharedSources::default();
             let reader = scheduler.clone();
-            shared.field_reader = Some(Arc::new(move |key| {
+            shared.api_reader = Some(Arc::new(move |key| {
                 reader.try_lock().ok()?.read(key, Instant::now())
             }));
             let mut compiled = compiled;
@@ -224,9 +224,11 @@ pub fn run(opts: Options, stop: &AtomicBool) -> std::result::Result<(), AppError
                 }
                 let stamp = if let Some((_, runtime)) = &mut compiled {
                     shared.apply_readings(runtime, shared.metrics(runtime.requirements().metrics));
-                    runtime.field_publication(&id).map(|(seq, _)| seq)
+                    runtime
+                        .field_publication(underglow::meter::FieldProvider::Api, &id)
+                        .map(|(seq, _)| seq)
                 } else {
-                    shared.field_reader.as_ref().unwrap()(&id).map(|b| b.sequence)
+                    shared.api_reader.as_ref().unwrap()(&id).map(|b| b.sequence)
                 };
                 let error = {
                     let mut guard = scheduler.lock().map_err(|_| Error::Offline)?;

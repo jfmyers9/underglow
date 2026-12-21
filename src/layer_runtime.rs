@@ -10,8 +10,8 @@ use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
 use crate::meter::{
-    FieldBatch, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot, ReadingSample,
-    Readings, SignalSlot,
+    FieldBatch, FieldProvider, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot,
+    ReadingSample, Readings, SignalSlot,
 };
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
@@ -275,14 +275,14 @@ impl CompiledSetup {
     /// Install after observing the current tick. Replace the whole frame so
     /// omitted metrics cannot keep a previous value.
     pub fn set_metric_snapshot(&mut self, metrics: MetricSnapshot) {
-        self.set_readings(metrics, |_| None);
+        self.set_readings(metrics, |_, _| None);
     }
 
     /// Read each demanded connection cache once. This callback must not do I/O.
     pub fn set_readings(
         &mut self,
         metrics: MetricSnapshot,
-        read: impl FnMut(&str) -> Option<FieldBatch>,
+        read: impl FnMut(FieldProvider, &str) -> Option<FieldBatch>,
     ) {
         self.readings.capture(metrics, read);
     }
@@ -297,8 +297,12 @@ impl CompiledSetup {
     }
 
     /// Sequence and receipt age shared by all fields in the captured batch.
-    pub fn field_publication(&self, connection_id: &str) -> Option<(u64, Duration)> {
-        self.readings.publication(connection_id)
+    pub fn field_publication(
+        &self,
+        provider: FieldProvider,
+        connection_id: &str,
+    ) -> Option<(u64, Duration)> {
+        self.readings.publication(provider, connection_id)
     }
 
     pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
@@ -1107,7 +1111,7 @@ mod tests {
     fn document(layers: Vec<Layer>) -> SetupDocument {
         SetupDocument {
             signals: vec![],
-            api_signals: vec![],
+            field_signals: vec![],
             schema_version: SCHEMA_VERSION,
             revision: 0,
             id: "test".into(),

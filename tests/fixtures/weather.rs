@@ -38,6 +38,7 @@ pub fn mixed() -> (SetupDocument, Vec<FieldSignal>) {
         };
         *signal_id = layer.id.clone();
         signals.push(FieldSignal {
+            provider: underglow::meter::FieldProvider::Api,
             id: layer.id.clone(),
             name: layer.id.clone(),
             connection_id: "berlin".into(),

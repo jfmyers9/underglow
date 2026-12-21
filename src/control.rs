@@ -174,6 +174,10 @@ pub struct StudioBase {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_revision: Option<u64>,
+    /// Independent CAS guard for command metadata, never a live grant.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, clap::ValueEnum)]
@@ -210,6 +214,8 @@ pub struct ActiveSetup {
 pub struct StudioInfo {
     pub generation: String,
     pub setup_versions: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_revision: Option<u64>,
     #[serde(default)]
     pub supported_metrics: Vec<Metric>,
     pub features: Vec<String>,

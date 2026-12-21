@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use underglow::control::api::FieldKey;
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
 use underglow::meter::{
-    FieldSample, FieldSignal, MetricSample, Milli, NumericRange, ReadingSample,
+    FieldProvider, FieldSample, FieldSignal, MetricSample, Milli, NumericRange, ReadingSample,
 };
 use underglow::setup::{
     Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, SignalSource, Target,
@@ -122,6 +122,7 @@ impl Origin {
 
     pub fn guard(&self) -> Result<StudioBase, String> {
         Ok(StudioBase {
+            command_revision: None,
             source_revision: None,
             generation: self.generation.clone(),
             id: self.id.clone(),
@@ -207,6 +208,23 @@ pub struct WeatherField {
 }
 
 #[derive(Serialize)]
+struct CommandView {
+    id: String,
+    #[serde(flatten)]
+    settings: FieldSettings,
+}
+
+impl From<&FieldSignal> for FieldSettings {
+    fn from(s: &FieldSignal) -> Self {
+        Self {
+            name: s.name.clone(),
+            unit: s.unit.clone(),
+            min_milli: s.range.min().get(),
+            max_milli: s.range.max().get(),
+        }
+    }
+}
+#[derive(Serialize)]
 struct FieldView {
     example: bool,
     id: String,
@@ -217,6 +235,7 @@ struct FieldView {
 #[derive(Serialize)]
 pub struct View {
     api_signals: Vec<FieldView>,
+    command_signals: Vec<CommandView>,
     schema_version: u32,
     pub generation: String,
     name: String,
@@ -270,7 +289,7 @@ fn blank() -> SetupDocument {
         name: "Untitled setup".into(),
         layers: vec![],
         signals: vec![],
-        api_signals: vec![],
+        field_signals: vec![],
         groups: Default::default(),
     }
 }
@@ -355,10 +374,17 @@ impl Draft {
             undo: !self.history.is_empty(),
             origin: self.origin.clone(),
             signals: self.doc.signals.clone(),
+            command_signals: self
+                .doc
+                .fields_for(FieldProvider::Command)
+                .map(|s| CommandView {
+                    id: s.id.clone(),
+                    settings: s.into(),
+                })
+                .collect(),
             api_signals: self
                 .doc
-                .api_signals
-                .iter()
+                .fields_for(FieldProvider::Api)
                 .map(|s| FieldView {
                     example: self.examples.contains(&s.id),
                     id: s.id.clone(),
@@ -366,12 +392,7 @@ impl Draft {
                         connection_id: s.connection_id.clone(),
                         field_id: s.field_id.clone(),
                     },
-                    settings: FieldSettings {
-                        name: s.name.clone(),
-                        unit: s.unit.clone(),
-                        min_milli: s.range.min().get(),
-                        max_milli: s.range.max().get(),
-                    },
+                    settings: s.into(),
                 })
                 .collect(),
             overrides: self
@@ -429,8 +450,8 @@ impl Draft {
                 }
             }
             Edit::SimulateField { id, value_milli } => {
-                if !self.doc.api_signals.iter().any(|s| s.id == *id) {
-                    return Err("API signal no longer exists.".into());
+                if !self.doc.field_signals.iter().any(|s| s.id == *id) {
+                    return Err("Field signal no longer exists.".into());
                 }
                 if let Some(value) = value_milli {
                     self.overrides.insert(
@@ -454,10 +475,11 @@ impl Draft {
 
     fn retain_compatible(&mut self, next: &SetupDocument) {
         self.overrides.retain(|id, _| {
-            self.doc.api_signals.iter().any(|old| {
+            self.doc.field_signals.iter().any(|old| {
                 old.id == *id
-                    && next.api_signals.iter().any(|s| {
+                    && next.field_signals.iter().any(|s| {
                         s.id == *id
+                            && s.provider == old.provider
                             && s.connection_id == old.connection_id
                             && s.field_id == old.field_id
                     })
@@ -473,6 +495,17 @@ impl Draft {
     }
 
     pub fn resume_base(&self, expected: &Origin) -> Result<StudioBase, String> {
+        if self
+            .doc
+            .required_fields(FieldProvider::Command)
+            .next()
+            .is_some()
+        {
+            return Err(
+                "Disable command meters before resuming lighting. Live commands are unavailable."
+                    .into(),
+            );
+        }
         if !self.live() {
             return Err("Return all signals to Live before resuming lighting.".into());
         }
@@ -536,9 +569,9 @@ impl Draft {
             } => return weather_dashboard(connection_id, fields),
             Edit::RelinkField { id, key } => {
                 let signal = doc
-                    .api_signals
+                    .field_signals
                     .iter_mut()
-                    .find(|s| s.id == *id)
+                    .find(|s| s.provider == FieldProvider::Api && s.id == *id)
                     .ok_or("Signal no longer exists.")?;
                 signal.connection_id.clone_from(&key.connection_id);
                 signal.field_id.clone_from(&key.field_id);
@@ -562,7 +595,8 @@ impl Draft {
                 destination,
             } => {
                 let id = fresh_signal(&doc);
-                doc.api_signals.push(FieldSignal {
+                doc.field_signals.push(FieldSignal {
+                    provider: FieldProvider::Api,
                     id: id.clone(),
                     connection_id: key.connection_id.clone(),
                     field_id: key.field_id.clone(),
@@ -574,10 +608,10 @@ impl Draft {
             }
             Edit::UpdateField { id, settings } => {
                 let s = doc
-                    .api_signals
+                    .field_signals
                     .iter_mut()
                     .find(|s| s.id == *id)
-                    .ok_or("API signal no longer exists.")?;
+                    .ok_or("Field signal no longer exists.")?;
                 s.name = settings.name.trim().into();
                 s.unit = settings.unit.trim().into();
                 s.range = settings.range()?;
@@ -621,10 +655,10 @@ impl Draft {
                 if doc.layers.iter().any(|l| matches!(&l.renderer, Renderer::GradientMeter {signal_id,..} if signal_id == id)) {
                     return Err("Remove or reassign layers using this signal first.".into());
                 }
-                let count = doc.signals.len() + doc.api_signals.len();
+                let count = doc.signals.len() + doc.field_signals.len();
                 doc.signals.retain(|s| s.id != *id);
-                doc.api_signals.retain(|s| s.id != *id);
-                if count == doc.signals.len() + doc.api_signals.len() {
+                doc.field_signals.retain(|s| s.id != *id);
+                if count == doc.signals.len() + doc.field_signals.len() {
                     return Err("Signal no longer exists.".into());
                 }
             }
@@ -652,7 +686,7 @@ impl Draft {
             self.overrides.clear();
             self.examples.clear();
             if let Edit::WeatherDashboard { fields, .. } = edit {
-                for (signal, field) in doc.api_signals.iter().zip(fields) {
+                for (signal, field) in doc.field_signals.iter().zip(fields) {
                     if let Some(value) = field.example.and_then(|m| Milli::new(m).ok()) {
                         self.examples.insert(signal.id.clone());
                         self.overrides.insert(
@@ -722,7 +756,8 @@ fn weather_dashboard(
             Milli::new(value)?;
         }
         let id = name.to_ascii_lowercase();
-        doc.api_signals.push(FieldSignal {
+        doc.field_signals.push(FieldSignal {
+            provider: FieldProvider::Api,
             id: id.clone(),
             name: name.into(),
             connection_id: connection.into(),
@@ -737,7 +772,7 @@ fn weather_dashboard(
 
 fn fresh_signal(doc: &SetupDocument) -> String {
     fresh("signal", |id| {
-        doc.signals.iter().any(|s| s.id == id) || doc.api_signals.iter().any(|s| s.id == id)
+        doc.signals.iter().any(|s| s.id == id) || doc.field_signals.iter().any(|s| s.id == id)
     })
     .0
 }
@@ -751,7 +786,7 @@ fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Re
 }
 
 fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), String> {
-    let field = doc.api_signals.iter().find(|s| s.id == id);
+    let field = doc.field_signals.iter().find(|s| s.id == id);
     let (name, metric) = doc
         .signals
         .iter()

@@ -5,6 +5,7 @@ import { Dialog } from "./Dialog";
 import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
+  commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -15,7 +16,7 @@ type Props = {
   active: Origin | null; changed: boolean; batteryWarning: string;
 };
 type Entry = { id: string; name: string; layers: number };
-type Confirmation = { action: "save" | "library" | "resume"; expected: Origin; pause: boolean; brightness: number };
+type Confirmation = { commandRevision?: string; action: "save" | "library" | "resume"; expected: Origin; pause: boolean; brightness: number };
 
 function Library({ expected, dirty, open }: { expected: Origin; dirty: boolean; open: (id: string) => void }) {
   const [entries, setEntries] = useState<Entry[]>();
@@ -49,6 +50,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const close = () => setConfirm(undefined);
   const running = !!output && (output.state !== "paused" || output.error);
   const supported = output?.canSave && active;
+  const hasCommand=draft.command_signals.length>0;
+  const needsCommand=draft.command_signals.some(s=>draft.layers.some(l=>l.enabled && l.meter?.signal===s.id));
   const hasApi=draft.api_signals.length>0;
   const compatible = (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
@@ -73,13 +76,13 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     setList(undefined);report("");
     setName((draft.name + " copy").slice(0,128));
     setCopy(changed);
-    setConfirm({ action, expected: active, pause: running, brightness: output.brightness });
+    setConfirm({ action, commandRevision: hasCommand ? output.commandRevision ?? undefined : undefined, expected: active, pause: running, brightness: output.brightness });
   };
   function perform(action: Edit) {
     close();
     edit(action);
   }
-  const expired = confirm && (!active || !sameOrigin(confirm.expected, active)
+  const expired = confirm && ((confirm.action==="save" && hasCommand && confirm.commandRevision!==output?.commandRevision) || !active || !sameOrigin(confirm.expected, active)
     || (confirm.action !== "library" && running !== confirm.pause)
     || (confirm.action === "resume" && output?.brightness !== confirm.brightness));
   const reason = !output ? "Connect to an engine to save." : !output.canSave ? "Update the engine to save."
@@ -92,7 +95,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
         {!compatible && <span className="action-hint">Update the engine to save these signals</span>}
-        <button className="primary" disabled={!compatible} onClick={() => show("save")}>
+        {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
+        <button className="primary" disabled={!compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
         <span className={"lighting " + output.state} role="status" title={output.name}>
@@ -100,11 +104,12 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
         </span>
         {running ? <button onClick={() => edit({kind:"pause",expected:active})}>Pause lighting</button>
           : output.canResume && (saved && !live ? <span className="action-hint">Return all to Live to resume</span> :
-            <button className="resume" disabled={!saved || !compatible} title={saved ? "Run the saved setup" : "Save and select the setup first"}
+            <button className="resume" disabled={!saved || !compatible || needsCommand} title={needsCommand ? "Disable command layers before resuming" : saved ? "Run the saved setup" : "Save and select the setup first"}
               onClick={() => show("resume")}>Resume lighting</button>)}
       </>}
     {confirm && <Dialog title={confirm.action === "library" ? "Saved setups" :
       confirm.action === "resume" ? "Resume lighting?" : "Save setup"} close={close}>
+      {confirm.action==="save" && !!draft.command_signals.length && <p>Command signals will remain offline. Saving runs no commands.</p>}
       {!expired && confirm.action!=="library" && hasApi && <div className="binding-review">
         <b>Web API connections</b>
         {pending && <p role="status">{problem || "Checking sources…"}</p>}
@@ -138,7 +143,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
             <button className="primary" disabled={!saved || !live || blocked} onClick={() => perform({kind:"resume",expected:confirm.expected,sourceRevision:list?.store_revision})}>Resume lighting</button></div>
         </> : <SaveDialog pending={pending} draft={draft} copy={copy || saved} setCopy={changed || saved ? undefined : setCopy}
           pause={confirm.pause} name={name} setName={setName} close={close}
-          save={copyName => perform({kind:"save",sourceRevision:list?.store_revision,expected:confirm.expected,pause:confirm.pause,copy:copyName})}/>}
+          save={copyName => perform({kind:"save",commandRevision:confirm.commandRevision,sourceRevision:list?.store_revision,expected:confirm.expected,pause:confirm.pause,copy:copyName})}/>}
     </Dialog>}
   </>;
 }

@@ -264,6 +264,7 @@ fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause
             id: setup.id,
             revision: setup.revision,
             library_revision: info.library_revision,
+            command_revision: None,
             source_revision: None,
         }
     };
@@ -426,6 +427,7 @@ fn studio_api_output_is_guarded_persistent_and_independent_of_the_window() {
             id: active.id,
             revision: active.revision,
             library_revision: info.library_revision,
+            command_revision: None,
             source_revision: Some(rev),
         }
     };
