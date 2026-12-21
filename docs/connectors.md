@@ -2,8 +2,7 @@
 
 A connector reports facts. User rules select scenes; the engine alone writes to
 the keyboard. A new source does **not** require a Rust provider or SDK access.
-The [Pi connector](../connectors/pi/README.md) is a lifecycle integration; the
-starter below demonstrates an independent, timed **focus** source.
+The starter below demonstrates a timed **focus** source.
 
 ## Generate and run a starter
 
@@ -35,8 +34,7 @@ service is installed or enabled. Templates live in [`connectors/templates/`](../
 Add `--capabilities` to either scaffold command to generate `capabilities.toml`.
 This optional strict v1 [manifest](source-capabilities.md) declares only the
 starter's actual `focusing` state and `done` event, session identity, selectors,
-TTL and renewal semantics. It declares no success, focus-window, idle or Pi
-vocabulary. When adapting the producer, edit its manifest to match its facts.
+TTL and renewal semantics. When adapting the producer, edit its manifest to match its facts.
 
 1. Open **Connections**, refresh, and expand **Import custom capability manifest**.
    Select TOML and enter the generated file path (or paste its contents), then
@@ -83,8 +81,7 @@ Delivery is serialized, replies are limited to 4 KiB, and socket attempts have
 a 500 ms absolute deadline. Errors exit nonzero after one bounded removal
 attempt; these intentionally small starters **do not reconnect or retry events**.
 For a persistent integration, republish current state after reconnect/engine
-restart rather than replaying old completions. See Pi for a bounded reconnect
-implementation.
+restart and discard completed events.
 
 `--stdout` is useful for offline checks and supervised process readers. Keep it
 exclusively NDJSON; diagnostics go to stderr. Pipe writes have a deadline, but
@@ -220,7 +217,7 @@ python3 -m unittest scripts/tests/test_connectors.py -v
 make test-connectors
 ```
 
-`make test-connectors` runs the Pi lifecycle/discovery and starter-kit tests. It is an
+`make test-connectors` runs the starter-kit tests. It is an
 optional target requiring Node 22.19+ and Python 3; `make check` is unchanged and
 does not require Node.
 
@@ -237,7 +234,7 @@ or transport admission. It rejects stale sequences rather than acknowledging
 them, and rejects duplicate JSON keys conservatively. Actual acceptance is
 determined by the engine. Tests generate both starters, run their output through
 the checker, and publish to real temporary fake-server sockets. No installed
-engine, Pi session, SDK, or physical keyboard is touched.
+engine, SDK, or physical keyboard is touched.
 
 ## Trust and privacy
 

@@ -36,15 +36,14 @@ without establishing session presence.
 
 Open **App details** for current sessions and their last-update ages. Short
 session IDs identify reports, not tmux pane numbers or focus; hover for the full
-ID. **Setup instructions** explains how the app reports activity. Pi sessions
-need the Underglow extension loaded against the same engine; session IDs change
-when sessions restart.
+ID. **Setup instructions** explains how to connect a producer to the engine.
+Session IDs can change when producers restart.
 
 ## Open technical details deliberately
 
 Within App details, **Advanced details** contains exact IDs, lease timing,
 process health, capabilities, event history and per-appearance binding repair.
-Externally run Pi sessions normally have unknown process health because
+Externally run producers normally have unknown process health because
 Underglow does not supervise them; that is not itself a reporting error.
 
 The page's **Advanced** section contains **Connection report details** (capture

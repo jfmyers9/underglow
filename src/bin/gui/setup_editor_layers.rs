@@ -14,10 +14,6 @@ impl Editor {
                     ui.close_menu();
                 }
             }
-            if ui.button("Pi status layer").clicked() {
-                self.error = self.add_pi_template().err();
-                ui.close_menu();
-            }
             ui.menu_button("Other effects", |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("add-effect-choices")

@@ -239,7 +239,7 @@ mod tests {
             palette: None,
             speed: 137,
         };
-        doc.layers.push(underglow::templates::pi_status_layer(
+        doc.layers.push(crate::activity_setup::pi_status_layer(
             "pi-status".into(),
             underglow::setup::Target::Selection {
                 zones: vec![],

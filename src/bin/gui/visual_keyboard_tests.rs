@@ -13,12 +13,8 @@ fn app() -> (Controller, Receiver<Action>) {
         }))
         .unwrap(),
     );
-    let mut document = underglow::setup_library::starter(
-        underglow::setup_library::Starter::MatrixPi,
-        "keyboard-test".into(),
-        "Keyboard setup".into(),
-    )
-    .unwrap();
+    let mut document =
+        crate::activity_setup::setup("keyboard-test".into(), "Keyboard setup".into()).unwrap();
     document.revision = 17;
     app.setup_editor.load(Some(document));
     app.setup_editor

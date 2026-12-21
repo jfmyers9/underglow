@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn headless_collision_import_requires_validation_and_explicit_metadata_acknowledgment() {
         let ctx = egui::Context::default();
-        let mut registry = ConnectionRegistry::default();
+        let mut registry = crate::session_capabilities::connections();
         registry.connections[0].producer = Some(ConnectorConfig {
             id: "reviewed".into(),
             source: "pi".into(),

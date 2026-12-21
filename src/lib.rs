@@ -27,8 +27,16 @@ pub mod setup_edits;
 pub mod setup_library;
 pub mod setup_sharing;
 pub mod source_capabilities;
-pub mod templates;
+#[cfg(test)]
+extern crate self as underglow;
+#[cfg(test)]
+#[path = "../tests/fixtures/activity_setup.rs"]
+mod activity_setup;
 pub mod transitions;
 
 /// Full brightness (100%); CLI/config values use RGB channels, not percentages.
 pub const DEFAULT_BRIGHTNESS: u8 = 255;
+
+#[cfg(test)]
+#[path = "../tests/fixtures/session_capabilities.rs"]
+mod session_capabilities;

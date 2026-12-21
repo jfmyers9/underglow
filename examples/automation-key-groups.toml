@@ -1,4 +1,4 @@
-# 80HE ANSI only. Each explicit Pi instance gets its own physical status key.
+# 80HE ANSI only. Each explicit build instance gets its own physical status key.
 # Matrix continues on every key not covered by an active scene.
 effect = "matrix"
 palette = "terminal"
@@ -10,8 +10,8 @@ WASD = ["W", "A", "S", "D"]
 agent-strip = ["F1", "F2", "F3", "F4"]
 
 [[automation.rules]]
-id = "pi-session-a"
-source = "pi"
+id = "build-session-a"
+source = "build"
 instance = "sessionA"
 mode = "while-state"
 state = "working"
@@ -19,8 +19,8 @@ scene = "session-a"
 priority = 10
 
 [[automation.rules]]
-id = "pi-session-b"
-source = "pi"
+id = "build-session-b"
+source = "build"
 instance = "sessionB"
 mode = "while-state"
 state = "working"
@@ -36,7 +36,7 @@ scene = "focus-wasd"
 
 [[automation.rules]]
 id = "agent-finished"
-source = "pi"
+source = "build"
 mode = "on-event"
 event = "finished"
 scene = "done-strip"

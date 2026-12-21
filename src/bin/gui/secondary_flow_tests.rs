@@ -2,7 +2,6 @@
 use super::tests::controller_fixture;
 use super::workspace_test_ui::{DEFAULT_SIZE, Harness, MINIMUM_SIZE};
 use super::*;
-use underglow::connection_registry::ConnectionRegistry;
 use underglow::external::{EventBatch, Identity, Snapshot, StateSnapshot};
 use underglow::setup::Activation;
 use underglow::setup_library::{LibraryMutation, SetupSummary, Starter, starter};
@@ -12,7 +11,7 @@ fn fixture(enabled: bool) -> (Controller, Receiver<Action>, Sender<Completion>) 
     let (outgoing, replies) = mpsc::channel();
     app.replies = replies;
     app.status = Some(serde_json::from_value(status(enabled)).unwrap());
-    let mut document = starter(Starter::MatrixPi, "daily".into(), "Daily".into()).unwrap();
+    let mut document = crate::activity_setup::setup("daily".into(), "Daily".into()).unwrap();
     document.revision = 4;
     app.setup_editor.load(Some(document.clone()));
     app.setup_editor.selected = Some("pi-status".into());
@@ -28,7 +27,7 @@ fn fixture(enabled: bool) -> (Controller, Receiver<Action>, Sender<Completion>) 
             }],
         })
         .unwrap();
-    let registry = ConnectionRegistry::default();
+    let registry = crate::session_capabilities::connections();
     app.connections_panel
         .receive_report(Ok(serde_json::json!({"ok":true,"connections":{
         "registry":registry,"runtime_index":{}}})
@@ -449,7 +448,7 @@ fn secondary_opening_a_saved_setup_from_legacy_requires_adoption_before_switch()
 fn secondary_long_connection_identity_keeps_summary_bounded_and_truthful() {
     for size in [MINIMUM_SIZE, DEFAULT_SIZE, egui::vec2(1280.0, 800.0)] {
         let (mut app, incoming, _) = fixture(false);
-        let mut descriptor = underglow::source_capabilities::pi_descriptor();
+        let mut descriptor = crate::session_capabilities::pi_descriptor();
         descriptor.display_name = "A source with a deliberately long descriptive connection name that must not push its summary outside the application window".into();
         app.connections_panel
             .receive_report(Ok(serde_json::json!({"ok":true,"connections":{
@@ -611,7 +610,7 @@ fn secondary_connections_six_sessions_are_clear_and_layer_link_is_safe_at_all_si
         assert!(!details.contains("process health"));
         click(&mut harness, &mut app, "Setup instructions");
         let help = text(&mut harness, &mut app);
-        assert!(help.contains("Load the Underglow extension"));
+        assert!(help.contains("Run this app's connector against the same Underglow engine."));
         assert!(
             incoming.try_recv().is_err(),
             "browsing must never start a connector"

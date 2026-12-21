@@ -3,7 +3,6 @@ mod battery;
 mod config;
 mod connection_store;
 mod cpu;
-mod dev_setup;
 mod diagnostics;
 mod doctor;
 mod engine;

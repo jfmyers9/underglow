@@ -22,7 +22,7 @@ fn view<'a>(
 #[test]
 fn headless_validation_explicit_binding_store_and_cancel_never_change_editor_or_connections() {
     let ctx = egui::Context::default();
-    let mut registry = ConnectionRegistry::default();
+    let mut registry = crate::session_capabilities::connections();
     registry.connections[0].producer = Some(ConnectorConfig {
         id: "private".into(),
         source: "pi".into(),
@@ -115,7 +115,7 @@ fn headless_validation_explicit_binding_store_and_cancel_never_change_editor_or_
 #[test]
 fn invalid_import_and_registry_revision_change_invalidate_previous_approval() {
     let doc = document();
-    let mut registry = ConnectionRegistry::default();
+    let mut registry = crate::session_capabilities::connections();
     let mut panel = Panel::default();
     panel.review(ImportPreview::parse(
         doc.to_toml().unwrap().as_bytes(),
@@ -155,7 +155,7 @@ fn disabled_layer_and_variant_still_require_independent_local_binding_approval()
         renderer: layer.renderer.clone(),
         brightness: None,
     });
-    let registry = ConnectionRegistry::default();
+    let registry = crate::session_capabilities::connections();
     let mut panel = Panel::default();
     panel.review(ImportPreview::parse(
         doc.to_toml().unwrap().as_bytes(),
@@ -170,11 +170,11 @@ fn disabled_layer_and_variant_still_require_independent_local_binding_approval()
     assert!(action.is_none());
     test_ui::position(
         &output,
-        "Pi activity / base · role pi (disabled, mapping still required)",
+        "Build activity / base · role build (disabled, mapping still required)",
     );
     test_ui::position(
         &output,
-        "Pi activity / Disabled event · role pi (disabled, mapping still required)",
+        "Build activity / Disabled event · role pi (disabled, mapping still required)",
     );
 
     panel.choices[0].source = Some("pi".into());

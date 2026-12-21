@@ -427,12 +427,7 @@ impl Panel {
                             });
                         }
                         ui.collapsing("Setup instructions", |ui| {
-                            if source == "pi" {
-                                ui.label("Load the Underglow extension in each Pi session you want to report activity.");
-                                ui.label("In this checkout, Pi loads the project extension after project trust approval. Use /reload in sessions already running.");
-                                ui.label("Outside this checkout, load connectors/pi/index.ts explicitly or install the complete connector directory. See connectors/pi/README.md for setup and engine discovery.");
-                                ui.small("Pi reports independent sessions, not tmux panes or terminal focus. Session IDs change when sessions restart.");
-                            } else if connection.is_some_and(|c| c.producer.is_some()) {
+                            if connection.is_some_and(|c| c.producer.is_some()) {
                                 ui.label("This app uses a locally configured connector. Review its executable, trust and enablement under Advanced → Connection administration.");
                             } else {
                                 ui.label("Run this app's connector against the same Underglow engine. It must publish activity using the source ID shown under Advanced details.");

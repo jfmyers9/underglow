@@ -5,9 +5,7 @@ use underglow::connection_registry::{ConnectionRegistry, ConnectorConfig};
 use underglow::external::{Message, Registry};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::setup::{Activation, BehaviorVariant, Renderer, SetupDocument, Target};
-use underglow::source_capabilities::{
-    CapabilityWarning, FactKind, MAX_DESCRIPTOR_BYTES, pi_descriptor,
-};
+use underglow::source_capabilities::{CapabilityWarning, FactKind, MAX_DESCRIPTOR_BYTES};
 
 struct TempDir(std::path::PathBuf);
 impl TempDir {
@@ -174,7 +172,7 @@ fn manifest_file_reads_are_bounded_and_reject_nonregular_inputs() {
 fn metadata_collision_requires_confirmation_and_preserves_private_producer_and_cas() {
     let mut registry = ConnectionRegistry {
         revision: 19,
-        ..Default::default()
+        ..session_capabilities::connections()
     };
     registry.connections[0].producer = Some(ConnectorConfig {
         id: "reviewed".into(),
@@ -212,7 +210,7 @@ fn metadata_collision_requires_confirmation_and_preserves_private_producer_and_c
     ] {
         assert!(!exported.contains(forbidden));
     }
-    let mut full = ConnectionRegistry::default();
+    let mut full = session_capabilities::connections();
     for i in 1..32 {
         let mut descriptor = custom();
         descriptor.source = format!("source-{i}");
@@ -243,7 +241,7 @@ fn repair_includes_all_disabled_variants_and_preserves_every_nonbinding_field() 
     );
     assert_eq!(
         registry.missing_sources(&doc),
-        ["missing", "missing-event", "missing-transition"]
+        ["build", "missing", "missing-event", "missing-transition"]
     );
     for binding in inputs
         .into_iter()
@@ -320,7 +318,7 @@ fn stale_deleted_invalid_and_missing_repairs_leave_the_original_draft_unchanged(
         source: "pi".into(),
         instance: None,
     };
-    let registry = ConnectionRegistry::default();
+    let registry = session_capabilities::connections();
     let original = doc.clone();
     repair.expected_activation = Activation::Always {};
     assert!(repair_binding(&doc, &registry, &repair).is_err());
@@ -458,3 +456,7 @@ fn scaffolded_python_manifest_and_protocol_drive_generic_hardware_free_preview()
             .is_none()
     );
 }
+
+#[path = "fixtures/session_capabilities.rs"]
+mod session_capabilities;
+use session_capabilities::pi_descriptor;

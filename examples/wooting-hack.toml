@@ -1,5 +1,5 @@
 # Compatibility example for the old wooting-hack name.
-# Prefer examples/wooting-signals.toml for new profiles.
+# Prefer examples/underglow.toml for new profiles.
 # Override sdk_path if the library is not in one of the default locations.
 # sdk_path = "external/wooting-rgb-sdk/mac/libwooting-rgb-sdk.dylib"
 

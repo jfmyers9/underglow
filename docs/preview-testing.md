@@ -11,7 +11,7 @@ The two everyday controls below the keyboard are:
 - **Follow real activity** previews the draft using read-only activity reported
   by connected apps. It does not enable lighting or mirror the physical keyboard.
 - **Simulate activity…** lets you try a supported activity for the selected
-  layer, such as Pi Working or Finished, without running that activity in Pi.
+  layer, such as a build in progress or a completed build.
   Opening the picker changes nothing; choosing an activity starts the simulation.
 
 The picker then says **Simulating: Working** (or the chosen activity), with
@@ -25,14 +25,6 @@ state/event/transition conditions offer only matching declared facts. Disabled
 appearances are not offered. Unknown configured facts are preserved, not
 advertised as supported. Layers that are always shown need no source test.
 Many choices use a picker rather than an expanding toolbar.
-
-For the editable Pi status template:
-
-- **Idle** and **Working** publish a private, finite state lease.
-- **Finished** emits a private transient event. It does not create a state,
-  imply success, renew presence or fabricate approval/focus facts.
-- Every choice starts a fresh quick scene. Choosing Idle after Finished clears
-  that quick scene's outgoing transient immediately.
 
 No session IDs or TTLs need to be entered. Exact conditions use their configured
 identity only inside the private test; any-instance conditions use a synthetic
@@ -59,7 +51,7 @@ scenario** explicitly clears that advanced scene; **Reset quick test** clears
 only the private quick scene.
 
 Save, Discard and document replacement baseline the evaluator and clear quick occurrences;
-they do not replay old Finished events. Switching back to Live also baselines
+they do not replay old events. Switching back to Live also baselines
 the live cursor, so historical real events cannot be replayed as new activity.
 
 Under **Keyboard interaction**, choose **Inspect key**, then click a key to open

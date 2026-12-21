@@ -4,12 +4,7 @@ use underglow::external::{EventBatch, Snapshot};
 use underglow::render::Color;
 
 fn document() -> SetupDocument {
-    let mut doc = underglow::setup_library::starter(
-        underglow::setup_library::Starter::MatrixPi,
-        "quick".into(),
-        "Quick".into(),
-    )
-    .unwrap();
+    let mut doc = crate::activity_setup::setup("quick".into(), "Quick".into()).unwrap();
     doc.layers[0].renderer = underglow::setup::Renderer::Solid { color: [8, 8, 16] };
     doc.layers[0].brightness = 255;
     doc.layers[1].brightness = 255;
@@ -36,7 +31,7 @@ fn key(preview: &Preview) -> Color {
 fn pi_choices_keep_states_and_occurrences_distinct_and_finished_can_be_first_action() {
     let doc = document();
     let original = doc.to_toml().unwrap();
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = crate::session_capabilities::capabilities();
     let offered = choices(&doc.layers[1], &registry);
     assert_eq!(
         offered
@@ -48,6 +43,7 @@ fn pi_choices_keep_states_and_occurrences_distinct_and_finished_can_be_first_act
     );
     assert!(offered.warnings.is_empty());
     let mut preview = Preview::default();
+    preview.set_capabilities(crate::session_capabilities::capabilities());
     let raw = super::super::LiveSample {
         generation: (1, 2),
         now: Duration::ZERO,
@@ -111,9 +107,10 @@ fn pi_choices_keep_states_and_occurrences_distinct_and_finished_can_be_first_act
 #[test]
 fn quick_expiry_play_pause_reset_and_rebaseline_never_renew_or_replay_transients() {
     let doc = document();
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = crate::session_capabilities::capabilities();
     let finished = action(&doc, &registry, "Finished");
     let mut preview = Preview::default();
+    preview.set_capabilities(crate::session_capabilities::capabilities());
     preview
         .run_quick(&doc, &doc.layers[1], &finished, 255)
         .unwrap();
@@ -156,6 +153,7 @@ fn quick_expiry_play_pause_reset_and_rebaseline_never_renew_or_replay_transients
 fn quick_and_live_contexts_retain_advanced_channels_but_never_replay_their_events() {
     let doc = document();
     let mut preview = Preview::default();
+    preview.set_capabilities(crate::session_capabilities::capabilities());
     preview.set_mode(Mode::Scenario);
     preview.update_at(Some(&doc), 255, Duration::ZERO);
     preview
@@ -181,7 +179,7 @@ fn quick_and_live_contexts_retain_advanced_channels_but_never_replay_their_event
         preview.scenario.now(),
         preview.scenario.generation(),
     );
-    let idle = action(&doc, &CapabilityRegistry::with_builtins(), "Idle");
+    let idle = action(&doc, &crate::session_capabilities::capabilities(), "Idle");
     preview.run_quick(&doc, &doc.layers[1], &idle, 255).unwrap();
     assert_eq!(preview.evaluation_facts().0.states.len(), 1);
     assert_eq!(
@@ -222,7 +220,12 @@ fn quick_state_lease_and_background_animation_share_one_finite_private_clock() {
         period_ms: 1000,
     };
     let mut preview = Preview::default();
-    let working = action(&doc, &CapabilityRegistry::with_builtins(), "Working");
+    preview.set_capabilities(crate::session_capabilities::capabilities());
+    let working = action(
+        &doc,
+        &crate::session_capabilities::capabilities(),
+        "Working",
+    );
     preview
         .run_quick(&doc, &doc.layers[1], &working, 255)
         .unwrap();
@@ -256,7 +259,7 @@ fn quick_state_lease_and_background_animation_share_one_finite_private_clock() {
 #[test]
 fn configured_unknown_facts_are_not_promoted_and_custom_transitions_keep_exact_identity() {
     let mut doc = document();
-    let mut descriptor = underglow::source_capabilities::pi_descriptor();
+    let mut descriptor = crate::session_capabilities::pi_descriptor();
     descriptor.source = "build".into();
     descriptor.display_name = "Build".into();
     descriptor.states[0].id = "ready".into();
@@ -321,10 +324,11 @@ fn finished_test_uses_edited_display_duration_beyond_event_freshness_without_cre
     if let Activation::OnEvent { duration_ms, .. } = &mut doc.layers[1].variants[1].activation {
         *duration_ms = 5000;
     }
-    let registry = CapabilityRegistry::with_builtins();
+    let registry = crate::session_capabilities::capabilities();
     let finished = action(&doc, &registry, "Finished");
     assert_eq!(finished.ttl_ms, 2000, "transport freshness remains short");
     let mut preview = Preview::default();
+    preview.set_capabilities(crate::session_capabilities::capabilities());
     preview
         .run_quick(&doc, &doc.layers[1], &finished, 255)
         .unwrap();

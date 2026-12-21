@@ -2158,7 +2158,7 @@ mod tests {
         };
         let mut registry = ConnectionRegistry {
             revision: 19,
-            ..Default::default()
+            ..crate::session_capabilities::connections()
         };
         registry.connections[0].producer = Some(ConnectorConfig {
             id: "local".into(),
@@ -2211,7 +2211,7 @@ mod tests {
         app.diagnostics = "prior diagnostics".into();
         let (outgoing, replies) = mpsc::channel();
         app.replies = replies;
-        let registry = underglow::connection_registry::ConnectionRegistry::default();
+        let registry = crate::session_capabilities::connections();
         app.connections_panel.receive_report(Ok(
             serde_json::json!({"ok":true,"connections":{"registry":registry,"runtime_index":{}}})
                 .to_string(),
@@ -2306,7 +2306,7 @@ mod tests {
         click(&mut app, "Connections");
         assert!(app.page == Page::Connections);
         assert!(matches!(incoming.try_recv(), Ok(Action::ConnectionsShow)));
-        let mut registry = underglow::connection_registry::ConnectionRegistry::default();
+        let mut registry = crate::session_capabilities::connections();
         registry.connections[0].producer = Some(underglow::connection_registry::ConnectorConfig {
             id: "local".into(),
             source: "pi".into(),
@@ -2477,6 +2477,8 @@ mod tests {
         for enabled in [false, true] {
             let (mut app, incoming) = controller_fixture();
             let original = setup_document();
+            app.setup_editor
+                .set_capabilities(crate::session_capabilities::capabilities());
             app.setup_editor.load(Some(original.clone()));
             let mut status: Status = serde_json::from_str(STATUS).unwrap();
             status.enabled = enabled;
@@ -3813,3 +3815,10 @@ mod tests {
         assert!(effective_state_dir(None, Some(OsString::new())).is_some());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/fixtures/activity_setup.rs"]
+mod activity_setup;
+#[cfg(test)]
+#[path = "../../tests/fixtures/session_capabilities.rs"]
+mod session_capabilities;

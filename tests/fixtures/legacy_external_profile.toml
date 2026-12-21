@@ -1,5 +1,3 @@
-# Matrix everywhere; Pi lifecycle occupies only the 80HE function zone.
-# Setup and hardware-free preview: docs/matrix-pi.md
 schema_version = 1
 effect = "matrix"
 palette = "terminal"

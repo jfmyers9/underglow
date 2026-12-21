@@ -41,7 +41,7 @@ The submitted full JSON has this shape:
 
 A [SourceDescriptor](source-capabilities.md) is required. Omitting `producer`
 means the source is externally published, not that an executable should be
-discovered or installed. The initial Pi descriptor is external-only. For a
+discovered or installed. A fresh registry has no connections. For a
 reviewed managed connector, add its descriptor and the machine-only producer:
 
 ```json

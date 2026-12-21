@@ -605,10 +605,10 @@ fn saved_report<'a>(
 mod tests {
     use super::super::{SetupEnvelope, Status};
     use super::*;
-    use underglow::setup_library::{SetupSummary, Starter, starter};
+    use underglow::setup_library::SetupSummary;
 
     fn doc(id: &str, revision: u64) -> SetupDocument {
-        let mut document = starter(Starter::MatrixPi, id.into(), id.into()).unwrap();
+        let mut document = crate::activity_setup::setup(id.into(), id.into()).unwrap();
         document.revision = revision;
         document
     }

@@ -132,7 +132,6 @@ pub enum Action {
     },
     Diagnostics,
     Preview,
-    DevSetup,
     Connectors,
     ConnectorEnable {
         id: String,

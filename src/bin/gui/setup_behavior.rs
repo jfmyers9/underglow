@@ -478,14 +478,7 @@ fn activation_summary(activation: &Activation) -> String {
             event,
             duration_ms,
             ..
-        } => {
-            let meaning = if source == "pi" && event == "finished" {
-                " (settled, not success)"
-            } else {
-                ""
-            };
-            format!("Shown for {duration_ms} ms after {source}: {event}{meaning}")
-        }
+        } => format!("Shown for {duration_ms} ms after {source}: {event}"),
         Activation::OnTransition {
             source,
             from_state,
@@ -503,14 +496,6 @@ fn activation_summary(activation: &Activation) -> String {
     }
 }
 
-fn base_label(layer: &Layer) -> &'static str {
-    if matches!(&layer.activation, Activation::WhileState { source, state: None, .. } if source == "pi")
-        && layer.variants.iter().any(|v| matches!(&v.activation, Activation::WhileState { source, state: Some(state), .. } if source == "pi" && state == "working"))
-        && layer.variants.iter().any(|v| matches!(&v.activation, Activation::OnEvent { source, event, .. } if source == "pi" && event == "finished")) {
-        "Idle / fallback"
-    } else { "Base / fallback appearance" }
-}
-
 /// Selection is view state, keyed by stable logical layer/variant IDs.
 #[derive(Default)]
 pub struct BehaviorEditor {
@@ -526,7 +511,7 @@ impl BehaviorEditor {
             .find(|v| Some(&v.id) == selected.as_ref());
         let title = variant
             .map(|v| v.name.as_str())
-            .unwrap_or_else(|| base_label(layer));
+            .unwrap_or("Base / fallback appearance");
         let condition = variant.map(|v| &v.activation).unwrap_or(&layer.activation);
         let mut when = activation_summary(condition);
         if variant.is_none() && !layer.variants.is_empty() {
@@ -554,7 +539,7 @@ impl BehaviorEditor {
         if layer.variants.is_empty() {
             return;
         }
-        let base = base_label(layer);
+        let base = "Base / fallback appearance";
         let title = layer
             .variants
             .iter()
@@ -727,10 +712,11 @@ impl BehaviorEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_capabilities::pi_descriptor;
     use std::time::Duration;
     use underglow::external::{EventSnapshot, Identity, StateSnapshot};
     use underglow::setup::{SetupDocument, Target};
-    use underglow::source_capabilities::{FactDescriptor, pi_descriptor};
+    use underglow::source_capabilities::FactDescriptor;
 
     struct Form {
         ctx: egui::Context,
@@ -764,7 +750,7 @@ mod tests {
                     activation: Activation::Always {},
                     variants: vec![],
                 },
-                registry: CapabilityRegistry::with_builtins(),
+                registry: crate::session_capabilities::capabilities(),
                 snapshot: Snapshot {
                     revision: 0,
                     event_cursor: 0,

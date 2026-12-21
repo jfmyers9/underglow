@@ -205,12 +205,6 @@ impl SourceDescriptor {
     }
 }
 
-/// The verified connector vocabulary, not inferred from visuals or observations.
-pub fn pi_descriptor() -> SourceDescriptor {
-    SourceDescriptor::from_toml(include_str!("../examples/pi-source-capabilities.toml"))
-        .expect("built-in Pi descriptor is valid")
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FactKind {
     State,
@@ -252,12 +246,6 @@ pub struct CapabilityRegistry {
 impl CapabilityRegistry {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    pub fn with_builtins() -> Self {
-        let mut registry = Self::new();
-        registry.insert(pi_descriptor()).expect("valid built-in");
-        registry
     }
 
     /// Reject duplicates/capacity errors without modifying the existing entry.

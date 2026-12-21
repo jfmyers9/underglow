@@ -196,7 +196,7 @@ cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow -- cpu::tests memory::tests battery:: monitor::tests
 cargo test --locked --test gradient_meter
-cargo test --locked --test setup_edits_cli --test matrix_pi studio_
+cargo test --locked --test setup_edits_cli --test studio_keyboard studio_
 ```
 
 ## Native test packages

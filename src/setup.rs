@@ -1076,7 +1076,7 @@ mod tests {
         doc.revision = 42;
         assert_eq!(
             doc.layers.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
-            ["ambient", "pi-working"]
+            ["ambient", "build-working"]
         );
         assert_eq!(doc.layers[0].renderer.catalog_id(), Some("matrix"));
         assert_eq!(doc.layers[0].brightness, 160);
@@ -1203,7 +1203,10 @@ mod tests {
         for invalid in [
             EXAMPLE.replace("speed = 100", "speed = 100\ncommand = 'sh'"),
             EXAMPLE.replace("kind = \"whole\"", "kind = \"whole\"\nkeys=['F1']"),
-            EXAMPLE.replace("source = \"pi\"", "source = \"pi\"\nexecutable = 'pi'"),
+            EXAMPLE.replace(
+                "source = \"build\"",
+                "source = \"build\"\nexecutable = 'build'",
+            ),
             EXAMPLE.replace("kind = \"sweep\"", "kind = \"reactive\""),
             EXAMPLE.replace("color = [0, 100, 255]", "color = [0, 100, 256]"),
             EXAMPLE.replace("color = [0, 100, 255]", "color = [0, 100]"),

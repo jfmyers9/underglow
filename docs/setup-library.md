@@ -12,10 +12,10 @@ Pause. Nothing in the library resumes lighting; Resume remains explicit.
 explicit local rebinding and storing a new copy. It never replaces a dirty draft,
 imports executable trust, or activates lighting; see [safe sharing](setup-sharing.md).
 
-**Blank**, **Aurora**, and **Matrix + Pi** create editable drafts with new IDs.
+**Blank**, **Aurora**, and **Matrix** create editable drafts with new IDs.
 Save gives them a permanent library entry. Their layers, variants, references,
 and groups are ordinary setup data: deleting every layer and saving is valid.
-Opening or switching a setup never reinserts Pi or reapplies a template.
+Opening or switching a setup restores its saved layers.
 Saving the first canonical composition from legacy compatibility mode explicitly
 replaces legacy notifications and automation rules in the private engine snapshot.
 Source profiles and Connections are unchanged. Merely opening a starter does not
@@ -34,7 +34,7 @@ IDs (including slashes/dots) and names are JSON data, never filesystem paths.
 Mutations use bounded JSON stdin and optimistic concurrency:
 
 ```sh
-printf '%s' '{"op":"create","starter":"matrix-pi","id":"my-setup","name":"My setup"}' |
+printf '%s' '{"op":"create","starter":"matrix","id":"my-setup","name":"My setup"}' |
   underglow control library update --expected-revision 0
 printf '%s' '{"op":"switch","id":"my-setup","expected_setup_revision":0}' |
   underglow control library update --expected-revision 1
@@ -48,7 +48,7 @@ The current setup's content comparison ignores this runtime revision token.
 JSON mutations (`op`):
 
 - `store`: `document` (complete declarative SetupDocument, insert or replace).
-- `create`: `starter` (`blank`, `aurora`, `matrix-pi`), unique `id`, `name`.
+- `create`: `starter` (`blank`, `aurora`, `matrix`), unique `id`, `name`.
 - `duplicate`: existing `id`, unique `new_id`, `name`; preserves layer identities
   and all connection references, resets the copy's document revision to zero.
 - `rename`: `id`, `name` (current entry requires Pause).

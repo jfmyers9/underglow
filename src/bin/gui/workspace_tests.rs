@@ -572,11 +572,10 @@ fn workspace_compact_edits_and_resizing_keep_one_draft_and_selection() {
 #[test]
 fn workspace_pi_appearance_and_color_are_visible_first_and_editable_at_real_sizes() {
     use underglow::setup::{Renderer, SetupDocument};
-    use underglow::setup_library::{Starter, starter};
     for size in [MINIMUM_SIZE, DEFAULT_SIZE] {
         let (mut app, incoming) = app();
         let document =
-            starter(Starter::MatrixPi, "compact-pi".into(), "Compact Pi".into()).unwrap();
+            crate::activity_setup::setup("compact-pi".into(), "Compact Pi".into()).unwrap();
         app.setup_editor = setup_editor::Editor::default();
         app.setup_editor.load(Some(document.clone()));
         app.setup_editor.selected = Some("pi-status".into());
@@ -823,11 +822,12 @@ fn workspace_preview_badge_explains_source_and_playback_without_open_tools() {
 
 #[test]
 fn inspector_keeps_editing_choice_separate_from_preview_input_at_real_sizes() {
-    use underglow::setup_library::{Starter, starter};
     for size in [MINIMUM_SIZE, DEFAULT_SIZE, WIDE_SIZE] {
         let (mut app, incoming) = app();
-        let document = starter(Starter::MatrixPi, "concepts".into(), "Concepts".into()).unwrap();
+        let document = crate::activity_setup::setup("concepts".into(), "Concepts".into()).unwrap();
         app.setup_editor = setup_editor::Editor::default();
+        app.setup_editor
+            .set_capabilities(crate::session_capabilities::capabilities());
         app.setup_editor.load(Some(document.clone()));
         let mut harness = Harness::new(size);
         let first = harness.settle(|ctx| app.show_lighting(ctx));
@@ -837,7 +837,7 @@ fn inspector_keeps_editing_choice_separate_from_preview_input_at_real_sizes() {
         for section in ["Where", "Looks", "When"] {
             click_workspace_control(&mut harness, &mut app, section);
         }
-        click_workspace_control(&mut harness, &mut app, "Idle / fallback");
+        click_workspace_control(&mut harness, &mut app, "Base / fallback appearance");
         click_workspace_control(&mut harness, &mut app, "Working");
         click_workspace_control(&mut harness, &mut app, "Shown while pi is working");
         assert_eq!(app.setup_editor.draft.as_ref(), Some(&document));
@@ -888,7 +888,7 @@ fn inspector_keeps_editing_choice_separate_from_preview_input_at_real_sizes() {
         app.setup_editor.load(Some(other.clone()));
         click_workspace_control(&mut harness, &mut app, "Editing");
         let reopened = harness.settle(|ctx| app.show_lighting(ctx));
-        visible_in(&reopened, "Idle / fallback", Some(pane));
+        visible_in(&reopened, "Base / fallback appearance", Some(pane));
         assert_eq!(app.setup_editor.draft.as_ref(), Some(&other));
     }
 }
@@ -958,12 +958,8 @@ fn layer_rail_matches_inspector_surface_and_selection_does_not_edit_or_move_the_
     }
     for size in [DEFAULT_SIZE, MINIMUM_SIZE, WIDE_SIZE] {
         let (mut app, incoming) = app();
-        let doc = underglow::setup_library::starter(
-            underglow::setup_library::Starter::MatrixPi,
-            "rail-surface".into(),
-            "Rail surface".into(),
-        )
-        .unwrap();
+        let doc =
+            crate::activity_setup::setup("rail-surface".into(), "Rail surface".into()).unwrap();
         app.setup_editor = setup_editor::Editor::default();
         app.setup_editor.load(Some(doc.clone()));
         let mut harness = Harness::new(size);
@@ -1086,12 +1082,8 @@ fn short_panels_fit_their_content_and_expanded_settings_scroll_without_moving_th
         egui::vec2(1920.0, 1080.0),
     ] {
         let (mut app, incoming) = app();
-        let doc = underglow::setup_library::starter(
-            underglow::setup_library::Starter::MatrixPi,
-            "content-panels".into(),
-            "Content panels".into(),
-        )
-        .unwrap();
+        let doc =
+            crate::activity_setup::setup("content-panels".into(), "Content panels".into()).unwrap();
         app.setup_editor = setup_editor::Editor::default();
         app.setup_editor.load(Some(doc.clone()));
         app.setup_editor

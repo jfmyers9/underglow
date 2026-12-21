@@ -1,9 +1,10 @@
 # Underglow
 
-Composable keyboard lighting for Wooting keyboards. Arrange animations,
-key-reactive effects and information-driven status layers on the keyboard.
-Connectors supply facts; layers choose their visuals. Wootility remains the
-keyboard configuration tool.
+Underglow Studio turns a Wooting keyboard into a dashboard for live system
+readings. Map CPU usage, RAM, battery level, and charging to keys and preview
+the layout before applying it. Underglow also supports animations and
+key-reactive effects through its companion controller and CLI. Wootility handles
+keyboard configuration.
 
 Formerly **Wooting Signals**. The CLI is now `underglow`, with `underglow-gui`
 and `underglow-service` companions. This is an independent project, not an
@@ -15,30 +16,30 @@ the old executable names as compatibility aliases. See [installation and upgrade
 before replacing an installed Wooting Signals app; the rename does not activate
 lighting or enable login startup automatically.
 
-See the [companion app roadmap](docs/roadmap.md) for the Wootility coexistence
-model, macOS/Linux packaging, background engine, configuration, and GUI plan.
-
 ## Underglow Studio
 
 For native testing, [build the Studio package](studio/README.md#native-test-packages)
 or follow the [install, keyboard test and rollback guide](docs/studio-testing.md).
 The macOS DMG and Linux archive include a matching engine and companion.
-See the [Phase 7.6 test report](docs/studio-phase-7-testing.md) for measured
-performance, rollback results and remaining hardware checks.
 
 [Studio](studio/README.md) is the experimental visual editor for macOS and
 Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start
 engine** if offline. Choose **New setup → System dashboard** for CPU on
 F1–F12, RAM on the number row and battery level on the arrows of an 80HE
-ANSI. Add a charging indicator from **Sources**. **Save setup** stores the setup in the engine library
-and leaves lighting paused. Use **Library** to reopen a saved setup.
+ANSI. Add a charging indicator from **Sources**. **Save setup** stores the setup
+in the engine library and leaves lighting paused. Use **Library** to reopen a saved setup.
+
+Under **Sources → + Add web API**, test a public JSON endpoint and save selected
+numeric fields. Choose **Use field** to preview a meter with live or simulated
+values. Source settings persist, and API meters are available in the draft
+preview. See the [public API source guide](docs/api-sources.md).
 
 For physical output, [build the RGB SDK](#1-build-the-rgb-sdk), switch to
 **Live**, then confirm **Resume lighting**. Closing Studio leaves the engine
 running. **Pause lighting** releases the keyboard. For temporary testing,
 `make studio-demo` disables hardware and removes its library on exit.
 
-## Companion app
+## Companion controller and CLI
 
 The optional native GUI and CLI control the same persistent engine. A fresh
 engine starts paused; nothing takes over lighting until you explicitly resume.
@@ -72,46 +73,9 @@ simulation. See [development workflow](docs/dev.md) for explicit hardware testin
 - [Self-contained macOS app and disk image](docs/macos-release.md)
 - [Dependency license audit and documented caveats](docs/license-audit.md)
 - [Opt-in build/CI/timer notifications over a base effect](docs/notifications.md)
-- [Matrix + Pi: keep Matrix running with a function-row session indicator](docs/matrix-pi.md)
 
 No service or login startup is enabled automatically. Foreground commands refuse
 while the engine owns hardware; pause it before using `doctor` or a standalone toy.
-
-### Editable Pi status template
-
-In **Layer composition**, choose **Add Pi template** to append one editable
-logical layer over Aurora, Matrix, or any supported background. Retarget it with
-the keyboard canvas; edit cyan presence, blue working, and green finished
-appearances, colors, sweep periods, completion duration, and any/exact session
-conditions with the generic forms. Delete an appearance or the layer without
-hidden restoration. New blank compositions contain no Pi. Save while paused;
-physical lighting still requires explicit **Resume**. Adding/previewing a
-template does not connect Pi, execute providers, grant trust, or access SDKs.
-
-For development, run **`make dev`**, then **`pi`** in another terminal in this
-checkout. The project extension discovers the engine automatically, and the
-main GUI preview shows live Pi overlays without hardware access. Fresh state
-starts with Matrix + one Pi layer; supported existing profiles migrate once while
-keeping their animation/settings. Deleted Pi layers stay deleted across rebuilds and
-restarts. Unsupported legacy profiles remain intact with a compatibility warning.
-No environment exports or extension flags are needed. Restart older watchers/Pi
-sessions once after updating.
-
-Use `make dev DEV_HARDWARE=1` and explicitly Resume lighting to use the physical
-keyboard. No global extension or login service is installed.
-
-For standalone/manual setup, [`examples/matrix-pi.toml`](examples/matrix-pi.toml) gives Matrix everywhere,
-dim cyan function keys while Pi is open, a blue sweep while working, and a brief
-green sweep at final settlement (not task-success detection). Preview it without
-SDKs or an engine:
-
-```sh
-cargo run -- diagnostics preview --config examples/matrix-pi.toml --source pi --state working
-```
-
-Follow the [end-to-end setup](docs/matrix-pi.md) to select the profile, load the Pi
-extension, inspect delivery, and explicitly opt into keyboard lighting. Physical
-80HE visual acceptance remains pending; the automated pipeline uses a fake SDK.
 
 ## First toy: pressure-driven ripples
 
@@ -538,6 +502,9 @@ cargo run -- signal run soundwave --enabled --level 0.7 --bass 0.4
 ```
 
 ## Install on macOS or Linux
+
+For Studio, follow the [Studio package guide](docs/studio-testing.md) for the
+matching app and engine on macOS or Linux.
 
 For a Finder-launched macOS app with both SDKs bundled, see the
 [`.app`/`.dmg` workflow](docs/macos-release.md). No SDK exports or runtime Python

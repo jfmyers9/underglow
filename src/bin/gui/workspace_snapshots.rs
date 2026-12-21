@@ -394,7 +394,7 @@ fn export_workspace_snapshots() {
                 // These are independent actual UI selections, not injected
                 // appearance state or fabricated live connection observations.
                 for label in [
-                    "Idle / fallback",
+                    "Base / fallback appearance",
                     "Working",
                     "Simulate activity…",
                     "Finished",
@@ -501,9 +501,10 @@ const STATES: &[&str] = &[
 /// Explicit fixtures, not captured user configuration or real transport errors.
 fn state_fixture(state: &str) -> (super::Controller, super::Receiver<super::Action>) {
     use super::{setup_preview, tests::controller_fixture};
-    use underglow::setup_library::{Starter, starter};
     let (mut app, incoming) = controller_fixture();
-    let doc = starter(Starter::MatrixPi, "snapshot".into(), "Matrix + Pi".into()).unwrap();
+    app.setup_editor
+        .set_capabilities(crate::session_capabilities::capabilities());
+    let doc = crate::activity_setup::setup("snapshot".into(), "Matrix + Pi".into()).unwrap();
     app.setup_editor.load(Some(doc.clone()));
     app.setup_editor
         .preview
@@ -547,7 +548,12 @@ fn state_fixture(state: &str) -> (super::Controller, super::Receiver<super::Acti
             app.setup_editor.selected = Some("pi-status".into());
         }
         "empty" => app.setup_editor.load(Some(
-            starter(Starter::Blank, "empty".into(), "Blank".into()).unwrap(),
+            underglow::setup_library::starter(
+                underglow::setup_library::Starter::Blank,
+                "empty".into(),
+                "Blank".into(),
+            )
+            .unwrap(),
         )),
         "dirty" | "pending" | "disconnected" | "error" => {
             app.setup_editor.name_draft("Edited setup".into()).unwrap();
@@ -726,7 +732,7 @@ fn export_finished_duration_snapshots() {
         let mut harness = Harness::new(egui::vec2(size[0] as f32, size[1] as f32));
         let mut capture = Capture::new(size);
         for label in [
-            "Idle / fallback",
+            "Base / fallback appearance",
             "Finished (settled, not success)",
             "Simulate activity…",
             "Finished",
@@ -788,7 +794,7 @@ fn export_sweep_background_snapshots() {
             let mut harness = Harness::new(egui::vec2(size[0] as f32, size[1] as f32));
             let mut capture = Capture::new(size);
             if state != "whole-solid" {
-                for label in ["Idle / fallback", "Working"] {
+                for label in ["Base / fallback appearance", "Working"] {
                     capture_click_label(&mut capture, &mut harness, &mut app, label);
                 }
             }
