@@ -261,6 +261,13 @@ add `--live-weather` **only with permission** for one public Berlin test
 and one scheduled Open-Meteo refresh. This uses a fresh library and the
 same fake keyboard. Never use your installation directory as a test home.
 
+Packages built with `packaging/studio.py --fixture`, as in CI, also run the
+dashboard from a cold Studio launch. The smoke test uses Studio to start the
+engine, edit and simulate the dashboard, then save and reopen a copy. It
+checks that Resume is blocked during simulation and that the SDK first opens
+after Resume. It verifies live RGB frames after Studio exits, then opens
+Studio again and checks that Pause closes the fixture SDK.
+
 Add `--previous-bin /path/to/prior/bin` to open the v2 snapshot with a
 trusted CPU-era engine and `--previous-v3-bin /path/to/prior/bin` for the
 pre-API system dashboard engine. On macOS use the app's `Contents/MacOS`.

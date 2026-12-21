@@ -126,16 +126,108 @@ def probe_credential_service(env):
     print('Credential service detected', detected, '(public APIs only)')
 
 
+def capture_sdk(home):
+    mac = platform.system() == 'Darwin'
+    sdk = home / ('capture.dylib' if mac else 'capture.so')
+    if not sdk.exists():
+        flags = ['-dynamiclib'] if mac else ['-shared', '-fPIC']
+        subprocess.run(['cc', *flags, ROOT / 'tests/fixtures/fake_rgb_sdk.c', '-o', sdk], check=True)
+    return sdk
+
+
+def check_dashboard_flow(folder, home, env):
+    """Drive Start, Save, Resume and Pause from the installed Studio WebView."""
+    state = home / 'dashboard-flow'
+    state.mkdir(mode=0o700)
+    socket = state / 'control.sock'
+    log = home / 'dashboard.rgb'
+    env = dict(env, CI='1', WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(capture_sdk(home)),
+               WOOTING_ANALOG_SDK_PATH=str(home / 'absent'), UNDERGLOW_TEST_RGB_LOG=str(log))
+
+    def webview(phase):
+        app = subprocess.run([folder / 'underglow-studio', '--smoke-test', phase], cwd=home,
+                             env=env, capture_output=True, text=True, timeout=60)
+        check(app.returncode == 0 and 'Studio dashboard flow passed' in app.stdout,
+              f'Studio {phase} failed: {app.stderr}{app.stdout}')
+
+    def control(*args):
+        reply = subprocess.run([folder / 'underglow', 'control', *args], cwd=home, env=env,
+                               capture_output=True, text=True, timeout=6)
+        check(reply.returncode == 0, reply.stderr + reply.stdout)
+        return json.loads(reply.stdout)
+
+    try:
+        webview('dashboard-flow')
+        check(log.is_file(), 'Resume produced no SDK activity')
+        after_studio_exit = log.stat().st_size
+        deadline = time.monotonic() + 10
+        while log.stat().st_size == after_studio_exit:
+            check(time.monotonic() < deadline, 'no RGB output after closing Studio')
+            time.sleep(.05)
+
+        saved = control('setup', 'show')
+        check(saved['status']['state'] == 'active', 'lighting stopped after closing Studio')
+        document = saved['setup']['document']
+        check(document['name'] == 'System dashboard copy', 'the saved copy is not selected')
+        check(control('library', 'get', document['id'])['library']['document'] == document,
+              'saved copy differs from the active dashboard')
+
+        # Physical 80HE ANSI coordinates, independent of Studio's key map.
+        layers = {layer['name']: layer['id'] for layer in document['layers']}
+        check(set(layers) == {'CPU on F1–F12', 'RAM on 1–0', 'Battery on arrows'},
+              'saved copy lost dashboard layers')
+        cpu, ram, battery = (layers[name] for name in ('CPU on F1–F12', 'RAM on 1–0', 'Battery on arrows'))
+        rows = {cpu: [(0, c) for c in range(1, 13)],
+                ram: [(1, c) for c in range(1, 11)],
+                battery: [(4, 15), (5, 14), (5, 15), (5, 16)]}
+        deadline = time.monotonic() + 10
+        while True:
+            preview = control('preview')['preview']
+            meters = preview['meters']
+            check(set(meters) == set(rows), 'saved dashboard has unexpected meters')
+            rgb = bytes(preview['rgb'])
+            with log.open('rb') as frames:
+                frames.seek(after_studio_exit)
+                captured = frames.read().splitlines()
+            if (meters[cpu]['health'] == meters[ram]['health'] == 'ready'
+                    and meters[battery]['health'] != 'warming'
+                    and b'frame ' + rgb.hex().encode('ascii') in captured):
+                break
+            check(time.monotonic() < deadline, 'no live SDK frame matched the dashboard preview')
+            time.sleep(.05)
+        lit = set()
+        for layer, keys in rows.items():
+            value = meters[layer]['value_bp'] or 0
+            maximum = 100 if layer == ram else 10000
+            count = min(value, maximum) * len(keys) // maximum
+            check(meters[layer]['lit_count'] == count, f'wrong live fill for {layer}')
+            lit.update(keys[:count])
+        check(set(rows[ram]) <= lit, 'edited RAM range did not survive save and reopen')
+        actual = {divmod(i, 21) for i in range(6 * 21) if any(rgb[i * 3:i * 3 + 3])}
+        check(len(rgb) == 6 * 21 * 3 and actual == lit, 'wrong dashboard keys in captured RGB frame')
+
+        webview('dashboard-pause')
+        check(control('status')['status']['state'] == 'paused', 'Studio did not pause the engine')
+        captures = log.read_text().splitlines()
+        check(captures[:2] == ['load', 'open'] and captures.count('open') == captures.count('close') == 1
+              and captures[-1] == 'close', 'Pause did not release the single RGB session')
+    finally:
+        if socket.exists():
+            control('stop')
+            deadline = time.monotonic() + 10
+            while socket.exists():
+                check(time.monotonic() < deadline, 'Studio-started engine did not stop')
+                time.sleep(.05)
+    print('Packaged dashboard passed cold launch, preview, save, RGB capture and Pause.')
+
+
 def check_weather_output(folder, home, env, *, live):
     """Compare packaged RGB output to preview without loading a vendor SDK."""
     label = 'live' if live else 'fixture'
     state = home / label
     state.mkdir(mode=0o700)
-    sdk = home / 'capture.so'
+    sdk = capture_sdk(home)
     log = home / (label + '.rgb')
-    flags = ['-dynamiclib'] if platform.system() == 'Darwin' else ['-shared', '-fPIC']
-    if not sdk.exists():
-        subprocess.run(['cc', *flags, ROOT / 'tests/fixtures/fake_rgb_sdk.c', '-o', sdk], check=True)
     env = dict(env, WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(sdk),
                WOOTING_ANALOG_SDK_PATH=str(home / 'absent'), UNDERGLOW_TEST_RGB_LOG=str(log))
     args = [folder / 'underglow', 'engine', '--paused']
@@ -274,6 +366,8 @@ def exercise(folder, examples, home, env, previous_bin, previous_v3_bin):
     for provider in providers:
         check(any(c.startswith(provider + '-') for c in crates), 'missing notice for ' + provider)
 
+    if report['fixture']:
+        check_dashboard_flow(folder, home, env)
     check_api_sources(folder, home, env)
     probe_credential_service(env)
 

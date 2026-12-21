@@ -198,7 +198,7 @@ def main():
     run('npm', '--prefix', 'studio', 'run', 'build')
     run('cargo', 'build', '--release', '--locked', '--features', 'gui', '--bins', '--target-dir', 'target')
     run('cargo', 'build', '--release', '--locked', '--manifest-path', 'studio/src-tauri/Cargo.toml',
-        '--target-dir', 'studio/src-tauri/target')
+        '--target-dir', 'studio/src-tauri/target', *(['--features', 'fixture-smoke'] if args.fixture else []))
     args.binary = ROOT / 'target/release/underglow'
     args.gui = args.binary.with_name('underglow-gui')
     args.service = args.binary.with_name('underglow-service')
