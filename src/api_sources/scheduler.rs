@@ -222,7 +222,14 @@ impl Scheduler {
         }
         entry.lapse(now);
         entry.demand = Some(now);
+        self.peek(id, now)
+    }
+    pub(super) fn peek(&self, id: &str, now: Instant) -> Option<FieldBatch> {
+        let entry = self.entries.get(id)?;
         let (at, batch) = entry.cache.as_ref()?;
+        if now.saturating_duration_since(*at) >= batch.max_age {
+            return None;
+        }
         let mut batch = batch.clone();
         batch.age = now.saturating_duration_since(*at);
         Some(batch)

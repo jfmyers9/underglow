@@ -8,6 +8,7 @@ fn main() {
         "api_save",
         "api_enable",
         "api_disable",
+        "api_configure",
         "api_delete",
         "engine_status",
         "live_samples",

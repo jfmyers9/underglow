@@ -3,6 +3,7 @@
 use super::{Action, ControlError, Health, Metric, MetricSet, SampleBatch};
 use serde::{Deserialize, Serialize};
 
+pub const ACTIVATION: &str = "studio-api-activation-v1";
 pub const READINGS: &str = "studio-readings-v1";
 
 pub const FEATURE: &str = "api-sources-v1";
@@ -75,6 +76,11 @@ pub enum Command {
         guard: Guard,
         host: String,
     },
+    Configure {
+        guard: Guard,
+        name: String,
+        interval_seconds: u64,
+    },
     Disable {
         guard: Guard,
     },
@@ -93,6 +99,8 @@ pub struct Summary {
     pub interval_seconds: u64,
     pub enabled: bool,
     pub field_count: usize,
+    #[serde(default)]
+    pub field_ids: Vec<String>,
     pub weather: bool,
     pub references: Vec<String>,
 }

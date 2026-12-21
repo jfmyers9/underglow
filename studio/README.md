@@ -38,8 +38,12 @@ live readings. Choose **Use field** beside temperature, set its name, unit
 and range, then **Add meter** to preview it on F1–F12. Repeat with humidity
 and precipitation. All three fields share one scheduled request. Select
 **Simulate** to test a different value without changing the other meters.
-API signals and layers are draft-only in this release. Studio saves the
-connection and field paths. Physical activation is still system-only.
+For all three meters at once, choose **New setup → Weather dashboard**,
+test the source, save all three fields and choose **Create weather dashboard**.
+Save the setup, enable updates and return any examples to Live. Review the
+connections under **Resume lighting**. The engine keeps requesting updates
+after Studio closes. [Repair a binding](../docs/api-sources.md#repair-a-connection)
+when an endpoint or field changes.
 
 In `make studio-demo`, use **Weather** or **Sensor example** to exercise
 the builder offline. The demo deletes its saved sources on exit.
@@ -246,7 +250,9 @@ a charging indicator. It checks the real engine readings before cycling
 20 deterministic WebView frames through charging, off, missing status and
 no battery. The API smoke check uses the compact window to test weather
 and sensor selection, live fixture readings, signed ranges, key fills,
-simulation, permission changes and deletion offline.
+simulation, permission changes and deletion offline. It also saves a
+weather dashboard, creates a copy and reopens the original, checking
+that the v4 backup matches the prior state and both copies share one source.
 Only the isolated `--smoke-test dashboard` host substitutes
 readings. No test value is sent to the engine. The reported timing runs
 from host receipt to a DOM check after two animation callbacks. Compare

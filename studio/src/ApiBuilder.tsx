@@ -7,7 +7,7 @@ import "./apiSources.css";
 
 type Props = {
   generation:string; fixtures:boolean; initial?:Form; list:List;
-  saved:(result:List)=>void; refresh:()=>void;
+  saved:(result:List,examples:Record<string,number>)=>void; refresh:()=>void;
 };
 type Step="connection"|"testing"|"fields"|"review";
 type Session={editor:string; revision:number};
@@ -91,7 +91,7 @@ export function ApiBuilder({generation,fixtures,initial,list,saved,refresh}:Prop
     fail("");setSaving(true);
     try {
       const result=await invoke<List>("api_save",{generation,session,storeRevision:list.store_revision,selected});
-      if(current.current===session){ release();saved(result); }
+      if(current.current===session){ release();saved(result,Object.fromEntries(selected.map(i=>[JSON.stringify(nodes[i].path),nodes[i].milli!]))); }
     } catch(error){
       if(current.current===session){fail(String(error));refresh();}
     } finally {setSaving(false);}

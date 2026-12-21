@@ -489,7 +489,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4]);
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
     let setup = info.active_setup.unwrap();
@@ -794,6 +794,7 @@ fn studio_batches_live_dashboard_in_the_same_frame_without_persisting_samples() 
                 id: active.id,
                 revision: active.revision,
                 library_revision: info.library_revision,
+                source_revision: None,
             },
             mode: control::SaveMode::Create,
             document: serde_json::from_str(include_str!("../examples/system-dashboard.json"))

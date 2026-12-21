@@ -7,7 +7,7 @@ Opening **Sources** reads local settings and sends no HTTP requests.
 
 1. Choose **Sources → + Add web API**. For **Weather**, name the location,
    review the Berlin coordinates or enter your own, and choose units and
-   a refresh interval. **New setup → Weather source** opens the same form
+   a refresh interval. **New setup → Weather dashboard** opens the same form
    without replacing your draft.
 2. For **Custom API**, enter a public HTTPS URL that returns JSON. A pasted
    query becomes editable rows. The request uses GET. Keep credentials out
@@ -27,9 +27,9 @@ Opening **Sources** reads local settings and sends no HTTP requests.
 
 **Enable live updates** grants permission for future live use. Review the
 host and cadence before confirming. **Disable live updates** revokes that
-permission. Disable an unused source before deleting it. These actions
-leave the current setup and keyboard alone. Enabling a source alone creates
-no demand to poll.
+permission across all setups. Disable an unused source before deleting it.
+Enabling an unused source creates no demand. If a running setup already
+uses the connection, the affected meters respond to permission changes.
 
 ## Preview live API signals
 
@@ -51,7 +51,11 @@ contact the provider. You can also leave updates off and simulate a value.
    a shortcut. **Live** restores this signal. **Return all to Live** clears
    every simulation. Simulations are private to the draft.
 
-Try all three fields from the same weather source in a blank setup.
+To use the three weather fields together, keep all three selected when
+saving the source. Choose **Create weather dashboard** in its details.
+This replaces the draft in one undoable edit. If you create the dashboard
+immediately after saving with updates off, it uses the test readings as
+examples until you return to Live. Test readings never enter the library.
 
 | Field | Suggested range | Keys | Offline example |
 | --- | --- | --- | --- |
@@ -66,9 +70,44 @@ interval. Without renewed demand, the lease expires after five seconds.
 Closing Studio stops preview demand. Browsing saved fields alone does not
 request observations.
 
-**Phase 8.4 is preview-only for API setups.** Source settings and permissions
-persist. Draft API signals and layers are lost when Studio closes.
-Saving and physical activation remain available for system-only setups.
+## Save, reopen and run
+
+1. Choose **Save setup** and review the connections. Save leaves lighting
+   paused. **Save as a new copy** gives the setup a new identity. Copies
+   share the same local connections and permissions. Keep the
+   [v4 backup](setup-format.md#studio-storage-and-rollback) for rollback.
+2. Open a saved visualization from **Library**. Opening it for inspection
+   leaves the keyboard alone. Choose **Select setup** to switch the engine
+   to an inactive library entry.
+3. Choose **Return all to Live** if any examples or simulations remain.
+   Enable the sources required by active meters. Choose **Resume lighting**
+   and verify the setup, hosts, refresh intervals and brightness. If another
+   client changes the setup, library or sources, reopen the review.
+4. The engine now polls and renders without Studio. A temporary outage
+   leaves unrelated meters running. **Pause lighting** releases the keyboard
+   and persists the pause. Restarting the engine can restore previously
+   enabled lighting only while the required approvals still match. The
+   simulator always keeps hardware disabled.
+
+## Repair a connection
+
+A missing source or field can be saved for repair. Resume requires each
+enabled API layer to resolve to an approved field. Disable the affected
+layer to run the rest while repairing it.
+
+- Open **Sources** and choose **Edit shared settings** on the connection.
+  Renaming preserves permission. Changing the interval turns updates off
+  everywhere until you approve the new cadence.
+- For a new endpoint, location or field path, choose **Duplicate and edit**
+  or create a new connection. Test and save it. Choose the affected signal
+  in **Sources → Your signals → Relink field**. Review the new field and
+  confirm. Relinking keeps the range, display unit, gradient and keys.
+  Check the units, save the repaired setup and resume when ready.
+- Saved setups protect referenced sources from deletion. Relink or remove
+  their signals first. Undoing a draft edit leaves source settings intact.
+
+Only public HTTPS APIs are available. Authenticated requests remain
+disabled pending packaged credential storage and background access tests.
 
 The engine's `api-dev` command below exercises compiled meters from a
 checkout without acquiring the keyboard or starting a background service.

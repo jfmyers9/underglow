@@ -45,10 +45,10 @@ impl ApiTransport for Example {
     }
 }
 
-pub(crate) struct Live(Scheduler);
+pub(crate) struct Live(Arc<std::sync::Mutex<Scheduler>>);
 impl Live {
     pub fn new(dir: &Path) -> Self {
-        Self(Scheduler::new(
+        Self(Arc::new(std::sync::Mutex::new(Scheduler::new(
             if simulation() {
                 Arc::new(Example)
             } else {
@@ -58,22 +58,37 @@ impl Live {
                 })
             },
             Instant::now(),
-        ))
+        ))))
+    }
+
+    // Hardware frames and companion previews only read the latest immutable
+    // publication. Demand and access checks happen separately from rendering.
+    pub fn attach(&self, sources: &mut crate::ingress::SharedSources) {
+        let cache = self.0.clone();
+        sources.field_reader = Some(Arc::new(move |id| {
+            cache.lock().ok()?.peek(id, Instant::now())
+        }));
+    }
+
+    fn scheduler(&self) -> std::sync::MutexGuard<'_, Scheduler> {
+        self.0.lock().expect("engine owns the API scheduler")
     }
 
     pub fn refresh(&mut self, dir: &Path) {
-        self.0.retain(&Store::load(dir).unwrap_or_default());
+        self.scheduler()
+            .retain(&Store::load(dir).unwrap_or_default());
     }
 
     pub fn advance(&mut self, now: Instant) {
-        self.0.tick(now);
+        self.scheduler().tick(now);
     }
 
     pub fn read(&mut self, dir: &Path, keys: &[FieldKey]) -> Vec<FieldReading> {
         let loaded = Store::load(dir);
         let failed = loaded.is_err();
         let store = loaded.unwrap_or_default();
-        self.0.retain(&store);
+        let mut scheduler = self.scheduler();
+        scheduler.retain(&store);
         let mut batches = BTreeMap::new();
         let now = Instant::now();
         keys.iter()
@@ -101,10 +116,10 @@ impl Live {
                     return reading;
                 }
                 let batch = batches.entry(id).or_insert_with(|| {
-                    self.0.configure(source, now);
-                    self.0.read(id, now)
+                    scheduler.configure(source, now);
+                    scheduler.read(id, now)
                 });
-                reading.sequence = self.0.sequence(id).to_string();
+                reading.sequence = scheduler.sequence(id).to_string();
                 reading.reason = None;
                 if let Some(batch) = batch {
                     reading.age_ms = Some(batch.age.as_millis() as u64);
@@ -113,7 +128,7 @@ impl Live {
                         Some(FieldSample::Ready(value)) => {
                             reading.health = Health::Ready;
                             reading.value_milli = Some(value.get());
-                            if self.0.error(id).is_some() {
+                            if scheduler.error(id).is_some() {
                                 reading.reason = Some("retrying".into());
                             }
                         }
@@ -123,14 +138,14 @@ impl Live {
                         _ => reading.reason = Some("field".into()),
                     }
                 } else {
-                    match self.0.error(id) {
+                    match scheduler.error(id) {
                         Some(Error::WeatherTime) => reading.health = Health::Stale,
                         Some(Error::Cooldown(_)) => reading.reason = Some("cooldown".into()),
                         Some(Error::Offline | Error::Timeout | Error::Http(429 | 500..=599, _)) => {
                             reading.reason = Some("retrying".into())
                         }
                         Some(_) => reading.reason = Some("failed".into()),
-                        None if self.0.sequence(id) > 0 => reading.health = Health::Stale,
+                        None if scheduler.sequence(id) > 0 => reading.health = Health::Stale,
                         None => reading.health = Health::Warming,
                     }
                 }
@@ -138,4 +153,46 @@ impl Live {
             })
             .collect()
     }
+}
+
+use underglow::setup::{Renderer, SetupDocument};
+
+pub(crate) fn required(doc: &SetupDocument) -> Vec<FieldKey> {
+    doc.api_signals
+        .iter()
+        .filter(|s| {
+            doc.layers.iter().any(|layer|layer.enabled &&
+        matches!(&layer.renderer,Renderer::GradientMeter{signal_id,..} if *signal_id==s.id))
+        })
+        .map(|s| FieldKey {
+            connection_id: s.connection_id.clone(),
+            field_id: s.field_id.clone(),
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+// Source mutations and admission use the same directory lock, including
+// writes from a separate CLI process. Hold it through the setup commit.
+pub(crate) fn review(dir: &Path, expected: u64) -> Option<std::fs::File> {
+    let file = std::fs::File::open(dir).ok()?;
+    file.try_lock().ok()?;
+    (Store::load(dir).ok()?.revision == expected).then_some(file)
+}
+
+pub(crate) fn authorization(dir: &Path, doc: &SetupDocument) -> Option<BTreeMap<String, u64>> {
+    let mut approved = BTreeMap::new();
+    let keys = required(doc);
+    if !keys.is_empty() {
+        let store = Store::load(dir).ok()?;
+        for key in keys {
+            let source = store.get(&key.connection_id).ok()?;
+            if !source.approved() || !source.fields.iter().any(|f| f.field_id == key.field_id) {
+                return None;
+            }
+            approved.insert(key.connection_id, source.revision);
+        }
+    }
+    Some(approved)
 }

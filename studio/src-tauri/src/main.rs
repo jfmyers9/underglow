@@ -31,6 +31,7 @@ struct Details {
     batch: bool,
     api_sources: bool,
     api_readings: bool,
+    api_activation: bool,
     api_fixtures: bool,
     can_save: bool,
     can_resume: bool,
@@ -58,6 +59,7 @@ impl From<Result<Discovery, ControlError>> for Connection {
                 protocol: status.schema_version,
                 studio: studio.map(|info| {
                     Box::new(Details {
+                        api_activation: info.features.iter().any(|f| f == control::api::ACTIVATION),
                         api_readings: info.features.iter().any(|f| f == control::api::READINGS),
                         api_sources: info.features.iter().any(|f| f == control::api::FEATURE),
                         api_fixtures: info.features.iter().any(|f| f == control::api::FIXTURES),
@@ -186,6 +188,7 @@ fn main() {
             api::api_save,
             api::api_enable,
             api::api_disable,
+            api::api_configure,
             api::api_delete,
             engine_status,
             live_samples,

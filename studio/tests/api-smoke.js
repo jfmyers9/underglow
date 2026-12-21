@@ -139,6 +139,53 @@
     await click("Delete source");
     await click("Delete permanently");
     await see(".source-detail");
+    await click("+ Add web API");
+    await test();
+    await click("Review 3 fields →");
+    await click("Save source");
+    await click("Create weather dashboard");
+    await pixels(humid);
+    await wait("three private examples",()=>document.querySelector(".preview-banner")?.textContent.includes("3 signals"));
+    await click("Save setup");
+    await see(".binding-review .shared");
+    await click("Save and select");
+    await wait("saved weather",()=>document.querySelector(".toolbar .badge")?.textContent==="Saved");
+    await click("Return all to Live");
+    await source("Berlin weather");
+    await click("Enable live updates");
+    await click("Allow live updates");
+    await see(".api-status[data-on=true]");
+    (await see('dialog button[aria-label="Close"]')).click();
+    await pixels(humid);
+    await click("Save as…");
+    await see(".binding-review section");
+    await click("Save copy");
+    await wait("saved weather copy",()=>document.querySelector('[aria-label="Setup name"]')?.value==="Weather dashboard copy");
+    await blank();
+    await click("Library");
+    (await wait("saved weather entry",()=>Array.from(document.querySelectorAll(".reuse"))
+      .find(row=>row.querySelector("b")?.textContent==="Weather dashboard"))).querySelector("button").click();
+    await click("Discard and open");
+    await pixels(humid);
+    await source("Berlin weather");
+    await wait("shared usage",()=>document.querySelector(".api-content")?.textContent.includes("Weather dashboard copy"));
+    (await see('dialog button[aria-label="Close"]')).click();
+    const temp=await wait("temperature signal",()=>Array.from(document.querySelectorAll(".signal-row")).find(b=>b.textContent.includes("Temperature")));
+    temp.click();
+    await click("Relink field");
+    const selectOption=async (label,text)=>{
+      const select=await wait(label,()=>Array.from(document.querySelectorAll(".api-note select"))
+        .find(s=>s.parentElement.textContent.startsWith(label) && Array.from(s.options).some(o=>o.textContent.includes(text))));
+      select.value=Array.from(select.options).find(o=>o.textContent.includes(text)).value;
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    await selectOption("Replacement source","Berlin weather");
+    await selectOption("Replacement field","relative_humidity_2m");
+    await click("Confirm relink");
+    await wait("repaired draft",()=>document.querySelector(".toolbar .badge")?.textContent==="Unsaved");
+    (await see('dialog button[aria-label="Close"]')).click();
+    await click("↶ Undo");
+    await pixels(humid);
     await finish("passed");
   } catch { await finish(stage); }
 })();

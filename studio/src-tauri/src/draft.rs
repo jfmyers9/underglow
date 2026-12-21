@@ -19,6 +19,14 @@ pub type Stops = [[u8; 3]; 3];
 pub enum Edit {
     New,
     Dashboard,
+    WeatherDashboard {
+        connection_id: String,
+        fields: [WeatherField; 3],
+    },
+    RelinkField {
+        id: String,
+        key: FieldKey,
+    },
     Undo,
     Discard,
     Rename {
@@ -114,6 +122,7 @@ impl Origin {
 
     pub fn guard(&self) -> Result<StudioBase, String> {
         Ok(StudioBase {
+            source_revision: None,
             generation: self.generation.clone(),
             id: self.id.clone(),
             revision: self.revision.parse().map_err(|_| "Invalid revision.")?,
@@ -161,9 +170,6 @@ pub fn load(
     let section = if active { "setup" } else { "library" };
     let doc: SetupDocument = serde_json::from_value(reply[section]["document"].take())
         .map_err(|_| "This setup requires a newer Studio version.")?;
-    if !doc.api_signals.is_empty() {
-        return Err("This setup requires a Studio version with API editing.".into());
-    }
     if doc.id != id
         || (active && doc.revision.to_string() != before.revision)
         || (!active && reply["library"]["revision"] != before.guard()?.library_revision)
@@ -192,8 +198,17 @@ impl FieldSettings {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeatherField {
+    field_id: String,
+    unit: String,
+    example: Option<i64>,
+}
+
 #[derive(Serialize)]
 struct FieldView {
+    example: bool,
     id: String,
     key: FieldKey,
     #[serde(flatten)]
@@ -239,6 +254,7 @@ pub struct Draft {
     generation: u64,
     history: VecDeque<SetupDocument>,
     overrides: BTreeMap<String, ReadingSample>,
+    examples: std::collections::BTreeSet<String>,
     group: Option<String>,
 }
 
@@ -290,6 +306,7 @@ impl Draft {
             generation: 0,
             history: VecDeque::new(),
             overrides: BTreeMap::new(),
+            examples: Default::default(),
             group: None,
         }
     }
@@ -343,6 +360,7 @@ impl Draft {
                 .api_signals
                 .iter()
                 .map(|s| FieldView {
+                    example: self.examples.contains(&s.id),
                     id: s.id.clone(),
                     key: FieldKey {
                         connection_id: s.connection_id.clone(),
@@ -422,8 +440,12 @@ impl Draft {
                 } else {
                     self.overrides.remove(id);
                 }
+                self.examples.remove(id);
             }
-            Edit::AllLive => self.overrides.clear(),
+            Edit::AllLive => {
+                self.overrides.clear();
+                self.examples.clear();
+            }
             _ => return Ok(false),
         }
         self.generation += 1;
@@ -447,6 +469,7 @@ impl Draft {
                         .any(|s| s.id == *id && s.metric == old.metric)
             })
         });
+        self.examples.retain(|id| self.overrides.contains_key(id));
     }
 
     pub fn resume_base(&self, expected: &Origin) -> Result<StudioBase, String> {
@@ -468,9 +491,6 @@ impl Draft {
         expected: &Origin,
         copy: Option<String>,
     ) -> Result<(SaveMode, SetupDocument), String> {
-        if !self.doc.api_signals.is_empty() {
-            return Err("API setups are preview-only in this version of Studio.".into());
-        }
         let mut doc = self.doc.clone();
         let mode = if let Some(name) = copy {
             doc.id = blank().id;
@@ -510,6 +530,19 @@ impl Draft {
         match edit {
             Edit::New => return Ok(blank()),
             Edit::Dashboard => return dashboard(),
+            Edit::WeatherDashboard {
+                connection_id,
+                fields,
+            } => return weather_dashboard(connection_id, fields),
+            Edit::RelinkField { id, key } => {
+                let signal = doc
+                    .api_signals
+                    .iter_mut()
+                    .find(|s| s.id == *id)
+                    .ok_or("Signal no longer exists.")?;
+                signal.connection_id.clone_from(&key.connection_id);
+                signal.field_id.clone_from(&key.field_id);
+            }
             Edit::Undo => {
                 return self
                     .history
@@ -617,6 +650,18 @@ impl Draft {
         }
         if self.doc.id != doc.id {
             self.overrides.clear();
+            self.examples.clear();
+            if let Edit::WeatherDashboard { fields, .. } = edit {
+                for (signal, field) in doc.api_signals.iter().zip(fields) {
+                    if let Some(value) = field.example.and_then(|m| Milli::new(m).ok()) {
+                        self.examples.insert(signal.id.clone());
+                        self.overrides.insert(
+                            signal.id.clone(),
+                            ReadingSample::Field(FieldSample::Ready(value)),
+                        );
+                    }
+                }
+            }
         } else {
             self.retain_compatible(&doc);
         }
@@ -631,6 +676,63 @@ fn fresh(prefix: &str, mut taken: impl FnMut(&str) -> bool) -> (String, usize) {
         .map(|i| (format!("{prefix}-{i}"), i))
         .find(|(id, _)| !taken(id))
         .unwrap()
+}
+
+// One compiled candidate and one undo entry, with no connection settings
+// or test readings in the document.
+fn weather_dashboard(
+    connection: &str,
+    fields: &[WeatherField; 3],
+) -> Result<SetupDocument, String> {
+    let mut doc = blank();
+    doc.name = "Weather dashboard".into();
+    doc.schema_version = underglow::setup::API_SCHEMA_VERSION;
+    for (i, field) in fields.iter().enumerate() {
+        let (name, min, max, keys) = match (i, field.unit.as_str()) {
+            (0, unit @ ("°C" | "°F")) => {
+                let (min, max) = if unit == "°C" {
+                    (-10000, 30000)
+                } else {
+                    (14000, 86000)
+                };
+                (
+                    "Temperature",
+                    min,
+                    max,
+                    (1..=12).map(|n| format!("F{n}")).collect::<Vec<_>>(),
+                )
+            }
+            (1, "%") => (
+                "Humidity",
+                0,
+                100000,
+                "1234567890".chars().map(|n| n.to_string()).collect(),
+            ),
+            (2, unit @ ("mm" | "inch")) => (
+                "Precipitation",
+                0,
+                if unit == "mm" { 2000 } else { 80 },
+                ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            ),
+            _ => return Err("Check the three weather fields and their units.".into()),
+        };
+        if let Some(value) = field.example {
+            Milli::new(value)?;
+        }
+        let id = name.to_ascii_lowercase();
+        doc.api_signals.push(FieldSignal {
+            id: id.clone(),
+            name: name.into(),
+            connection_id: connection.into(),
+            field_id: field.field_id.clone(),
+            unit: field.unit.clone(),
+            range: NumericRange::new(Milli::new(min)?, Milli::new(max)?)?,
+        });
+        add_meter(&mut doc, &id, &keys)?;
+    }
+    Ok(doc)
 }
 
 fn fresh_signal(doc: &SetupDocument) -> String {

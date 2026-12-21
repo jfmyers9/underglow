@@ -33,7 +33,7 @@ control protocol all remain at v1.
 | 1 | No signals. Omit the `signals` field. | [Layer setup](../examples/layer-setup.toml) |
 | 2 | CPU signals only | [CPU meter](../examples/cpu-meter.json) |
 | 3 | At least one memory or battery signal, optionally alongside CPU | [System dashboard](../examples/system-dashboard.json) |
-| 4 | At least one API field, optionally mixed with system signals | [Development harness](api-sources.md) |
+| 4 | At least one API field, optionally mixed with system signals | [Studio and engine](api-sources.md) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -106,10 +106,9 @@ strictly smaller. Units are labels of up to 32 UTF-8 bytes. An empty label
 is valid. A field can drive different signals with different bounds.
 The setup contains no endpoint, query, JSON path, approval or readings.
 
-The [Studio preview and development harness](api-sources.md) can resolve
-v4 fields. Studio uses v4 in memory for API drafts. The engine advertises
-versions 1–3 for Studio setup saves and keeps setups with enabled API
-meters paused until source-aware activation is available.
+The [Studio editor and engine](api-sources.md) support saving and activating
+v4 setups. Disabled meters and unused signals can reference unavailable
+fields. An enabled API meter needs a locally approved connection to resume.
 The v1 sharing restriction still applies.
 
 ### Live readings
@@ -177,6 +176,15 @@ Save commits the library and selected setup together while paused. Read the
 returned identity before any subsequent operation. Resume is always explicit.
 If a save acknowledgement is lost, Studio checks the committed identity and
 content without resending the write.
+
+For API setups, check for `studio-api-activation-v1` and v4 support.
+Pass the reviewed source store revision as `--source-revision` to the
+Studio commands. Studio gets this from the local source list. A changed
+store invalidates the confirmation before a pause, save or resume.
+Plain `control resume` cannot start API meters. A successful activation
+records the required source revisions separately in engine state. Engine
+restart verifies those revisions before opening the keyboard. A user pause
+clears the activation record.
 
 Studio checks `setup_versions` and the save and pause features before
 requesting a pause. The engine checks the selected setup and the entire

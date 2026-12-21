@@ -183,6 +183,9 @@ enum LibraryCommand {
 struct Saved {
     schema_version: u32,
     enabled: bool,
+    // Only an explicit reviewed Resume can set these revision pins.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    api_activation: std::collections::BTreeMap<String, u64>,
     config: String,
     // Accept the retired development marker in existing state files.
     #[serde(default, rename = "dev_starter_migrated", skip_serializing)]
@@ -454,23 +457,25 @@ fn publish_backup(dir: &Path, name: &str, bytes: &str) -> ProgramResult {
     result
 }
 
-// Hardware activation needs the source-revision handshake. Until it is
-// negotiated, a stored v4 document is inspectable but cannot authorize I/O.
 fn needs_api(config: &AppConfig) -> bool {
-    config.setup.as_ref().is_some_and(|doc| {
-        doc.layers.iter().any(|layer| {
-            let underglow::setup::Renderer::GradientMeter { signal_id, .. } = &layer.renderer
-            else {
-                return false;
-            };
-            layer.enabled && doc.api_signals.iter().any(|s| s.id == *signal_id)
-        })
-    })
+    config
+        .setup
+        .as_ref()
+        .is_some_and(|doc| !crate::api_sources::required(doc).is_empty())
+}
+
+fn authorized(dir: &Path, config: &AppConfig, state: &Saved) -> bool {
+    !needs_api(config)
+        || config
+            .setup
+            .as_ref()
+            .and_then(|doc| crate::api_sources::authorization(dir, doc))
+            .is_some_and(|pins| pins == state.api_activation)
 }
 
 fn save(dir: &Path, state: &Saved) -> ProgramResult {
-    if state.enabled && needs_api(&toml::from_str(&state.config)?) {
-        return Err("Pause lighting. API meters require source-aware activation.".into());
+    if state.enabled && !authorized(dir, &toml::from_str(&state.config)?, state) {
+        return Err("Review and enable the required API sources in Studio before resuming.".into());
     }
     if let Some(library) = &state.setup_library {
         library.validate()?;
@@ -741,6 +746,7 @@ impl Runtime {
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
             control::api::READINGS.into(),
+            control::api::ACTIVATION.into(),
             "setup-show".into(),
             "library-list".into(),
             "preview".into(),
@@ -755,11 +761,11 @@ impl Runtime {
         }
         Ok(StudioInfo {
             generation: generation.into(),
-            // Enable v4 discovery when Studio can negotiate API revisions.
             setup_versions: vec![
                 SCHEMA_VERSION,
                 SIGNAL_SCHEMA_VERSION,
                 SYSTEM_METRICS_SCHEMA_VERSION,
+                underglow::setup::API_SCHEMA_VERSION,
             ],
             supported_metrics: control::LIVE_METRICS.to_vec(),
             features,
@@ -804,6 +810,25 @@ impl Runtime {
                 "The engine or setup changed. Reload or save a new copy.".into(),
             ));
         }
+        let needs_review = match &action {
+            Action::StudioSave { document, .. } => !document.api_signals.is_empty(),
+            Action::StudioResume { .. } => needs_api(&self.config),
+            _ => false,
+        };
+        let _review = match expected.source_revision {
+            Some(revision) => Some(crate::api_sources::review(&self.dir, revision).ok_or_else(
+                || {
+                    (
+                        SourceChanged,
+                        Error::from("Source settings changed. Review them again."),
+                    )
+                },
+            )?),
+            None if needs_review => {
+                return Err((SourceChanged, "Review API sources in Studio first.".into()));
+            }
+            None => None,
+        };
         if matches!(action, Action::StudioPause { .. }) {
             return self.pause().map_err(|e| {
                 (
@@ -831,10 +856,17 @@ impl Runtime {
         }
         match action {
             Action::StudioResume { .. } => {
+                let pins =
+                    crate::api_sources::authorization(&self.dir, current).ok_or_else(|| {
+                        (
+                            SourceUnavailable,
+                            Error::from("Repair or enable the required API sources."),
+                        )
+                    })?;
                 if crate::sdk::hardware_disabled() {
                     return Err((HardwareDisabled, crate::sdk::SIMULATION_NOTICE.into()));
                 }
-                self.action(Action::Resume).map_err(|e| {
+                self.resume(pins).map_err(|e| {
                     (
                         if self.saved.enabled {
                             ActivationFailed
@@ -1068,6 +1100,9 @@ impl Runtime {
         table.insert("setup".into(), toml::Value::try_from(&document)?);
         let config = toml::to_string(&value)?;
         let parsed = validate(&config)?;
+        if self.saved.enabled && (needs_api(&parsed) || needs_api(&self.config)) {
+            return Err("Pause lighting before changing a setup with live API meters.".into());
+        }
         let preview_candidate = CompiledSetup::compile(&document)?;
         let live_candidate = self
             .active
@@ -1263,7 +1298,23 @@ impl Runtime {
             Err(error) => self.failed(error.to_string()),
         }
     }
+    fn resume(&mut self, pins: std::collections::BTreeMap<String, u64>) -> ProgramResult {
+        if self.active.is_none() {
+            let mut candidate = self.saved.clone();
+            candidate.enabled = true;
+            candidate.api_activation = pins;
+            save(&self.dir, &candidate)?;
+            self.saved = candidate;
+            self.retry_attempt = 0;
+            self.start();
+            if self.active.is_none() {
+                return Err(self.last_error.clone().unwrap_or_default().into());
+            }
+        }
+        Ok(())
+    }
     fn pause(&mut self) -> ProgramResult {
+        self.saved.api_activation.clear();
         self.saved.enabled = false;
         self.retry_at = None;
         self.retry_attempt = 0;
@@ -1356,17 +1407,10 @@ impl Runtime {
                 if crate::sdk::hardware_disabled() {
                     return Err(crate::sdk::SIMULATION_NOTICE.into());
                 }
-                if self.active.is_none() {
-                    let mut candidate = self.saved.clone();
-                    candidate.enabled = true;
-                    save(&self.dir, &candidate)?;
-                    self.saved = candidate;
-                    self.retry_attempt = 0;
-                    self.start();
-                    if self.active.is_none() {
-                        return Err(self.last_error.clone().unwrap_or_default().into());
-                    }
+                if needs_api(&self.config) {
+                    return Err("Use Studio to review API sources and resume this setup.".into());
                 }
+                self.resume(Default::default())?;
             }
             Action::Select { config } => {
                 // Selecting visuals never installs/trusts/replaces local producers.
@@ -1377,6 +1421,10 @@ impl Runtime {
                 };
                 migrate_saved(&mut candidate)?;
                 let parsed = validate(&candidate.config)?;
+                if candidate.enabled && needs_api(&parsed) {
+                    return Err("Pause lighting and review API sources in Studio first.".into());
+                }
+                candidate.api_activation.clear();
                 let preview = LivePreview::new(&parsed, &self.sources.observe(0)?)?;
                 // A selected config can reuse the very same setup ID and revision.
                 // Invalidate outstanding Studio confirmations even in that case.
@@ -1525,6 +1573,7 @@ pub fn run(
         Saved {
             schema_version: 1,
             enabled: false,
+            api_activation: Default::default(),
             _dev_starter_migrated: false,
             migration_warning: None,
             setup_library: None,
@@ -1549,9 +1598,12 @@ pub fn run(
     if options.paused
         || crate::sdk::hardware_disabled()
         || config.runs_commands()
-        || needs_api(&config)
+        || !authorized(&dir, &config, &saved)
     {
         saved.enabled = false;
+    }
+    if !saved.enabled {
+        saved.api_activation.clear();
     }
     let path = dir.join("control.sock");
     if let Ok(metadata) = fs::symlink_metadata(&path) {
@@ -1573,7 +1625,9 @@ pub fn run(
     let _socket = SocketFile(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    let sources = crate::ingress::SharedSources::default();
+    let mut sources = crate::ingress::SharedSources::default();
+    let mut live_api = crate::api_sources::Live::new(&dir);
+    live_api.attach(&mut sources);
     let mut ingress = crate::ingress::Server::bind(&dir, sources.clone())?;
     save(&dir, &saved)?;
     let connectors = Some(crate::managed_connectors::Supervisor::start(
@@ -1613,12 +1667,25 @@ pub fn run(
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     );
-    let mut live_api = crate::api_sources::Live::new(&runtime.dir);
+    let mut next_api_demand = Instant::now();
     let mut api_builder = crate::api_sources::Builder::default();
     let mut stop = false;
     while !stop && !interrupted.load(Ordering::SeqCst) {
         // Expiry and ingress stay live while lighting is paused, without touching SDKs.
         api_builder.advance(Instant::now());
+        // Renew hardware demand independently of the editor. Frame rendering
+        // only reads cached publications and never opens files or sockets.
+        if runtime.active.is_none() {
+            next_api_demand = Instant::now();
+        } else if Instant::now() >= next_api_demand {
+            if let Some(doc) = &runtime.config.setup {
+                let keys = crate::api_sources::required(doc);
+                if !keys.is_empty() {
+                    live_api.read(&runtime.dir, &keys);
+                }
+            }
+            next_api_demand = Instant::now() + Duration::from_millis(500);
+        }
         live_api.advance(Instant::now());
         runtime.sources.expire()?;
         ingress.poll()?;
@@ -1688,7 +1755,8 @@ pub fn run(
                     }
                     let change = matches!(
                         *command,
-                        control::api::Command::Disable { .. }
+                        control::api::Command::Configure { .. }
+                            | control::api::Command::Disable { .. }
                             | control::api::Command::Delete { .. }
                             | control::api::Command::Enable { .. }
                     );
@@ -2659,6 +2727,7 @@ zones = ['function']
             saved: Saved {
                 schema_version: 1,
                 enabled: false,
+                api_activation: Default::default(),
                 config: text.clone(),
                 _dev_starter_migrated: false,
                 migration_warning: None,

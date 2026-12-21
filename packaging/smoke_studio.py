@@ -218,9 +218,6 @@ def exercise(folder, examples, home, env, previous_bin):
                     check_live_samples(control)
                     before = current.read_bytes()
                     webview('dashboard')
-                    webview('api')
-                    check(not json.loads((state / 'api-sources.json').read_text())['sources'],
-                          'source removal did not persist')
                     check(current.read_bytes() == before, 'probe changed saved state')
                 elif step == 'v2':
                     verify_saved(cpu)
@@ -232,6 +229,15 @@ def exercise(folder, examples, home, env, previous_bin):
                     verify_saved(saved)
                     check(control('library', 'get', cpu['id'])['library']['document'] == cpu,
                           'restoring dashboard lost CPU setup')
+                    before = current.read_bytes()
+                    webview('api')
+                    check((state / 'state.before-api-signals.json').read_bytes() == before,
+                          'v4 migration changed original library')
+                    check(len(json.loads((state / 'api-sources.json').read_text())['sources']) == 1,
+                          'weather copies should share one source')
+                    weather = control('setup', 'show')['setup']['document']
+                    check(weather['schema_version'] == 4 and len(weather['signals']) == 3,
+                          'weather dashboard did not persist')
                 control('stop')
                 check(engine.wait(timeout=10) == 0, 'engine did not exit cleanly')
             finally:

@@ -94,3 +94,9 @@
 .source-detail .line > button { overflow-wrap:anywhere; min-width:0 }
 .source-detail .actions { flex-wrap:wrap }
 .source-detail p { overflow-wrap:anywhere }
+
+.binding-review { display:grid; gap:9px; overflow-wrap:anywhere; margin:12px 0 }
+.binding-review section { background:#1a1922; padding:10px 14px; border-radius:10px; border:1px solid #403c51 }
+.binding-review section strong { color:#cfc2ff }
+.binding-review section p { margin:4px 0 0 }
+.binding-review .shared { margin-top:6px }

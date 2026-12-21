@@ -41,6 +41,10 @@ fn rejection(reply: &serde_json::Value) -> String {
     use StudioReason::*;
     let message = match serde_json::from_value(reply["reason"].clone()).ok() {
         Some(Conflict) => CONFLICT,
+        Some(SourceChanged) => "API source settings changed. Review them again before continuing.",
+        Some(SourceUnavailable) => {
+            "Open Sources to enable or repair the API fields used by enabled meters."
+        }
         Some(PauseRequired) => "The engine has not confirmed a clean pause. Pause lighting first.",
         Some(InvalidDocument) => "Check the setup and library size limits. Your draft is intact.",
         Some(PersistenceFailed) => {
@@ -71,15 +75,25 @@ pub fn save(
     mode: SaveMode,
     doc: SetupDocument,
     pause: bool,
+    source_revision: Option<String>,
 ) -> Result<(Origin, SetupDocument), String> {
-    let base = expected.guard()?;
+    let mut base = expected.guard()?;
+    if !doc.api_signals.is_empty() {
+        base.source_revision = Some(
+            source_revision
+                .ok_or("Review API sources before saving.")?
+                .parse()
+                .map_err(|_| "Invalid source revision.")?,
+        );
+    }
     // Recheck the running engine before a potentially disruptive pause. The
     // engine still checks both revisions atomically on every mutation.
     let info = control::discover(dir)
         .ok()
         .and_then(|reply| reply.studio)
         .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
-    if !info.setup_versions.contains(&doc.schema_version)
+    if (!doc.api_signals.is_empty() && !info.features.iter().any(|f| f == control::api::ACTIVATION))
+        || !info.setup_versions.contains(&doc.schema_version)
         || !info.features.iter().any(|f| f == "studio-save")
         || (pause && !info.features.iter().any(|f| f == "studio-pause"))
     {
@@ -241,7 +255,7 @@ mod tests {
                 "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8}});
             writeln!(stream, "{reply}").unwrap();
         });
-        let error = save(&dir, origin(), SaveMode::Create, doc, true).unwrap_err();
+        let error = save(&dir, origin(), SaveMode::Create, doc, true, None).unwrap_err();
         assert!(error.contains("Update the engine"), "{error}");
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
@@ -284,7 +298,7 @@ mod tests {
                 writeln!(stream, "{reply}").unwrap();
             }
         });
-        let (ack, saved) = save(&dir, origin(), SaveMode::Active, doc, false).unwrap();
+        let (ack, saved) = save(&dir, origin(), SaveMode::Active, doc, false, None).unwrap();
         assert_eq!(saved.revision, 4);
         assert_eq!(ack.guard().unwrap().library_revision, 9);
         server.join().unwrap();

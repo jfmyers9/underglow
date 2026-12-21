@@ -141,6 +141,9 @@ Repeat with **Sensor example**. Expand `sensors`, choose index 1 and select
 the literal key `speed.m/s`. Use a range of −5 to 0 and a unit of m/s.
 Expect −3.501 m/s and 3 of 12 function keys. The packaged API smoke check
 exercises both examples in the minimum window size.
+It also creates the weather starter, saves with example data, enables
+the source, saves a copy and reopens the original. Confirm a single stored
+connection and an exact `state.before-api-signals.json` backup.
 For an optional real request, follow the [connection guide](api-sources.md)
 outside simulation.
 
@@ -153,6 +156,7 @@ These checks need neither a network connection nor a keyboard.
 ```sh
 cargo test --locked --test api_sources
 cargo test --locked --test setup_edits_cli studio_api_sessions
+cargo test --locked --test studio_keyboard studio_api_output
 npm --prefix studio test
 cargo test --locked --bin underglow -- api_sources:: studio_direct_v4
 cargo test --locked --lib meter::numeric

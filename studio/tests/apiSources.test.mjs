@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {destination,numeric,pathName,preset,splitQuery,validation,visibleRows} from "../src/apiSources.ts";
+import {reviewBindings,destination,numeric,pathName,preset,splitQuery,validation,visibleRows} from "../src/apiSources.ts";
 
 test("review the public host and split pasted queries without losing literal characters",()=>{
   const split=splitQuery("https://example.org/data?city=S%C3%A3o+Paulo&name=a%26b",[["keep","x"]]);
@@ -38,4 +38,22 @@ test("filtering a collapsed array retains ancestors, positions and original sele
   assert.equal(pathName(nodes[4].path),"0");
   assert.equal(numeric({milli:-3501,rounded:true,unit:"°C"}),"≈ -3.501 °C");
   assert.equal(numeric({milli:0,unit:"mm"}),"0 mm");
+});
+
+test("activation reviews shared sources once and blocks only affected enabled meters",()=>{
+  const field=(id,connection_id)=>({id,name:id,key:{field_id:id,connection_id}});
+  const layer=(signal,enabled=true)=>({name:signal+" meter",meter:{signal},enabled});
+  const draft={api_signals:[field("temp","weather"),field("humidity","weather"),field("wind","lost")],
+    layers:[layer("temp"),layer("humidity",false),layer("wind",false)]};
+  const source={id:"weather",enabled:true,field_ids:["temp"]};
+  const list={sources:[source]};
+  const [weather,lost]=reviewBindings(draft,list);
+  assert.equal(weather.layers.length,1);
+  assert.deepEqual(weather.missing,["humidity"]);
+  assert.deepEqual(weather.blocked,[]);
+  assert.deepEqual(lost.missing,["wind"]);
+  assert.deepEqual(lost.blocked,[]);
+  source.enabled=false;
+  draft.layers[2].enabled=true;
+  assert.deepEqual(reviewBindings(draft,list).map(b=>b.blocked),[["temp meter"],["wind meter"]]);
 });

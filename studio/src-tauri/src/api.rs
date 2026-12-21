@@ -158,3 +158,21 @@ pub async fn api_delete(generation: String, guard: Guard, store_revision: String
     )
     .await
 }
+
+#[tauri::command]
+pub async fn api_configure(
+    generation: String,
+    guard: Guard,
+    name: String,
+    interval_seconds: u64,
+) -> Result<Reply> {
+    request(
+        generation,
+        Command::Configure {
+            guard,
+            name,
+            interval_seconds,
+        },
+    )
+    .await
+}

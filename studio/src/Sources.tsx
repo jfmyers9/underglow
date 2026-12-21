@@ -28,7 +28,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 
 type Props = {
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
-  api:boolean; fixtures:boolean; weather?:boolean;
+  api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean;
   draft: Draft; keys: Key[]; generation: string | null; error: string;
   initial?: string; bind?: Layer; sample: (metric: Metric) => SourceReading;
   edit: (edit: Edit) => Promise<Draft | undefined>; close: () => void;
@@ -38,6 +38,7 @@ export function Sources(props: Props) {
   const { draft, initial, sample, close } = props;
   const [id, select] = useState(initial);
   const [metric, choose] = useState<Metric>("cpu.usage");
+  const [example,setExample]=useState<{source:string;values:Record<string,number>}>();
   const [chosen,pick]=useState<Details["fields"][number]>();
   function open(next?:string){pick(undefined);setPage(next);}
   const [page, setPage] = useState<string | undefined>(props.weather ? "new" : undefined);
@@ -95,19 +96,28 @@ export function Sources(props: Props) {
         })}
         {draft.api_signals.map(s=><button key={s.id} aria-pressed={!page && field?.id===s.id}
           onClick={()=>{open();select(s.id);}}><span>{s.name}<small>API · {nativeBounds(s)}</small></span>
-          {override(draft,s.id)!==undefined && <em>Simulated</em>}</button>)}
+          {override(draft,s.id)!==undefined && <em>{s.example?"Example":"Simulated"}</em>}</button>)}
         {!!Object.keys(draft.overrides).length && <button className="link restore" onClick={() => props.edit({kind:"all-live"})}>Return all to Live</button>}
       </div>
       {page && generation ? (!list ? <div><p>{problem || "Loading sources…"}</p></div> :
         source && chosen ? <FieldDetail key={chosen.id} {...props} selected={chosen} source={source}
           back={()=>pick(undefined)} select={id=>{open();select(id);}}/> :
-        source ? <ApiSourceDetail inDraft={draft.api_signals.filter(s=>s.key.connection_id===source.id).length}
+        source ? <ApiSourceDetail dirty={draft.dirty} configure={props.apiActivation}
+          dashboard={props.apiReadings && !props.bind?async fields=>{
+            const next=await props.edit({kind:"weather-dashboard",connection_id:source.id,fields:fields.map(f=>({
+              field_id:f.id,unit:f.unit!,example:!source.enabled && example?.source===source.id?
+                example.values[JSON.stringify(f.path)]??null:null
+            }))});
+            if(next)close();
+            return !!next;
+          }:undefined}
+          inDraft={draft.api_signals.filter(s=>s.key.connection_id===source.id).length}
           choose={props.apiReadings?pick:undefined} key={source.id+source.revision+reload} generation={generation} list={list} source={source}
           duplicate={create} refresh={()=>refresh(n=>n+1)}
           update={(next,deleted)=>{setList(next);if(deleted) open(undefined);}}/> :
         <ApiBuilder generation={generation} list={list} fixtures={fixtures} initial={copy}
-          refresh={()=>refresh(n=>n+1)} saved={next=>{setList(next);open(next.saved??undefined);}}/>) :
-      field ? <FieldDetail key={field.id} {...props} signal={field} select={select}
+          refresh={()=>refresh(n=>n+1)} saved={(next,values)=>{if(next.saved)setExample({source:next.saved,values});setList(next);open(next.saved??undefined);}}/>) :
+      field ? <FieldDetail key={field.id} {...props} available={list?.sources} signal={field} select={select}
         source={list?.sources.find(s=>s.id===field.key.connection_id)} back={()=>open(field.key.connection_id)}/> :
       <SourceDetail key={signal?.id ?? "new " + active} {...props}
         metric={active} signal={signal} select={select}/>}
@@ -219,7 +229,7 @@ function suggest(field:Saved,source:Source) {
   return {settings:{name,unit,min_milli:min*1000,max_milli:max*1000},preset};
 }
 
-function FieldDetail(props:Props & {source?:Source;selected?:Saved;signal?:ApiSignal;back:()=>void;select:(id?:string)=>void}){
+function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?:Saved;signal?:ApiSignal;back:()=>void;select:(id?:string)=>void}){
   const {draft,source,selected,signal,keys,bind,close,edit,back,select,error,apiSample}=props;
   const suggestion=selected && source?suggest(selected,source):undefined;
   const [settings,update]=useState<FieldSettings|undefined>(suggestion?.settings);
@@ -252,6 +262,7 @@ function FieldDetail(props:Props & {source?:Source;selected?:Saved;signal?:ApiSi
     {source && !source.enabled && <p className="shared">Updates are off. You can simulate this signal or <button
       className="link" onClick={back}>review source permissions</button>.</p>}
     {signal ? <>
+      {props.generation && props.available && <Repair signal={signal} linked={linked} available={props.available} generation={props.generation} edit={edit}/>}
       <EditApiSignal signal={signal} draft={draft} edit={edit} change={validate}/>
       <FieldPreview signal={signal} draft={draft} sample={apiSample(signal)} edit={edit}/>
       {!linked.length?<button className="link remove" onClick={async()=>{
@@ -263,6 +274,54 @@ function FieldDetail(props:Props & {source?:Source;selected?:Saved;signal?:ApiSi
     {bind?<><p>Replace the signal on {bind.name} and keep its keys and gradient?</p>
       <button className="primary" disabled={disabled} onClick={()=>submit()}>Link to {bind.name}</button></>:
       <MeterTarget draft={draft} keys={keys} preset={suggestion?.preset} existing={!!signal} disabled={disabled} submit={submit}/>}
-    <p>Preview only. The source stays saved. API signals and meters last for this draft.</p>
+    <p>Save your setup to keep these signals and meters. Simulated values stay in the preview.</p>
+  </div>;
+}
+
+function Repair({signal,linked,available,generation,edit}:{
+  signal:ApiSignal;linked:Layer[];available:Source[];generation:string;edit:Props["edit"];
+}) {
+  const current=available.find(s=>s.id===signal.key.connection_id);
+  const missing=!current?.field_ids?.includes(signal.key.field_id);
+  const [open,setOpen]=useState(false);
+  const [id,setId]=useState("");
+  const [fields,setFields]=useState<Saved[]>([]);
+  const [field,setField]=useState("");
+  const [error,report]=useState("");
+  const [pending,wait]=useState(false);
+  const source=available.find(s=>s.id===id);
+  useEffect(()=>{
+    if(!open || !source)return;
+    let active=true;
+    invoke<Details>("api_details",{generation,id:source.id}).then(details=>{
+      if(!active)return;
+      if(details.revision===source.revision)setFields(details.fields);
+      else report("This source changed. Reopen Sources to review it.");
+    }).catch(e=>{if(active)report(String(e));});
+    return ()=>{active=false;};
+  },[generation,source,open]);
+  const choice=fields.find(f=>f.id===field);
+  return <div className="api-note">
+    {missing && <p className="invalid">Needs connection. Save a replacement source, then relink this signal.</p>}
+    <button className="link" onClick={()=>setOpen(!open)}>{open?"Cancel relink":"Relink field"}</button>
+    {open && <>
+      <label>Replacement source<select value={id} onChange={e=>{
+        setId(e.target.value);setFields([]);setField("");report("");
+      }}><option value="">Choose a source…</option>
+        {available.map(s=><option key={s.id} value={s.id}>{s.name} · {s.host}</option>)}</select></label>
+      {source && <label>Replacement field<select value={field} onChange={e=>setField(e.target.value)}>
+        <option value="">Choose a field…</option>
+        {fields.map(f=><option key={f.id} value={f.id} disabled={f.id===signal.key.field_id}>
+          {pathName(f.path)} {f.unit}</option>)}</select></label>}
+      {choice && <>
+        <p>Keep the current unit and range. Check them against the new field. {linked.length?"Updates "+linked.map(l=>l.name).join(", ")+".":""}</p>
+        <button disabled={pending} onClick={async()=>{
+          wait(true);
+          if(await edit({kind:"relink-field",id:signal.id,key:{connection_id:id,field_id:field}}))setOpen(false);
+          wait(false);
+        }}>Confirm relink</button>
+      </>}
+      {error && <p className="invalid" role="alert">{error}</p>}
+    </>}
   </div>;
 }

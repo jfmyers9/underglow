@@ -13,6 +13,7 @@
     "allow-api-save",
     "allow-api-enable",
     "allow-api-disable",
+    "allow-api-configure",
     "allow-api-delete",
     "allow-engine-status",
     "allow-live-samples",

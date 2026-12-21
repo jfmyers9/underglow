@@ -34,6 +34,11 @@ numeric fields. Choose **Use field** to preview a meter with live or simulated
 values. Source settings persist, and API meters are available in the draft
 preview. See the [public API source guide](docs/api-sources.md).
 
+Choose **New setup → Weather dashboard** for temperature, humidity and
+precipitation, or connect a [public JSON API](docs/api-sources.md). Test
+the connection and save the fields. Enable updates for live use. A saved
+copy shares its source with the original setup.
+
 For physical output, [build the RGB SDK](#1-build-the-rgb-sdk), switch to
 **Live**, then confirm **Resume lighting**. Closing Studio leaves the engine
 running. **Pause lighting** releases the keyboard. For temporary testing,

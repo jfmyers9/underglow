@@ -161,7 +161,7 @@ export function NativeFields({initial,change,commit}:{
       return {name,unit,...bounds};
   };
   function input(key:keyof typeof values,label:string) {
-    return <label>{label}<input aria-label={label} value={values[key]} maxLength={key==="name"?128:32}
+    return <label>{label}<input aria-label={label} aria-invalid={!settings(values)} value={values[key]} maxLength={key==="name"?128:32}
       onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}}
       onChange={e=>{
         const next={...values,[key]:e.target.value};

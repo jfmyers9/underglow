@@ -260,6 +260,16 @@ impl Store {
                 source.enabled = false;
             }
             Edit::Rename(name) => source.name = name,
+            Edit::Configure {
+                name,
+                interval_seconds,
+            } => {
+                source.name = name;
+                if source.request.interval_seconds != interval_seconds {
+                    source.request.interval_seconds = interval_seconds;
+                    source.enabled = false;
+                }
+            }
         }
         source.revision = expected.checked_add(1).ok_or(Error::Conflict)?;
         source.approved_revision = source.enabled.then_some(source.revision);
@@ -274,6 +284,7 @@ pub enum Edit {
     Disable,
     Interval(u64),
     Rename(String),
+    Configure { name: String, interval_seconds: u64 },
 }
 
 #[derive(Clone, Serialize, Deserialize)]

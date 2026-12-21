@@ -62,6 +62,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const idle = idleBatteryLayers(draft, samples);
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
     ". Idle until available · " + idle.map(l => l.name).join(", ") : "";
+  const idleApi=draft.layers.flatMap(l=>{
+    const s=draft.api_signals.find(s=>l.meter?.signal===s.id);
+    if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
+    const reading=readings.find(r=>r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
+    return reading && reading.health!=="warming" && reading.health!=="ready"?[l.name+" · "+apiSample(s).status]:[];
+  });
   const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
   const issue = error || (failed ? "Could not render this frame." : "");
   return <div className="editor">
@@ -73,11 +79,11 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
 
       <button disabled={!draft.undo} title="Undo (⌘/Ctrl Z)" onClick={() => edit({ kind:"undo" })}>↶ Undo</button>
       <button disabled={!draft.dirty} onClick={() => setModal("discard")}>Discard</button>
-      <SetupActions draft={draft} edit={edit} active={active} output={output} engine={engine}
+      <SetupActions repair={id=>sources(id)} draft={draft} edit={edit} active={active} output={output} engine={engine}
         changed={changed} batteryWarning={warning}/>
     </div>
     {!!overrides.length && <div className="preview-banner">
-      <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} simulated</span>
+      <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} using example or simulated values</span>
       <button className="link" disabled={loading} onClick={() => edit({kind:"all-live"})}>Return all to Live</button>
     </div>}
     {issue && modal !== "sources" && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
@@ -119,15 +125,16 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           return <button className="signal-row" key={s.id} data-simulated={sim!==undefined}
             title={nativeBounds(s)} onClick={()=>sources(s.id)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18q8-9 0-18"/></svg>
-            <span>{s.name}<small>{sim!==undefined?"Simulated · "+nativeValue(sim,s.unit):
+            <span>{s.name}<small>{sim!==undefined?(s.example?"Example · ":"Simulated · ")+nativeValue(sim,s.unit):
               current.value!==null?(output?.apiFixtures?"Example · ":"Live · ")+nativeValue(current.value,s.unit):"API · "+nativeBounds(s)}</small></span>
           </button>;
         })}
         {!draft.signals.length && !draft.api_signals.length && <p>Choose a source to create a signal.</p>}
         <div className="spacer"/>
-        <p className="privacy">{draft.api_signals.length?"API signals work in this preview. Source settings are saved, but API setups can’t be saved or sent to the keyboard yet.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
+        <p className="privacy">{draft.api_signals.length?"Save selects this setup with lighting paused. Resume uses approved API sources and keeps running after Studio closes.":"Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard."}</p>
       </aside>
       <div className="canvas">
+        {!!idleApi.length && <p className="context" role="status">Idle API meters · {idleApi.join(" / ")}</p>}
         {warning && <p className="context" role="status">{warning}</p>}
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
@@ -186,7 +193,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           })}
         </button>
         {output?.apiSources && <button className="starter" onClick={()=>{setPicker({weather:true});setModal("sources");}}>
-          <b>Weather source</b><small>Connect Open-Meteo and choose fields. Keeps your current setup.</small>
+          <b>Weather dashboard</b><small>Connect Open-Meteo for temperature, humidity and precipitation. Review before replacing your draft.</small>
         </button>}
         <button className="starter" onClick={() => {close(); void edit({kind:"new"});}}>
           <b>Blank setup</b><small>Choose your own signals, keys and gradients.</small>
@@ -195,7 +202,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
       {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
     </Dialog>}
-    {modal === "sources" && <Sources key={generation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {modal === "sources" && <Sources key={generation} apiActivation={!!output?.apiActivation} focus={focus} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

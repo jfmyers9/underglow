@@ -76,8 +76,11 @@ impl Harness {
         value
     }
     fn start(&mut self, profile: &str) {
+        self.start_with(self.command(), profile);
+    }
+    fn start_with(&mut self, mut command: Command, profile: &str) {
         self.engine = Some(
-            self.command()
+            command
                 .args(["engine", "--paused", "--config", profile])
                 .stdout(Stdio::null())
                 .stderr(Stdio::from(
@@ -261,6 +264,7 @@ fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause
             id: setup.id,
             revision: setup.revision,
             library_revision: info.library_revision,
+            source_revision: None,
         }
     };
     let base = inspected();
@@ -398,5 +402,189 @@ fn studio_live_dashboard_matches_the_fake_keyboard_without_a_studio_client() {
     }
     h.cli(&["control", "pause"]);
     assert_eq!(h.log().lines().last(), Some("close"));
+    h.stop();
+}
+
+#[test]
+fn studio_api_output_is_guarded_persistent_and_independent_of_the_window() {
+    use serde_json::json;
+    use underglow::control::{self, Action, SaveMode, StudioBase, api};
+    let mut h = Harness::new();
+    let dir = h.dir.join("runtime");
+    let start = |h: &mut Harness| {
+        let mut cmd = h.command();
+        cmd.env("CI", "1"); // Offline API fixtures, fake SDK output still enabled.
+        h.start_with(cmd, PROFILE);
+    };
+    start(&mut h);
+    let call = |action| control::request(&dir, action).unwrap();
+    let inspect = |rev| {
+        let info = control::discover(&dir).unwrap().studio.unwrap();
+        let active = info.active_setup.unwrap();
+        StudioBase {
+            generation: info.generation,
+            id: active.id,
+            revision: active.revision,
+            library_revision: info.library_revision,
+            source_revision: Some(rev),
+        }
+    };
+    let setup = h
+        .command()
+        .args(["api-dev", "--state-dir"])
+        .arg(&dir)
+        .args([
+            "--fixture",
+            "tests/fixtures/api-series.json",
+            "test",
+            "examples/api-series.json",
+            "--send-to",
+            "example.org",
+            "--save-at",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        setup.status.success(),
+        "{}",
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    let source: Value = serde_json::from_str(
+        std::str::from_utf8(&setup.stdout)
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    let id = source["sources"][0]["connection_id"].as_str().unwrap();
+    let field = source["sources"][0]["field_ids"][0].as_str().unwrap();
+    let mut doc: Value = serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    doc["schema_version"] = json!(4);
+    doc["signals"][0] = json!({"id":"load","source":"api","name":"Wind","connection_id":id,
+        "field_id":field,"unit":"m/s","min_milli":-5000,"max_milli":0});
+    let save = |revision| {
+        call(Action::StudioSave {
+            expected: inspect(revision),
+            mode: SaveMode::Create,
+            document: serde_json::from_value(doc.clone()).unwrap(),
+        })
+    };
+    let before = fs::read(dir.join("state.json")).unwrap();
+    assert_eq!(save(0)["reason"], "source_changed");
+    let saved = save(1);
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(
+        fs::read(dir.join("state.before-api-signals.json")).unwrap(),
+        before
+    );
+    assert!(
+        !String::from_utf8(fs::read(dir.join("state.json")).unwrap())
+            .unwrap()
+            .contains("example.org")
+    );
+    let resume = |revision| {
+        call(Action::StudioResume {
+            expected: inspect(revision),
+        })
+    };
+    assert_eq!(resume(1)["reason"], "source_unavailable");
+    assert_eq!(call(Action::Resume)["ok"], false);
+    assert!(h.log().is_empty());
+    h.stop();
+    start(&mut h);
+    assert_eq!(
+        call(Action::LibraryGet {
+            id: "cpu-meter".into()
+        })["library"]["document"]["signals"],
+        doc["signals"]
+    );
+    let edit = |rev, enable| {
+        let base = inspect(rev);
+        let guard = api::Guard {
+            id: id.into(),
+            revision: rev.to_string(),
+            library_revision: base.library_revision.to_string(),
+        };
+        let command = if enable {
+            api::Command::Enable {
+                guard,
+                host: "example.org".into(),
+            }
+        } else {
+            api::Command::Disable { guard }
+        };
+        let r = call(Action::Api {
+            generation: base.generation,
+            command: Box::new(command),
+        });
+        assert_eq!(r["ok"], true, "{r}");
+    };
+    edit(1, true);
+    assert_eq!(resume(1)["reason"], "source_changed");
+    let active = resume(2);
+    assert_eq!(active["status"]["state"], "active", "{active}");
+    // No studio-readings or preview requests precede these hardware frames.
+    let three = |frame: &[u8]| {
+        frame
+            .chunks_exact(3)
+            .take(17)
+            .enumerate()
+            .all(|(col, rgb)| (rgb != [0; 3]) == (1..=3).contains(&col))
+    };
+    h.wait_frame(0, three);
+    let preview = call(Action::Preview);
+    assert_eq!(
+        preview["preview"]["meters"]["meter"]["lit_count"], 3,
+        "{preview}"
+    );
+    // Simulate process loss without issuing Stop (which intentionally pauses).
+    let mut engine = h.engine.take().unwrap();
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    let written = h.frames().len();
+    h.engine = Some(
+        h.command()
+            .env("CI", "1")
+            .arg("engine")
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(File::create(h.dir.join("engine.log")).unwrap()))
+            .spawn()
+            .unwrap(),
+    );
+    h.wait_frame(written, three);
+    let stale = inspect(2);
+    edit(2, false);
+    h.wait_frame(h.frames().len() + 1, |rgb| rgb.iter().all(|v| *v == 0));
+    assert_eq!(
+        call(Action::StudioPause { expected: stale })["reason"],
+        "source_changed"
+    );
+    assert_eq!(call(Action::Status)["status"]["state"], "active");
+    edit(3, true);
+    h.wait_frame(h.frames().len(), three);
+    let configure = |revision, seconds| {
+        let base = inspect(revision);
+        call(Action::Api {
+            generation: base.generation,
+            command: Box::new(api::Command::Configure {
+                guard: api::Guard {
+                    id: id.into(),
+                    revision: revision.to_string(),
+                    library_revision: base.library_revision.to_string(),
+                },
+                name: "My sensor".into(),
+                interval_seconds: seconds,
+            }),
+        })
+    };
+    let renamed = configure(4, 60);
+    assert_eq!(renamed["api"]["sources"][0]["enabled"], true);
+    assert_eq!(configure(4, 900)["ok"], false);
+    let changed = configure(5, 900);
+    assert_eq!(changed["api"]["sources"][0]["enabled"], false);
+    assert_eq!(changed["api"]["sources"][0]["references"][0], "CPU meter");
+    h.wait_frame(h.frames().len() + 1, |rgb| rgb.iter().all(|v| *v == 0));
     h.stop();
 }

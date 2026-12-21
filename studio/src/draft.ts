@@ -11,7 +11,7 @@ export type Signal = {
   id: string; name: string; min_bp: number; max_bp: number;
 };
 export type FieldSettings = {name:string;unit:string;min_milli:number;max_milli:number};
-export type ApiSignal = FieldSettings & {id:string;key:FieldKey};
+export type ApiSignal = FieldSettings & {example:boolean; id:string;key:FieldKey};
 export type Meter = { signal: string; colors: Stops; keys: string[] };
 export type Layer = { id: string; name: string; enabled: boolean; brightness: number; meter: Meter | null };
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
@@ -34,14 +34,16 @@ export type Destination = { kind: "standalone" } | { kind: "meter"; keys: string
 export type Edit =
   | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
-  | { kind: "save"; expected: Origin; pause: boolean; copy: string | null }
-  | { kind: "resume" | "pause"; expected: Origin }
+  | { kind: "save"; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
+  | { kind: "resume" | "pause"; sourceRevision?:string; expected: Origin }
   | { kind: "start" }
   | { kind: "rename"; name: string }
   | { kind: "add"; signal: string; keys: string[] }
   | ({ kind: "create-signal"; destination: Destination } & Omit<Signal, "id">)
   | { kind: "signal"; id: string; changes: Partial<Omit<Signal, "id">> }
   | { kind: "simulate"; id: string; value_bp: number | null }
+  | {kind:"weather-dashboard";connection_id:string;fields:{field_id:string;unit:string;example:number|null}[]}
+  | {kind:"relink-field";id:string;key:FieldKey}
   | {kind:"create-field";key:FieldKey;settings:FieldSettings;destination:Destination}
   | {kind:"update-field";id:string;settings:FieldSettings}
   | {kind:"simulate-field";id:string;value_milli:number|null}
@@ -106,7 +108,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             return;
           case "pause": case "resume":
             setLoading(true);
-            await invoke(edit.kind + "_lighting", { generation, expected: edit.expected });
+            await invoke(edit.kind + "_lighting", { generation, expected: edit.expected, sourceRevision:edit.sourceRevision??null });
             return;
           case "load":
             setLoading(true);
@@ -114,7 +116,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             break;
           case "save":
             setLoading(true);
-            next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy });
+            next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, sourceRevision:edit.sourceRevision??null });
             break;
           case "signal": {
             // Resolve fields after any preceding blur edit has been accepted.
@@ -128,11 +130,12 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        accept(next, ["load", "add", "discard", "new", "dashboard"].includes(edit.kind)
+        accept(next, ["load", "add", "discard", "new", "dashboard","weather-dashboard"].includes(edit.kind)
           || ((edit.kind === "create-signal" || edit.kind==="create-field") && edit.destination.kind === "meter"));
+        if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.meter?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
-        if (["load", "discard", "undo", "new", "dashboard"].includes(edit.kind)) resetForms(n => n + 1);
+        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
       } catch (error) {
         setError(String(error));

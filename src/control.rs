@@ -170,6 +170,10 @@ pub struct StudioBase {
     pub revision: u64,
     #[arg(long)]
     pub library_revision: u64,
+    /// Review snapshot of the separate API source store. Omitted for legacy setups.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, clap::ValueEnum)]
@@ -191,6 +195,8 @@ pub enum StudioReason {
     HardwareDisabled,
     ActivationFailed,
     ReleaseFailed,
+    SourceChanged,
+    SourceUnavailable,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

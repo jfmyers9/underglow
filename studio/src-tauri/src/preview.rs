@@ -339,6 +339,7 @@ pub async fn save_setup(
     expected: Origin,
     copy: Option<String>,
     pause: bool,
+    source_revision: Option<String>,
 ) -> Result<View, String> {
     let (_reservation, (mode, doc)) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
@@ -348,7 +349,14 @@ pub async fn save_setup(
         )
     };
     let (origin, doc) = operations::background(move || {
-        operations::save(&operations::dir()?, expected, mode, doc, pause)
+        operations::save(
+            &operations::dir()?,
+            expected,
+            mode,
+            doc,
+            pause,
+            source_revision,
+        )
     })
     .await?;
     acknowledge(editor, generation, origin, doc, true)
@@ -359,14 +367,18 @@ pub async fn resume_lighting(
     editor: State<'_>,
     generation: String,
     expected: Origin,
+    source_revision: Option<String>,
 ) -> Result<(), String> {
-    let (reservation, expected) = {
+    let (reservation, mut expected) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
         (
             editor.reserve(&generation)?,
             editor.draft.resume_base(&expected)?,
         )
     };
+    expected.source_revision = source_revision
+        .map(|r| r.parse().map_err(|_| "Invalid source revision."))
+        .transpose()?;
     operations::background(move || {
         let _reservation = reservation;
         operations::lighting(
@@ -618,6 +630,64 @@ mod tests {
         apply(&mut editor, Edit::Undo);
         assert!(editor.draft.doc.api_signals.is_empty());
         assert_eq!(editor.draft.doc.layers.len(), 1);
+    }
+
+    #[test]
+    fn weather_starter_is_one_edit_and_repair_keeps_every_meter_setting() {
+        use serde_json::json;
+        let mut editor = Editor::new().unwrap();
+        let original = editor.draft.doc.clone();
+        let starter = || {
+            serde_json::from_value(json!({
+                "kind":"weather-dashboard","connection_id":"berlin",
+                "fields":[{"field_id":"temp","unit":"°C","example":4800},
+                {"field_id":"humidity","unit":"%","example":95000},
+                {"field_id":"precip","unit":"mm","example":0}]
+            }))
+            .unwrap()
+        };
+        apply(&mut editor, starter());
+        assert!(!editor.draft.live());
+        let frame = render(&mut editor, None);
+        for (id, lit) in [("meter-1", 4), ("meter-2", 9), ("meter-3", 0)] {
+            assert_eq!(frame.meters[id].lit, lit);
+        }
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc, original);
+        assert!(editor.draft.live());
+        apply(&mut editor, starter());
+        let origin: Origin = serde_json::from_value(
+            json!({"generation":"g","revision":"1","library_revision":"1","id":"other"}),
+        )
+        .unwrap();
+        let (_, saved) = editor
+            .draft
+            .prepare_save(&origin, Some("Weather copy".into()))
+            .unwrap();
+        let wire = serde_json::to_string(&saved).unwrap();
+        assert!(!wire.contains("example") && !wire.contains("overrides"));
+        let mut expected = editor.draft.doc.clone();
+        expected.api_signals[0].connection_id = "replacement".into();
+        expected.api_signals[0].field_id = "reading".into();
+        apply(
+            &mut editor,
+            Edit::RelinkField {
+                id: "temperature".into(),
+                key: FieldKey {
+                    connection_id: "replacement".into(),
+                    field_id: "reading".into(),
+                },
+            },
+        );
+        assert_eq!(editor.draft.doc, expected);
+        assert!(editor.draft.sample("temperature").is_none());
+        assert!(editor.draft.sample("humidity").is_some());
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.api_signals[0].connection_id, "berlin");
+        let reopened: SetupDocument = serde_json::from_str(&wire).unwrap();
+        editor.draft.replace(origin, reopened);
+        assert!(editor.draft.live());
+        assert_eq!(editor.draft.doc, saved);
     }
 
     #[test]

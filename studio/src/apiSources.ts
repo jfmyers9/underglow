@@ -10,7 +10,7 @@ export type Node = Field & {
 };
 export type Source = {
   id: string; name: string; host: string; revision: string; interval_seconds: number;
-  enabled: boolean; field_count: number; weather: boolean; references: string[];
+  enabled: boolean; field_count: number; field_ids:string[]; weather: boolean; references: string[];
 };
 export type List = {
   store_revision: string; library_revision: string; sources: Source[]; saved: string | null;
@@ -115,4 +115,22 @@ export function visibleRows(nodes:Node[], search:string, collapsed:Set<number>) 
     parents[depth]=i;
   });
   return [...visible].sort((a,b)=>a-b);
+}
+
+import type { Draft } from "./draft";
+
+// Include inactive and unlinked signals in the save review. Only enabled
+// layers need live permissions to resume.
+export function reviewBindings(draft: Draft, list: List) {
+  const ids=[...new Set(draft.api_signals.map(s=>s.key.connection_id))];
+  return ids.map(id=>{
+    const source=list.sources.find(s=>s.id===id);
+    const signals=draft.api_signals.filter(s=>s.key.connection_id===id);
+    const layers=signals.flatMap(s=>draft.layers
+      .filter(l=>l.enabled && l.meter?.signal===s.id)
+      .map(l=>({name:l.name,missing:!source?.field_ids?.includes(s.key.field_id)})));
+    const missing=signals.filter(s=>!source?.field_ids?.includes(s.key.field_id)).map(s=>s.name);
+    const blocked=layers.filter(l=>l.missing || !source?.enabled).map(l=>l.name);
+    return {id,source,layers,missing,blocked};
+  });
 }

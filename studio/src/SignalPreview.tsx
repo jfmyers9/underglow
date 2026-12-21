@@ -94,7 +94,7 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
     </div>
     <div className="measure">
       <div><output aria-label={signal.name}>{show(raw)}</output>
-        <p>{live?sample.status:"Simulated · preview only"}</p></div>
+        <p>{live?sample.status:signal.example?"Example · test reading":"Simulated · preview only"}</p></div>
       {live ? <div className="source-reading"><div><i style={{width:raw==null?0:Math.min(100,Math.max(0,(raw-min)*100/(max-min)))+"%"}}/></div></div> :
         <div className="simulation">
           <input type="range" aria-label={"Simulated "+signal.name} min={min} max={max} step="1" value={Math.max(min,Math.min(max,simulated))}

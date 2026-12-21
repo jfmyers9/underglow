@@ -92,6 +92,7 @@ impl Library<'_> {
                     revision: s.revision.to_string(),
                     weather: s.request.weather,
                     field_count: s.fields.len(),
+                    field_ids: s.fields.iter().map(|f| f.field_id.clone()).collect(),
                     references: self.references(&s.connection_id),
                 })
             })
@@ -295,6 +296,22 @@ impl Builder {
                     Command::Enable { guard, host } => {
                         let rev = library.check(&store, &guard)?;
                         store.edit(dir, &guard.id, rev, Edit::Enable { host })?;
+                    }
+                    Command::Configure {
+                        guard,
+                        name,
+                        interval_seconds,
+                    } => {
+                        let rev = library.check(&store, &guard)?;
+                        store.edit(
+                            dir,
+                            &guard.id,
+                            rev,
+                            Edit::Configure {
+                                name,
+                                interval_seconds,
+                            },
+                        )?;
                     }
                     Command::Disable { guard } => {
                         let rev = library.check(&store, &guard)?;
