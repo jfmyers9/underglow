@@ -174,11 +174,12 @@ local IDs. To replay the recorded Berlin reading without a connection, run
   The companion lists scales under `read_only_color_scales` in MCP inspection
   and accepts edits only to system meters.
 
-In Studio, select a meter and choose **Convert to color scale** to keep its
-palette and target. Choose **Entire keyboard** to cover the matrix, or
-**Edit named keys** to restrict the layer to named positions. Changing a
-linked unit requires confirmation because keeping the stops reuses the
-same numbers without converting them. Local simulation is available even
+In Studio, choose **Add layer**, select a signal and choose **Color scale**.
+New scales start below existing layers. You can also select a meter and
+choose **Convert to color scale** to keep its palette and target. Choose **Entire keyboard** to cover the matrix, or
+**Edit named keys** to restrict the layer to named positions. When changing a linked
+unit, confirm whether to keep the numeric stops or reset every affected
+scale to two stops at the new range limits. Neither option converts values. Local simulation is available even
 if the engine needs an update. Studio checks for both setup v6 and
 `studio-color-scale-v1` before pausing for a v6 save or resuming a v6 setup.
 

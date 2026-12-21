@@ -716,6 +716,8 @@ mod tests {
         apply(
             &mut editor,
             Edit::RelinkCommandField {
+                policy: None,
+                unit: None,
                 id,
                 key: underglow::control::api::FieldKey {
                     connection_id: "other".into(),
@@ -858,6 +860,8 @@ mod tests {
         apply(
             &mut editor,
             Edit::RelinkField {
+                policy: None,
+                unit: None,
                 id: "temperature".into(),
                 key: underglow::control::api::FieldKey {
                     connection_id: "replacement".into(),
@@ -1142,6 +1146,7 @@ mod tests {
         apply(
             &mut editor,
             Edit::Signal {
+                policy: None,
                 id: "signal-1".into(),
                 metric: Metric::CpuUsage,
                 name: "CPU".into(),
@@ -1178,6 +1183,7 @@ mod tests {
                 min_bp: 0,
                 max_bp: 10000,
                 destination: Destination::Bind {
+                    policy: None,
                     layer: "meter-1".into(),
                 },
             },
@@ -1449,6 +1455,7 @@ mod tests {
             },
         );
         let update = |max_bp| Edit::Signal {
+            policy: None,
             metric: Metric::CpuUsage,
             id: id.clone(),
             name: "High CPU".into(),

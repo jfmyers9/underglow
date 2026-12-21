@@ -5,23 +5,20 @@ import { CommandDetail } from "./CommandDetail";
 import {fieldName,type Commands,type CommandField,type CommandForm} from "./commandSources";
 import { ApiBuilder } from "./ApiBuilder";
 import { ApiSourceDetail } from "./ApiSourceDetail";
-import { count, friendly, partName, pathName, type Details, type Form, type List, type Source } from "./apiSources";
+import { count, friendly, temperatureField, partName, pathName, type Details, type Form, type List, type Source } from "./apiSources";
 import { Dialog } from "./Dialog";
-import type { ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
+import { linkSignal, UnitReview, VisualizationPicker } from "./VisualizationPicker";
+import type { Destination, ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
 import { NativeFields, EditFieldSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { layerSignal, nativeBounds, type ApiReading, display, labels, metrics, override, presets, range, signalRange, type Metric, type SourceReading } from "./signals";
+import { layerSignal, nativeBounds, type ApiReading, display, labels, metrics, override, range, signalRange, type Metric, type SourceReading } from "./signals";
 
 const descriptions: Record<Metric, string> = {
   "cpu.usage": "Overall processor use across all cores.",
   "memory.usage": "Physical RAM in use as a percentage of total RAM. Excludes swap.",
   "battery.level": "Remaining capacity as a percentage of full capacity.",
-  "battery.charging": "Lights one key while the battery is charging.",
+  "battery.charging": "Reports whether the battery is charging.",
 };
-const defaults: Record<Metric, string> = {
-  "cpu.usage": "F1–F12", "memory.usage": "Number row", "battery.level": "Arrows", "battery.charging": "",
-};
-
 function uniqueName(draft: Draft, metric: Metric) {
   const base = labels[metric];
   let name = base;
@@ -182,22 +179,15 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
   const charging = metric === "battery.charging";
   const bounds = charging ? {min_bp:0, max_bp:10000} : range(fields);
   const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length+draft.command_signals.length < 16);
-  async function submit(target?: string[]) {
-    if (pending || !valid || (!signal && !bounds)) return;
-    let action: Edit;
-    if (signal && bind) {
-      action = {kind:"layer", id:bind.id, change:{kind:"bind", signal:signal.id}};
-    } else if (signal && target) {
-      action = {kind:"add",signal:signal.id,keys:target};
-    } else if (!signal && bounds) {
-      action = {kind:"create-signal",name,metric,...bounds,destination:bind ? {kind:"bind",layer:bind.id}
-        : target ? {kind:"meter",keys:target} : {kind:"standalone"}};
-    } else return;
+  async function submit(destination:Destination) {
+    if (pending || !valid || !bounds) return;
+    const action:Edit = signal ? linkSignal(signal.id,destination)
+      : {kind:"create-signal",name,metric,...bounds,destination};
     setPending(true);
     const next = await edit(action);
     setPending(false);
     if (!next) return;
-    if (target || bind) close();
+    if (destination.kind!=="standalone") close();
     else select(next.signals.at(-1)?.id);
   }
   return <div className="source-detail">
@@ -224,10 +214,8 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
     {metric.startsWith("battery.") && sample(metric).value === null &&
       <p className="shared">{sample(metric).status}. You can still simulate this signal.</p>}
     {error && <p className="invalid" role="alert">{error}</p>}
-    {bind ? <button className="primary" disabled={!valid || pending} onClick={() => submit()}>
-      {signal ? "Use for " : "Create and link to "}{bind.name}</button> :
-      <MeterTarget key={metric} draft={draft} keys={keys} metric={metric} existing={!!signal}
-        disabled={!valid || pending} submit={submit}/>}
+    <VisualizationPicker key={metric} draft={draft} keys={keys} metric={metric} existing={!!signal}
+      bind={bind} unit={charging?"charging":"%"} disabled={!valid || pending} submit={submit}/>
   </div>;
 }
 
@@ -236,30 +224,6 @@ function SignalReading({ metric, sample }: { metric: Metric; sample: SourceReadi
   return <div className="source-reading">
     <div className="line"><span>{sample.status}</span><output>{display(metric, sample.value)}</output></div>
     <div><i style={{width: (sample.value ?? 0) / 100 + "%"}}/></div>
-  </div>;
-}
-
-function MeterTarget({ draft, keys, metric, existing, disabled, submit, preset }: {
-  draft: Draft; keys: Key[]; metric?: Metric; preset?:string; existing: boolean; disabled: boolean; submit: (keys?: string[]) => void;
-}) {
-  const [choice, setChoice] = useState(preset??(metric?defaults[metric]:"F1–F12"));
-  const single = metric === "battery.charging";
-  const target = single ? choice ? [choice] : [] : presets[choice];
-  const overlaps = draft.layers.filter(l => l.enabled && (l.target?.kind === "whole" || l.target?.keys.some(k =>
-    target.some(t => t.toLowerCase() === k.toLowerCase()))));
-  return <div className="meter-target">
-    <label>{single ? "Indicator key" : "Meter keys"}
-      <select value={choice} onChange={e => setChoice(e.target.value)}>
-        {single && <option value="">Choose a key…</option>}
-        {(single ? keys.map(k => k[0]) : Object.keys(presets)).map(p => <option key={p}>{p}</option>)}
-      </select>
-    </label>
-    {!!overlaps.length && <p className="shared">Overlaps {overlaps.map(l => l.name).join(", ")}. The new meter will sit above these keys.</p>}
-    <div className="actions">
-      {!existing && <button disabled={disabled} onClick={() => submit()}>Create signal</button>}
-      <button className="primary" disabled={disabled || !target.length} onClick={() => submit(target)}>Add meter</button>
-    </div>
-    {!existing && <p>Add meter creates the signal and a linked layer together.</p>}
   </div>;
 }
 
@@ -277,26 +241,37 @@ function suggest(field:Saved,source:Source) {
 
 function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?:Saved;signal?:ApiSignal;back:()=>void;select:(id?:string)=>void}){
   const {draft,source,selected,signal,keys,bind,close,edit,back,select,error,apiSample}=props;
+  const [saved,setSaved]=useState<{source:Source; field:Saved}>();
+  useEffect(()=>{
+    if (!signal || !source?.weather || !props.generation) return;
+    // Read local field metadata only. Never infer a weather field from its display name.
+    let active=true;
+    invoke<Details>("api_details",{generation:props.generation,id:source.id}).then(details=>{
+      const field=details.fields.find(f=>f.id===signal.key.field_id);
+      if (active && field && details.revision===source.revision) setSaved({source,field});
+    }).catch(()=>{ /* The ordinary two-stop scale still works offline. */ });
+    return ()=>{active=false;};
+  },[props.generation,source,signal?.key.field_id]);
   const suggestion=selected && source?suggest(selected,source):undefined;
   const [settings,update]=useState<FieldSettings|undefined>(suggestion?.settings);
+  const unit=signal?.unit??settings?.unit??"";
+  const temperature=temperatureField(source,selected??(saved && saved.source===source && saved.field.id===signal?.key.field_id?saved.field:undefined),unit);
   const [pending,wait]=useState(false);
   const [valid,validate]=useState(true);
   const linked=signal?draft.layers.filter(l=>layerSignal(l)===signal.id):[];
   const full=!signal && draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
   const disabled=pending || full || !valid || (!signal && !settings);
-  async function submit(target?:string[]) {
-    if(disabled)return;
+  async function submit(destination:Destination) {
+    if (disabled) return;
     let action:Edit;
-    if(signal && bind)action={kind:"layer",id:bind.id,change:{kind:"bind",signal:signal.id}};
-    else if(signal && target)action={kind:"add",signal:signal.id,keys:target};
-    else if(source && selected && settings)action={kind:"create-field",key:{connection_id:source.id,field_id:selected.id},settings,
-      destination:bind?{kind:"bind",layer:bind.id}:target?{kind:"meter",keys:target}:{kind:"standalone"}};
+    if (signal) action=linkSignal(signal.id,destination);
+    else if(source && selected && settings) action={kind:"create-field",key:{connection_id:source.id,field_id:selected.id},settings,destination};
     else return;
     wait(true);
     const next=await edit(action);
     wait(false);
     if(!next)return;
-    if(target || bind)close();
+    if(destination.kind!=="standalone")close();
     else select(next.api_signals.at(-1)?.id);
   }
   return <div className="source-detail">
@@ -317,10 +292,9 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
     </> : suggestion && <NativeFields initial={suggestion.settings} change={update}/>}
     {full && <p className="invalid">This draft already has 16 signals. Remove an unused signal to continue.</p>}
     {error && <p className="invalid" role="alert">{error}</p>}
-    {bind?<><p>Replace the signal on {bind.name} and keep its keys and gradient?</p>
-      <button className="primary" disabled={disabled} onClick={()=>submit()}>Link to {bind.name}</button></>:
-      <MeterTarget draft={draft} keys={keys} preset={suggestion?.preset} existing={!!signal} disabled={disabled} submit={submit}/>}
-    <p>Save your setup to keep these signals and meters. Simulated values stay in the preview.</p>
+    <VisualizationPicker draft={draft} keys={keys} preset={suggestion?.preset} existing={!!signal} disabled={disabled}
+      bind={bind} unit={unit} temperature={temperature} submit={submit}/>
+    <p>Save your setup to keep these signals and layers. Simulated values stay in the preview.</p>
   </div>;
 }
 
@@ -359,7 +333,12 @@ function Repair({signal,linked,available,generation,edit}:{
         <option value="">Choose a field…</option>
         {fields.map(f=><option key={f.id} value={f.id} disabled={f.id===signal.key.field_id}>
           {pathName(f.path)} {f.unit}</option>)}</select></label>}
-      {choice && <>
+      {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>l.visualization?.kind==="color-scale") ?
+        <UnitReview from={signal.unit} to={choice.unit} layers={linked} disabled={pending} choose={async policy=>{
+          wait(true);
+          if(await edit({kind:"relink-field",id:signal.id,key:{connection_id:id,field_id:field},unit:choice.unit!,policy}))setOpen(false);
+          wait(false);
+        }}/> : choice && <>
         <p>Keep the current unit and range. Check them against the new field. {linked.length?"Updates "+linked.map(l=>l.name).join(", ")+".":""}</p>
         <button disabled={pending} onClick={async()=>{
           wait(true);
@@ -379,22 +358,21 @@ function CommandSignalForm({field,source,back,done,draft,edit,bind,close,keys,er
   const [settings,update]=useState<FieldSettings|undefined>(initial);
   const [busy,wait]=useState(false);
   const full=draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
-  async function submit(target?:string[]){
+  async function submit(destination:Destination){
     if(!settings||busy||full)return;
     wait(true);
     const next=await edit({kind:"create-command-field",key:{connection_id:source,field_id:field.field_id},settings,
-      destination:bind?{kind:"bind",layer:bind.id}:target?{kind:"meter",keys:target}:{kind:"standalone"}});
+      destination});
     wait(false);
-    if(next){if(target||bind)close();else done(next.command_signals.at(-1)?.id);}
+    if(next){if(destination.kind!=="standalone")close();else done(next.command_signals.at(-1)?.id);}
   }
   return <div className="source-detail">
     <div className="line"><h2>New command signal</h2><button className="link" onClick={back}>Back</button></div>
     <NativeFields initial={initial} change={update}/>
     {full&&<p className="invalid">This draft already has 16 signals.</p>}
     {error&&<p className="invalid" role="alert">{error}</p>}
-    {bind?<button disabled={full||busy||!settings} onClick={()=>submit()}>Link to {bind.name}</button>:
-      <MeterTarget draft={draft} keys={keys} existing={false} disabled={full||busy||!settings} submit={submit}
-        preset={field.unit==="GiB"?"Number row":"F1–F12"}/>}
+    <VisualizationPicker draft={draft} keys={keys} existing={false} disabled={full||busy||!settings} submit={submit}
+      bind={bind} unit={settings?.unit??""} preset={field.unit==="GiB"?"Number row":"F1–F12"}/>
     <p>Start live preview for approved commands or simulate a value in the editor.</p>
   </div>;
 }
@@ -408,7 +386,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
   const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
   const source=commandsList?.sources.find(s=>s.connection_id===signal.key.connection_id);
   const choices=commandsList?.sources.flatMap(s=>s.fields.map(f=>({
-    key:{connection_id:s.connection_id,field_id:f.field_id},label:s.name+" · "+fieldName(f)+" "+f.unit
+    unit:f.unit,key:{connection_id:s.connection_id,field_id:f.field_id},label:s.name+" · "+fieldName(f)+" "+f.unit
   })))??[];
   const next=choices.find(f=>JSON.stringify(f.key)===replacement);
   async function submit(action:Edit,done:()=>void){
@@ -426,16 +404,17 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
         {choices.map(f=><option key={JSON.stringify(f.key)} value={JSON.stringify(f.key)}
           disabled={f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id}>{f.label}</option>)}
       </select></label>
-      {next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>
+      {next && next.unit!==signal.unit && linked.some(l=>l.visualization?.kind==="color-scale") ?
+        <UnitReview from={signal.unit} to={next.unit} layers={linked} disabled={pending}
+          choose={policy=>submit({kind:"relink-command-field",id:signal.id,key:next.key,unit:next.unit,policy},()=>choose(""))}/> :
+        next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>
         <button disabled={pending} onClick={()=>submit({kind:"relink-command-field",id:signal.id,key:next.key},()=>choose(""))}>Confirm relink</button></>}
     </div>}
     <EditFieldSignal key={signal.id} signal={signal} draft={draft} edit={edit} change={validate}/>
     <FieldPreview signal={signal} sample={commandSample(signal)} draft={draft} edit={edit}/>
     {!linked.length && <button className="link remove" disabled={pending} onClick={()=>submit({kind:"delete-signal",id:signal.id},removed)}>Delete signal</button>}
     {error && <p className="invalid" role="alert">{error}</p>}
-    {bind?<button className="primary" disabled={pending||!valid}
-      onClick={()=>submit({kind:"layer",id:bind.id,change:{kind:"bind",signal:signal.id}},close)}>Link to {bind.name}</button>:
-      <MeterTarget draft={draft} keys={keys} existing disabled={pending||!valid}
-        submit={target=>target && submit({kind:"add",signal:signal.id,keys:target},close)}/>}
+    <VisualizationPicker draft={draft} keys={keys} existing disabled={pending||!valid} bind={bind} unit={signal.unit}
+      submit={destination=>submit(linkSignal(signal.id,destination),close)}/>
   </div>;
 }

@@ -68,6 +68,37 @@ AC power can report **Off**. If the system has no battery, the affected
 meters stay idle. You can still simulate them, save the setup and use CPU
 and RAM live. Choose **Return all to Live** before resuming lighting.
 
+## Create a color scale
+
+A color scale changes the color of every targeted key together. A gradient
+meter changes how many keys fill. You can use both with the same reading.
+
+1. Choose **New setup → Blank setup**, then **Add layer → CPU usage**.
+   Select **Color scale**, leave **Entire keyboard** selected and choose
+   **Add color scale**. You can also start with an existing signal under
+   **Your signals**, or choose **Use field** on a saved API or command.
+2. In **Color stops**, choose **Add stop**. Studio splits the widest gap
+   and samples its midpoint color. For a 0–100% CPU signal the first new
+   stop is at 50%. Set its hex field to `#123456` and press Enter. Select
+   **▷** on that row to simulate 50%. At full brightness every key should
+   read RGB 18, 52, 86 on hover or focus. Choose **Live** to end simulation.
+3. Edit a value directly or drag a handle on the ramp. The arrow keys move
+   a focused handle. Hold Alt or Option to move by 0.001. Press Escape to
+   cancel a drag or incomplete entry. Use two to eight increasing values.
+   Repeated colors are allowed. **Reverse** swaps colors and preserves
+   values. Color stops are independent of the meter’s minimum and maximum.
+4. Choose **Edit named keys** to restrict coverage and use the keyboard
+   presets or drag across keys. Choose **Entire keyboard** to restore the
+   full matrix. For a saved Open-Meteo temperature field, the picker also
+   offers a five-stop temperature palette in the field’s original unit.
+5. To overlay a meter, choose **Add layer**, pick the same CPU signal
+   under **Your signals**, then **Add meter** on F1–F12. At 50%, F1–F6
+   show the meter while the rest of the keyboard keeps the background.
+   If a scale covers the meter, select the scale and choose **Move to bottom**.
+6. Choose **Save setup** to review enabled layers, linked signals and keys.
+   A setup with any color scale needs a v6-compatible engine. Simulations
+   stay private. Return to Live before resuming physical lighting.
+
 ## Make a CPU and RAM dashboard
 
 Open **New setup → Blank setup** and edit its name in the toolbar. The
@@ -95,14 +126,14 @@ Each named signal can be simulated offline.
 ### Configure and test signals
 
 - **Create signal** saves a named reading and range in the draft without
-  adding a layer. **Add meter** creates both in one undo step. Check the
+  adding a layer. **Add meter** and **Add color scale** each create both in one undo step. Check the
   suggested target and any overlap warning before adding a layer.
 - Choose a signal in the sidebar or under **Your signals** to edit its name,
-  reading or range, simulate it or add another meter. Shared edits and
+  reading or range, simulate it or add another layer. Shared edits and
   simulations affect every linked layer. Each layer keeps its own colors,
   keys and brightness. Use **Linked signal** in the inspector to switch an
   existing layer to another signal or choose **New signal…** to create one.
-  Remove or reassign all linked meters before deleting a signal.
+  Remove or reassign all linked layers before deleting a signal.
 - For two independent ranges, create a second RAM signal named High RAM with
   minimum 80 and maximum 100. Choose Arrows as its target. At a raw value
   of 90%, the full-range meter is 90% full and High RAM is 50% full.
@@ -114,13 +145,13 @@ Each named signal can be simulated offline.
   out of undo history and the library. Changing a signal's reading or deleting
   it clears its simulation. Opening another setup starts with live inputs.
 
-The stack shows the top layer first. The arrows move the selected meter
-above or below its neighbors.
+The stack shows the top layer first. The arrows move the selected layer
+above or below its neighbors. New scales start at the bottom and meters at the top.
 
 **Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
 **Discard** returns to the last loaded setup or initial blank draft. **Load
 active** takes a new copy from the engine. Reconnecting leaves edits intact.
-Existing non-meter layers are preserved and read-only. Their preview uses
+Layers other than gradient meters and color scales are preserved and read-only. Their preview uses
 synthetic key travel without external events.
 
 The Rust host validates and compiles each accepted draft. The window receives
@@ -185,7 +216,7 @@ notice. A protocol mismatch requires matching client and engine builds.
 
 The `live_samples` host command polls at most twice a second
 while the editor is visible. Studio requests readings for visible source cards,
-the selected live monitor and enabled live meters. The engine reads CPU
+the selected live monitor and enabled live layers. The engine reads CPU
 every second, RAM every two seconds and both battery fields together every
 five seconds. Idle CPU and RAM workers park after five seconds without
 demand. Battery demand lasts ten seconds. Readings expire after three
@@ -205,7 +236,7 @@ npm --prefix studio run build
 cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow -- cpu::tests memory::tests battery:: monitor::tests
-cargo test --locked --test gradient_meter
+cargo test --locked --test gradient_meter --test color_scale
 cargo test --locked --test setup_edits_cli --test studio_keyboard studio_
 ```
 

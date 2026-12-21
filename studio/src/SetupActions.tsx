@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { cadence, reviewBindings, type List } from "./apiSources";
+import { coverage } from "./scale";
 import { layerSignal, reviewCommands } from "./signals";
 import type { Commands } from "./commandSources";
 import { Dialog } from "./Dialog";
@@ -129,6 +130,21 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {confirm && <Dialog title={confirm.action === "library" ? "Saved setups" :
       confirm.action === "resume" ? "Resume lighting?" : "Save setup"} close={close}>
       {!expired && confirm.action!=="library" && pending && <p role="status">{problem || "Checking sources…"}</p>}
+      {!expired && confirm.action!=="library" && draft.schema_version===6 && <div className="binding-review">
+        <b>Enabled layers · top first</b>
+        {draft.layers.filter(l=>l.enabled).map(layer=>{
+          const id=layerSignal(layer);
+          const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===id);
+          return <section key={layer.id}>
+            <strong>{layer.name}</strong>
+            <p>{!layer.visualization?"Read-only layer":layer.visualization.kind==="color-scale"?"Color scale":"Gradient meter"}
+              {signal && " · "+signal.name}{layer.target && " · "+coverage(layer.target)}</p>
+            {layer.target?.kind==="selection" && layer.target.keys.length>3 &&
+              <details><summary>See keys</summary><p>{layer.target.keys.join(", ")}</p></details>}
+          </section>;
+        })}
+        {!draft.layers.some(l=>l.enabled) && <p>No enabled layers.</p>}
+      </div>}
       {!expired && confirm.action!=="library" && reviewCommand && <div className="binding-review">
         <b>Local commands</b>
         {commandBindings.map(({id,source,signals,layers,missing,blocked})=><section key={id}>
@@ -186,14 +202,14 @@ function SaveDialog({ pending,draft, copy, setCopy, pause, name, setName, save, 
   pending:boolean; draft: Draft; copy: boolean; setCopy?: (value:boolean) => void; pause:boolean;
   name: string; setName: (value:string) => void; save: (name:string|null) => void; close: () => void;
 }) {
-  const invalid = !!document.querySelector('.inspector [aria-invalid="true"]');
+  const invalid = !!document.querySelector('.inspector [aria-invalid="true"], .inspector .unit-review');
   return <>
     <p>{pause ? "Pause the current lighting and save " : "Save "}<b>{draft.name}</b> to the engine library and select it for output. Lighting stays paused until you resume.</p>
     {draft.schema_version >= 3 && <p>This setup requires v{draft.schema_version}. Older engines cannot open a library containing it. The engine backs up your state before the first upgrade.</p>}
     {setCopy && <label className="copy"><input type="checkbox" checked={copy} onChange={e => setCopy(e.target.checked)}/> Save as a new copy</label>}
     {copy && <label className="copy-name">Copy name<input value={name} maxLength={128} onChange={e=>setName(e.target.value)}/></label>}
     <p>Only the setup is saved. Simulated values and preview brightness stay private.</p>
-    {invalid && <p className="invalid" role="alert">Fix or reset the invalid range before saving.</p>}
+    {invalid && <p className="invalid" role="alert">Resolve pending unit changes or invalid values before saving.</p>}
     <div className="actions"><button onClick={close}>Cancel</button>
       <button className="primary" disabled={pending || invalid || (copy && !name.trim())}
         onClick={() => save(copy ? name : null)}>{pause ? "Pause and save" : copy ? "Save copy" : "Save and select"}</button></div>

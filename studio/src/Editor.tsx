@@ -200,8 +200,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});
           }}/>
           {!draft.layers.length && <div className="empty">
-            <h2>Add a gradient meter</h2>
-            <p>Choose a reading or reuse a signal, then pick colors and keys.</p>
+            <h2>Add a visualization</h2>
+            <p>Choose a signal, then add a gradient meter or a color scale.</p>
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
@@ -226,7 +226,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             onChange={e => setBrightness(e.currentTarget.valueAsNumber)}/>
           <output>{brightness} / 255</output></div>
       </div>
-      {layer && visualization ? <Inspector key={formEpoch + ":" + layer.id} draft={draft} layer={layer} edit={edit}
+      {layer && visualization ? <Inspector key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
+        value={result?.value_milli ?? (result?.value_bp!=null ? result.value_bp*10 : null)}
         namedKeys={keys.map(([name]) => name)}
         sources={bind => sources(bind ? undefined : visualization.signal, bind)}/>
         : <aside className="inspector"><div className="block">
@@ -256,7 +257,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           <b>Weather dashboard</b><small>Connect Open-Meteo for temperature, humidity and precipitation. Review before replacing your draft.</small>
         </button>}
         <button className="starter" onClick={() => {close(); void edit({kind:"new"});}}>
-          <b>Blank setup</b><small>Choose your own signals, keys and gradients.</small>
+          <b>Blank setup</b><small>Choose your own signals, keys and colors.</small>
         </button>
       </div>
       <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>

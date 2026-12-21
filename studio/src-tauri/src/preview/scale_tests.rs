@@ -230,3 +230,122 @@ fn unit_changes_require_confirmation_to_reuse_scale_stops() {
         before["layers"][0]["visualization"]["stops"]
     );
 }
+
+#[test]
+fn editor_inserts_interpolated_colors_and_keeps_invalid_edits_out_of_history() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    let layer = |change: Value| json!({"kind":"layer","id":"scale-1","change":change});
+    let insert = |after: usize| layer(json!({"kind":"insert-stop","after":after}));
+    let before = editor.draft.doc.clone();
+    let view = edit(&mut editor, insert(0)).unwrap();
+    assert_eq!(
+        view["layers"][0]["visualization"]["stops"][1],
+        json!({"value_milli":-5000,"color":[42,156,242]})
+    );
+    assert!(edit(&mut editor, insert(7)).is_err());
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, before);
+
+    let adjacent = layer(json!({"kind":"set-stops","stops":[
+        {"value_milli":-1,"color":[255,255,255]},
+        {"value_milli":0,"color":[1,1,1]},
+        {"value_milli":3,"color":[100,100,100]}]}));
+    edit(&mut editor, adjacent).unwrap();
+    assert!(edit(&mut editor, insert(0)).is_err());
+    let view = edit(&mut editor, insert(1)).unwrap();
+    assert_eq!(
+        view["layers"][0]["visualization"]["stops"][2],
+        json!({"value_milli":1,"color":[34,34,34]})
+    );
+    for _ in 0..2 {
+        edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    }
+    assert_eq!(editor.draft.doc, before);
+}
+
+#[test]
+fn new_background_selects_the_bottom_and_reordering_is_undoable() {
+    let mut editor = Editor::new().unwrap();
+    let meter = edit(
+        &mut editor,
+        json!({"kind":"create-signal","metric":"cpu.usage","name":"CPU",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"meter","keys":["F1","F2"]}}),
+    )
+    .unwrap();
+    let signal = &meter["signals"][0]["id"];
+    let view = edit(
+        &mut editor,
+        json!({"kind":"add-scale","signal":signal,"target":{"kind":"whole"}}),
+    )
+    .unwrap();
+    assert_eq!(view["layers"][0]["id"], "meter-1");
+    assert_eq!(view["layers"][1]["id"], "scale-1");
+    assert_eq!(view["layers"][1]["opaque"], true);
+    edit(
+        &mut editor,
+        json!({"kind":"simulate","id":signal,"value_bp":5000}),
+    )
+    .unwrap();
+    let change = |change: Value| json!({"kind":"layer","id":"scale-1","change":change});
+    let mixed = frame(&mut editor, 255);
+    assert_eq!(mixed["meters"]["meter-1"]["lit"], 1);
+    edit(&mut editor, change(json!({"kind":"move","up":true}))).unwrap();
+    let hidden = frame(&mut editor, 255);
+    assert_eq!(hidden["rgb"], json!(vec![[146, 146, 144]; 84]));
+    assert_ne!(hidden["rgb"], mixed["rgb"]);
+    edit(&mut editor, change(json!({"kind":"move-to-bottom"}))).unwrap();
+    assert_eq!(frame(&mut editor, 255)["rgb"], mixed["rgb"]);
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(frame(&mut editor, 255)["rgb"], hidden["rgb"]);
+}
+
+#[test]
+fn reset_unit_applies_to_all_scales_as_one_edit_and_leaves_the_meter_intact() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    edit(
+        &mut editor,
+        json!({"kind":"add-scale","signal":"temperature","temperature":true,
+        "target":{"kind":"selection","keys":["Escape"]}}),
+    )
+    .unwrap();
+    edit(
+        &mut editor,
+        json!({"kind":"add","signal":"temperature","keys":["F1"]}),
+    )
+    .unwrap();
+    let before = editor.draft.doc.clone();
+    let settings = json!({"unit":"°F","name":"Temperature","min_milli":14000,"max_milli":95000});
+    let view = edit(
+        &mut editor,
+        json!({"kind":"update-field","id":"temperature","settings":settings,"policy":"reset"}),
+    )
+    .unwrap();
+    for i in [1, 2] {
+        let stops = &view["layers"][i]["visualization"]["stops"];
+        assert_eq!(stops.as_array().unwrap().len(), 2);
+        assert_eq!(stops[0]["value_milli"], 14000);
+        assert_eq!(stops[1]["value_milli"], 95000);
+    }
+    assert_eq!(editor.draft.doc.layers.last(), before.layers.last());
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, before);
+    let mut create = json!({"kind":"create-signal","name":"CPU","metric":"cpu.usage","min_bp":1000,"max_bp":9900,
+        "destination":{"kind":"bind","layer":"scale-1"}});
+    assert!(edit(&mut editor, create.clone()).is_err());
+    assert_eq!(editor.draft.doc, before);
+    create["destination"]["policy"] = json!("reset");
+    let rebound = edit(&mut editor, create).unwrap();
+    assert_eq!(
+        rebound["layers"][1]["visualization"]["stops"][0]["value_milli"],
+        10000
+    );
+    assert_eq!(
+        rebound["layers"][2]["visualization"]["stops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+}

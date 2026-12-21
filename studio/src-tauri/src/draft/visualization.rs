@@ -59,6 +59,7 @@ impl From<&Layer> for LayerView {
             name: layer.name.clone(),
             enabled: layer.enabled,
             brightness: layer.brightness,
+            opaque: layer.opacity == 255 && layer.blend == underglow::compositor::BlendMode::Normal,
             visualization,
             target,
         }
@@ -78,7 +79,7 @@ fn domain<'a>(doc: &'a SetupDocument, id: &str) -> Result<(&'a str, i64, i64), S
     Ok((&s.name, s.range.min().get(), s.range.max().get()))
 }
 
-fn unit<'a>(doc: &'a SetupDocument, id: &str) -> &'a str {
+pub(super) fn unit<'a>(doc: &'a SetupDocument, id: &str) -> &'a str {
     if let Some(s) = doc.signals.iter().find(|s| s.id == id) {
         return if s.metric == Metric::BatteryCharging {
             "charging"
@@ -110,11 +111,81 @@ fn ramp(min: i64, max: i64, colors: Stops, keep_middle: bool) -> Result<ColorSca
     Ok(ColorScale::new(&stops)?)
 }
 
+fn defaults(min: i64, max: i64) -> Result<ColorScale, String> {
+    ramp(
+        min,
+        max,
+        [[45, 212, 191], [250, 189, 62], [246, 79, 97]],
+        false,
+    )
+}
+
+/// Use the same rounding as the rendered frame, even across zero or an odd interval.
+pub(super) fn insert_stop(layer: &mut Layer, after: usize) -> Result<(), String> {
+    let Renderer::ColorScale { stops, .. } = &mut layer.renderer else {
+        return Err("Choose a color scale.".into());
+    };
+    let mut values = stops.stops().to_vec();
+    let pair = values
+        .windows(2)
+        .nth(after)
+        .ok_or("Select an interval between stops.")?;
+    let gap = pair[1].value_milli - pair[0].value_milli;
+    if gap < 2 {
+        return Err("There is no room between those stops.".into());
+    }
+    let value_milli = pair[0].value_milli + gap / 2;
+    let rgb = stops.resolve(Milli::new(value_milli)?);
+    values.insert(
+        after + 1,
+        ColorStop {
+            value_milli,
+            color: [rgb.red, rgb.green, rgb.blue],
+        },
+    );
+    *stops = ColorScale::new(&values)?;
+    Ok(())
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StopPolicy {
+    Keep,
+    Reset,
+}
+
+pub(super) fn review_units(
+    doc: &mut SetupDocument,
+    id: &str,
+    previous: &str,
+    policy: Option<StopPolicy>,
+) -> Result<(), String> {
+    if unit(doc, id) == previous {
+        return Ok(());
+    }
+    let (_, min, max) = domain(doc, id)?;
+    for layer in &mut doc.layers {
+        if let Renderer::ColorScale { signal_id, stops } = &mut layer.renderer
+            && signal_id == id
+        {
+            match policy {
+                None => {
+                    return Err("Confirm the new unit for all linked color scales first.".into());
+                }
+                Some(StopPolicy::Keep) => (),
+                Some(StopPolicy::Reset) => *stops = defaults(min, max)?,
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn add_scale(
     doc: &mut SetupDocument,
     signal: &str,
     target: &LayerTarget,
     stops: Option<ColorScale>,
+    temperature: bool,
 ) -> Result<(), String> {
     let (name, min, max) = domain(doc, signal)?;
     let (id, index) = fresh("scale", |id| doc.layers.iter().any(|l| l.id == id));
@@ -123,47 +194,58 @@ pub(super) fn add_scale(
     } else {
         name.into()
     };
-    let stops = match stops {
-        Some(stops) => stops,
-        None => ramp(
-            min,
-            max,
-            [[45, 212, 191], [250, 189, 62], [246, 79, 97]],
-            false,
-        )?,
+    let stops = match (stops, temperature) {
+        (Some(stops), false) => stops,
+        (None, false) => defaults(min, max)?,
+        (None, true)
+            if doc
+                .field_signals
+                .iter()
+                .any(|s| s.id == signal && s.provider == FieldProvider::Api) =>
+        {
+            temperature_stops(unit(doc, signal))?
+        }
+        _ => return Err("Choose a temperature field or custom stops.".into()),
     };
-    doc.layers.push(Layer {
-        id,
-        name,
-        enabled: true,
-        brightness: 255,
-        opacity: 255,
-        blend: Default::default(),
-        activation: Default::default(),
-        transition: Default::default(),
-        variants: vec![],
-        target: target.target(),
-        renderer: Renderer::ColorScale {
-            signal_id: signal.into(),
-            stops,
+    // Layers are composited bottom first. Leave existing meters on top.
+    doc.layers.insert(
+        0,
+        Layer {
+            id,
+            name,
+            enabled: true,
+            brightness: 255,
+            opacity: 255,
+            blend: Default::default(),
+            activation: Default::default(),
+            transition: Default::default(),
+            variants: vec![],
+            target: target.target(),
+            renderer: Renderer::ColorScale {
+                signal_id: signal.into(),
+                stops,
+            },
         },
-    });
+    );
     Ok(())
+}
+
+fn temperature_stops(unit: &str) -> Result<ColorScale, String> {
+    Ok(ColorScale::temperature(match unit {
+        "°C" => TemperatureUnit::Celsius,
+        "°F" => TemperatureUnit::Fahrenheit,
+        _ => return Err("Choose a temperature field in °C or °F.".into()),
+    }))
 }
 
 pub(super) fn temperature_wash(
     connection: &str,
     field: &WeatherField,
 ) -> Result<SetupDocument, String> {
-    let unit = match field.unit.as_str() {
-        "°C" => TemperatureUnit::Celsius,
-        "°F" => TemperatureUnit::Fahrenheit,
-        _ => return Err("Choose a temperature field in °C or °F.".into()),
-    };
+    let stops = temperature_stops(&field.unit)?;
     if let Some(value) = field.example {
         Milli::new(value)?;
     }
-    let stops = ColorScale::temperature(unit);
     let values = stops.stops();
     let mut doc = blank();
     doc.name = "Temperature wash".into();
@@ -179,7 +261,13 @@ pub(super) fn temperature_wash(
             Milli::new(values[values.len() - 1].value_milli)?,
         )?,
     });
-    add_scale(&mut doc, "temperature", &LayerTarget::Whole, Some(stops))?;
+    add_scale(
+        &mut doc,
+        "temperature",
+        &LayerTarget::Whole,
+        Some(stops),
+        false,
+    )?;
     doc.schema_version = doc.minimum_schema_version();
     Ok(doc)
 }
@@ -226,16 +314,21 @@ pub(super) fn bind(
     doc: &mut SetupDocument,
     i: usize,
     signal: &str,
-    keep_stops: bool,
+    policy: Option<StopPolicy>,
 ) -> Result<(), String> {
-    domain(doc, signal)?;
+    let (_, min, max) = domain(doc, signal)?;
     if let Renderer::ColorScale { signal_id, .. } = &doc.layers[i].renderer
         && unit(doc, signal_id) != unit(doc, signal)
-        && !keep_stops
+        && policy.is_none()
     {
         return Err(
             "The signal unit changed. Confirm keeping the numeric stops before relinking.".into(),
         );
+    }
+    if policy == Some(StopPolicy::Reset)
+        && let Renderer::ColorScale { stops, .. } = &mut doc.layers[i].renderer
+    {
+        *stops = defaults(min, max)?;
     }
     match &mut doc.layers[i].renderer {
         Renderer::ColorScale { signal_id, .. } | Renderer::GradientMeter { signal_id, .. } => {

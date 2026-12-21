@@ -318,6 +318,31 @@ all six rows of 17 positions should be teal (`#2FD7CB` at full brightness,
 columns per SDK row stay black and a half-full CPU meter covers only
 F1–F6 of the wash. Omit `--format` for a terminal preview.
 
+### Test custom color stops and a meter overlay
+
+Follow [Create a color scale](../studio/README.md#create-a-color-scale).
+Use a blank draft and simulated CPU. At 600 × 525 the keyboard should stay
+visible while you scroll the inspector. Check the following before saving.
+
+- With endpoints at 0 and 100, enter 100 for the middle stop. Expect an
+  inline error and the last valid colors. Escape should restore 50.
+- Enter 49.125, press Enter and undo. Try the arrow keys on the middle
+  handle. Drag it toward either neighbor and check that it cannot cross.
+  Reverse the colors, remove a stop and undo each change.
+- Convert the entire keyboard to an F1–F12 meter and undo. Verify the
+  original colors and target. Add a meter above the background, move
+  it down, then restore the overlay with **Move to bottom** on the scale.
+- Save a copy and reopen it from **Library**. Confirm both layers use the
+  same signal and start live. Simulate the middle stop again and compare
+  the colors with the original preview.
+
+The desktop simulator's `--smoke-test scale` mode automates creation,
+keyboard editing, validation, conversion, stacking and reopening with RGB
+checks. Run it only against a paused development engine with a fresh
+temporary `WOOTING_STATE_DIR` and `WOOTING_DEV_SIMULATION=1` for both
+processes. It writes a setup copy to that test library. The separate
+`api` and `command` workflows use fixtures to check field-driven scales.
+
 ### Check a converted scale in Studio
 
 Start with a temperature meter on F1–F12. The offline API WebView smoke

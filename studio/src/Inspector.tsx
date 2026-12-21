@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
-import { nativeValue, presets, layerSignal, labels, metrics, range } from "./signals";
+import { ScaleEditor } from "./ScaleEditor";
+import { UnitReview } from "./VisualizationPicker";
+import { coverage, covers, overlaps, signalUnit } from "./scale";
+import { presets, layerSignal, labels, metrics, range } from "./signals";
 import { hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
 
 export function Field({ name, value, commit }: { name: string; value: string; commit: (value: string) => void }) {
@@ -45,14 +48,25 @@ export function SignalFields({ draft, signal, edit, pickMetric, onValidity }: {
   const initial = [signal.min_bp / 100, signal.max_bp / 100].map(String);
   const [fields, setFields] = useState(initial);
   const linked = draft.layers.filter(l => layerSignal(l) === signal.id);
+  const [review,setReview] = useState<Signal["metric"]>();
+  const scales = linked.filter(l=>l.visualization?.kind==="color-scale");
+  const changesFor = (metric:Signal["metric"])=>metric==="battery.charging"?{metric,min_bp:0,max_bp:10000}:{metric};
   const update = (changes: Partial<Omit<Signal, "id">>) => edit({ kind: "signal", id: signal.id, changes });
   return <>
     {linked.length > 1 && <p className="shared">Changes affect {linked.length} layers · {linked.map(l => l.name).join(", ")}</p>}
     {pickMetric && <label>System reading<select value={signal.metric} onChange={e => {
       const metric = e.currentTarget.value as Signal["metric"];
-      onValidity?.(true);
-      update(metric === "battery.charging" ? {metric, min_bp:0, max_bp:10000} : {metric});
+      const confirm = !!scales.length && (metric==="battery.charging") !== (signal.metric==="battery.charging");
+      onValidity?.(!confirm);
+      setReview(confirm?metric:undefined);
+      if (!confirm) update(changesFor(metric));
     }}>{metrics.map(m => <option key={m} value={m}>{labels[m]}</option>)}</select></label>}
+    {review && <UnitReview from={signalUnit(draft,signal.id)} to={review==="battery.charging"?"charging":"%"}
+      layers={scales} cancel={()=>{setReview(undefined);onValidity?.(true);}}
+      choose={policy=>{
+        edit({kind:"signal",id:signal.id,changes:changesFor(review),policy});
+        setReview(undefined);onValidity?.(true);
+      }}/>}
     <label>Signal name<Field name="Signal name" value={signal.name} commit={name => update({ name })}/></label>
     {signal.metric === "battery.charging" ? <p>Charging has a fixed on/off range.</p> :
       <RangeFields fields={fields} update={next => {
@@ -105,7 +119,8 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
   </>;
 }
 
-export function Inspector({ draft, layer, edit, sources, namedKeys }: {
+export function Inspector({ draft, layer, edit, sources, namedKeys, value }: {
+  value:number|null;
   namedKeys: string[];
   draft: Draft; layer: Layer; edit: (edit: Edit, group?: string) => void; sources: (newSignal: boolean) => void;
 }) {
@@ -116,10 +131,11 @@ export function Inspector({ draft, layer, edit, sources, namedKeys }: {
   const fields = [...draft.api_signals, ...draft.command_signals];
   const field = fields.find(s => s.id === view.signal);
   const whole = layer.target?.kind === "whole";
-  function unit(id: string) {
-    return fields.find(s => s.id === id)?.unit ??
-      (draft.signals.find(s => s.id === id)?.metric === "battery.charging" ? "charging" : "%");
-  }
+  const unit = (id:string)=>signalUnit(draft,id);
+  const index = draft.layers.indexOf(layer);
+  const hidden = draft.layers.slice(index+1).filter(l=>covers(layer,l));
+  const above = draft.layers.slice(0,index).filter(l=>covers(l,layer));
+  const overlap = draft.layers.filter(l=>l!==layer && overlaps(layer.target!,l));
   function change(change: Change, group?: string) { edit({ kind: "layer", id: layer.id, change }, group); }
   function bind(id: string) {
     setRelink("");
@@ -135,6 +151,8 @@ export function Inspector({ draft, layer, edit, sources, namedKeys }: {
       </div>
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
+    {view.kind==="color-scale" && <ScaleEditor key={view.signal} id={layer.id} signal={view.signal}
+      unit={field?.unit??"%"} metric={signal?.metric} stops={view.stops} value={value} edit={edit}/>}
     <div className="block">
       <div className="line"><b>Signal</b><button className="link" onClick={() => sources(false)}>Sources</button></div>
       <select aria-label="Linked signal" value={view.signal} onChange={e => bind(e.currentTarget.value)}>
@@ -143,33 +161,45 @@ export function Inspector({ draft, layer, edit, sources, namedKeys }: {
         {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command</option>)}
         <option value="">＋ New signal…</option>
       </select>
-      {relink && view.kind === "color-scale" && <div className="shared">
-        <p>Change from {unit(view.signal) || "unitless"} to {unit(relink) || "unitless"}? Stop values will stay the same.</p>
-        <button onClick={()=>{change({kind:"bind-keeping-stops",signal:relink});setRelink("");}}>Keep values and link</button>
-        <button className="link" onClick={()=>setRelink("")}>Cancel</button>
-      </div>}
+      {relink && view.kind === "color-scale" && <UnitReview from={unit(view.signal)} to={unit(relink)}
+        layers={[layer]} cancel={()=>setRelink("")} choose={policy=>{
+          change({kind:policy==="keep"?"bind-keeping-stops":"bind-resetting-stops",signal:relink});
+          setRelink("");
+        }}/>}
       {signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}
       {field && <EditFieldSignal key={field.id} signal={field} draft={draft} edit={edit}/>}
+    </div>
+    <div className="block">
+      <div className="line"><b>Target</b><span>{coverage(layer.target!)}</span></div>
+      {view.kind==="color-scale" && (whole ? <>
+        <p>Editing named keys excludes unnamed keyboard positions.</p>
+        <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:namedKeys}})}>Edit named keys</button>
+      </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>)}
+      {!!overlap.length && <p>Overlaps {overlap.map(l=>l.name).join(", ")}</p>}
+      {!!hidden.length && <div className="shared">
+        <p>This scale hides {hidden.map(l=>l.name).join(", ")} when it has a reading.</p>
+        <button onClick={()=>change({kind:"move-to-bottom"})}>Move to bottom</button>
+      </div>}
+      {above.map(l=><div key={l.id} className="shared">
+        <p>{l.name} covers this layer when it has a reading.</p>
+        <button onClick={()=>edit({kind:"layer",id:l.id,change:{kind:"move-to-bottom"}})}>Move {l.name} to bottom</button>
+      </div>)}
     </div>
     <div className="block">
       {view.kind === "gradient-meter" ? <>
         <Gradient colors={view.colors} apply={(colors, group) => change({ kind:"colors", colors }, group)}/>
         <button onClick={()=>change({kind:"convert",visualization:"color-scale"})}>Convert to color scale</button>
+        <button className="link" onClick={()=>change({kind:"convert",visualization:"color-scale",target:{kind:"whole"}})}>
+          Convert and cover entire keyboard</button>
       </> : <>
-        <b>Color stops</b>
-        {view.stops.map(stop => <div className="line scale-stop" key={stop.value_milli}>
-          <span>{nativeValue(stop.value_milli,field?.unit ?? "%")}</span>
-          <b><i style={{background:hex(stop.color)}}/>{hex(stop.color)}</b>
-        </div>)}
-        {whole ? <>
-          <p>Editing named keys excludes unnamed keyboard positions.</p>
-          <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:namedKeys}})}>Edit named keys</button>
-        </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>}
-        <p>A meter keeps three colors sampled across the signal range.</p>
+        <b>Convert to meter</b>
+        <p>A meter keeps three colors sampled across the signal range.{whole && " Only named keys will be included."}</p>
         <button onClick={()=>change({kind:"convert",visualization:"gradient-meter",
           target:whole ? {kind:"selection", keys:presets["F1–F12"]} : undefined})}>
           {whole ? "Convert to F1–F12 meter" : "Convert to gradient meter"}
         </button>
+        {whole && <button onClick={()=>change({kind:"convert",visualization:"gradient-meter",
+          target:{kind:"selection",keys:namedKeys}})}>Convert to all named keys meter</button>}
       </>}
     </div>
     <div className="block">
@@ -227,21 +257,17 @@ export function EditFieldSignal({signal,draft,edit,change}:{
   const scales = linked.filter(l=>l.visualization?.kind==="color-scale");
   return <>
     {linked.length>1 && <p className="shared">Changes affect {linked.map(l=>l.name).join(", ")}</p>}
-    <NativeFields key={signal.id+":"+reset} initial={signal} change={v=>{review(undefined);change?.(!!v);}}
+    <NativeFields key={JSON.stringify([signal.id,signal.key,reset])} initial={signal} change={v=>{review(undefined);change?.(!!v);}}
       commit={settings=>{
         if (scales.length && settings.unit !== signal.unit) {
           change?.(false);
           review(settings);
         } else edit({kind:"update-field",id:signal.id,settings});
       }}/>
-    {pending && <div className="shared">
-      <p>Change {signal.unit || "unitless"} to {pending.unit || "unitless"} for {scales.map(l=>l.name).join(", ")}?
-        The numeric stops will stay the same.</p>
-      <button onClick={()=>{
-        edit({kind:"update-field",id:signal.id,settings:pending,keep_stops:true});
+    {pending && <UnitReview from={signal.unit} to={pending.unit} layers={scales}
+      choose={policy=>{
+        edit({kind:"update-field",id:signal.id,settings:pending,policy});
         review(undefined);change?.(true);
-      }}>Keep stop values</button>
-      <button className="link" onClick={()=>{review(undefined);resetFields(n=>n+1);change?.(true);}}>Cancel</button>
-    </div>}
+      }} cancel={()=>{review(undefined);resetFields(n=>n+1);change?.(true);}}/>}
   </>;
 }

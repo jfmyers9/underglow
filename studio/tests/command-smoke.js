@@ -85,6 +85,11 @@
     await click("Use field");
     await click("Add meter");
     await wait("command meter",()=>!find(".sources") && find(".field-monitor"));
+    await click("Convert to color scale");
+    await wait("command scale",()=>document.querySelectorAll(".stop-row").length===3);
+    await click("Entire keyboard");
+    (await wait("simulate endpoint",()=>find('[aria-label="Simulate Stop 3"]'))).click();
+    await wait("command scale preview",()=>document.querySelectorAll(".cap.lit").length===84);
     await finish("passed");
   }catch{
     await finish(stage+" "+(find(".command-work .invalid")?.textContent??""));

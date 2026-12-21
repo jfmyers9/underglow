@@ -92,6 +92,11 @@ export const numeric = (node:Node) => node.milli === null ? "" :
 const names: Record<string,string> = {
   temperature_2m:"Temperature", relative_humidity_2m:"Humidity", precipitation:"Precipitation",
 };
+export function temperatureField(source:Source|undefined, field:Field|undefined, unit:string) {
+  return !!source?.weather && (unit==="°C" || unit==="°F") && field?.unit===unit &&
+    field.path.length===2 && field.path.every((p,i)=>"key" in p && p.key===["current","temperature_2m"][i]);
+}
+
 export function friendly(n: Field) {
   const last=n.path.at(-1);
   return last && "key" in last && Object.hasOwn(names,last.key) ? names[last.key] : undefined;

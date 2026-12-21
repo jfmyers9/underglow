@@ -8,6 +8,7 @@ use underglow::setup::Metric;
 pub enum SmokeTest {
     Off,
     Api,
+    Scale,
     DashboardFlow,
     Command(Mutex<Probe>),
     Live,
@@ -185,6 +186,7 @@ pub fn smoke_presented(
         }
     }
     let flow = match smoke.inner() {
+        SmokeTest::Scale => Some("Studio color scale editor"),
         SmokeTest::Api => Some("Studio API builder"),
         SmokeTest::Command(_) => Some("Studio command builder"),
         SmokeTest::DashboardFlow => Some("Studio dashboard flow"),

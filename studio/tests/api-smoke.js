@@ -58,6 +58,12 @@
       const lit=Array.from(document.querySelectorAll(".cap.lit[data-key]"),cap=>cap.dataset.key);
       return lit.length===keys.length && keys.every(k=>lit.includes(k));
     });
+    const rows = count => wait(count+" color stops",()=>document.querySelectorAll(".stop-row").length===count);
+    const wash = rgb => wait("all 84 keys at "+rgb, () => {
+      const caps = Array.from(document.querySelectorAll(".cap[data-key]"));
+      return caps.length === 84 && caps.every(cap =>
+        cap.style.getPropertyValue("--rgb").replace(/\s/g,"") === rgb);
+    });
     await blank();
     await click("Sources");
     await click("+ Add web API");
@@ -77,6 +83,19 @@
     await click("Allow live updates");
     await see(".api-status[data-on=true]");
     await choose("Temperature");
+    await click("Color scale");
+    await see('option[value="weather"]');
+    await click("Add color scale");
+    await rows(5);
+    await wash("47,215,203");
+    (await see('[aria-label="Simulate Stop 1"]')).click();
+    await wash("50,100,245");
+    await click("Return all to Live");
+    await wash("47,215,203");
+    await click("↶ Undo");
+    await see(".empty");
+    await source("Berlin weather");
+    await choose("Temperature");
     await click("Add meter");
     await check("4.8 °C","4 / 12");
     const temperature=["f1","f2","f3","f4"];
@@ -85,11 +104,6 @@
     await click("Convert to color scale");
     await pixels(Array.from({length:12},(_,i)=>"f"+(i+1)));
     await click("Entire keyboard");
-    const wash = rgb => wait("all 84 keys at "+rgb, () => {
-      const caps = Array.from(document.querySelectorAll(".cap[data-key]"));
-      return caps.length === 84 && caps.every(cap =>
-        cap.style.getPropertyValue("--rgb").replace(/\s/g,"") === rgb);
-    });
     await wash("88,207,200");
     await click("Simulate");
     await click("30 °C");

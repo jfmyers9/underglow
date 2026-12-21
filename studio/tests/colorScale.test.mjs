@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { simulationBounds, apiReading, fieldDemand, needsReading, reviewCommands, idleBatteryLayers } from "../src/signals.ts";
-import { reviewBindings } from "../src/apiSources.ts";
+import { reviewBindings, temperatureField } from "../src/apiSources.ts";
 
 test("scales participate in demand and source review alongside meters", () => {
   const key = {connection_id: "source", field_id: "value"};
@@ -46,4 +46,60 @@ test("a scheduled retry uses the engine delay without inventing a reading", () =
   assert.equal(show(wait).value, null);
   assert.doesNotMatch(show({...wait,next_run_ms:undefined}).status, /Next attempt/);
   assert.equal(show({...wait,health:"ready",reason:"retrying",value_milli:4800}).value,4800);
+});
+
+import { covers, insertion, limits, overlaps, parseHex, position, reverseColors, simulationValue } from "../src/scale.ts";
+
+test("stop controls preserve precision, reject malformed colors and split the widest gap", () => {
+  const rows = [-10000,0,1,35000].map((value_milli,i)=>({value_milli,color:[i,10,20]}));
+  assert.equal(insertion(rows),2);
+  assert.equal(insertion(rows.slice(1,3)),-1);
+  assert.equal(insertion(Array.from({length:8},(_,i)=>({value_milli:i*1000}))),-1);
+  assert.deepEqual(limits(rows,1),{min:-9999,max:0});
+  assert.equal(limits(rows,0).min,-1e12);
+  assert.equal(limits(rows,3).max,1e12);
+  assert.equal(position(rows,12500),50);
+  assert.equal(position(rows,45000),100);
+  assert.equal(position(rows,-15000),0);
+  assert.deepEqual(reverseColors(rows).map(s=>[s.value_milli,s.color[0]]),[[-10000,3],[0,2],[1,1],[35000,0]]);
+  assert.deepEqual(reverseColors(reverseColors(rows)),rows);
+  assert.deepEqual(parseHex("#10aBfF"),[16,171,255]);
+  assert.deepEqual(parseHex("000000"),[0,0,0]);
+  for(const invalid of ["#FFF","#FDFDFD00","red","0x1234","#12345x"]) assert.equal(parseHex(invalid),undefined);
+});
+
+test("stop simulation respects the source's native precision and charging states",()=>{
+  assert.equal(simulationValue(-1),-1);
+  assert.equal(simulationValue(50120,"memory.usage"),5012);
+  for(const invalid of [-10,1,100010]) assert.equal(simulationValue(invalid,"cpu.usage"),undefined);
+  assert.equal(simulationValue(0,"battery.charging"),0);
+  assert.equal(simulationValue(100000,"battery.charging"),10000);
+  assert.equal(simulationValue(50000,"battery.charging"),undefined);
+});
+
+test("the overlap warning distinguishes a partial overlay from a covering opaque scale",()=>{
+  const pick=(...keys)=>({kind:"selection",keys});
+  const meter={enabled:true,opaque:true,visualization:{kind:"gradient-meter"},target:pick("F1","F2")};
+  const wash={...meter,visualization:{kind:"color-scale"},target:{kind:"whole"}};
+  assert.equal(covers(wash,meter),true);
+  assert.equal(covers(meter,wash),false);
+  assert.equal(covers({...wash,opaque:false},meter),false);
+  assert.equal(covers({...wash,enabled:false},meter),false);
+  assert.equal(covers({...wash,target:pick("f2","f1")},meter),true);
+  assert.equal(covers({...wash,target:pick("f1")},meter),false);
+  assert.equal(overlaps(pick("f1"),meter),true);
+  assert.equal(overlaps(pick("f3"),meter),false);
+  assert.equal(overlaps(pick("f3"),wash),true);
+});
+
+
+test("the temperature palette requires a verified weather path and matching unit",()=>{
+  const source={weather:true};
+  const field={unit:"°C",path:[{key:"current"},{key:"temperature_2m"}]};
+  assert.equal(temperatureField(source,field,"°C"),true);
+  assert.equal(temperatureField(source,{...field,unit:"°F"},"°F"),true);
+  assert.equal(temperatureField(source,field,"°F"),false);
+  assert.equal(temperatureField({weather:false},field,"°C"),false);
+  assert.equal(temperatureField(source,{...field,path:[{key:"temperature_2m"}]},"°C"),false);
+  assert.equal(temperatureField(source,undefined,"°C"),false);
 });

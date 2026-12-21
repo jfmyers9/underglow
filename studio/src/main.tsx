@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { Editor } from "./Editor";
 import "./studio.css";
 import "./editor.css";
+import "./scale.css";
 
 type Details = {
   command_activation:boolean; command_fixtures:boolean; command_builder:boolean; api_sources: boolean; api_readings:boolean; api_activation:boolean; api_fixtures: boolean;

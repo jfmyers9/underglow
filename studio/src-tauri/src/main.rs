@@ -199,6 +199,7 @@ fn main() {
     }
     let command_smoke = is_mode("command");
     let api_smoke = is_mode("api");
+    let scale_smoke = is_mode("scale");
     let pause_only = is_mode("dashboard-pause");
     tauri::Builder::default()
         .on_page_load(move |view, load| {
@@ -207,7 +208,7 @@ fn main() {
             {
                 return;
             }
-            if api_smoke || command_smoke {
+            if api_smoke || command_smoke || scale_smoke {
                 if command_smoke {
                     let _ = view.window().show();
                     let _ = view.window().set_focus();
@@ -226,6 +227,8 @@ fn main() {
                     .expect("test compact layout");
                 view.eval(if command_smoke {
                     include_str!("../../tests/command-smoke.js")
+                } else if scale_smoke {
+                    include_str!("../../tests/scale-smoke.js")
                 } else {
                     include_str!("../../tests/api-smoke.js")
                 })
@@ -243,6 +246,8 @@ fn main() {
             SmokeTest::Command(Default::default())
         } else if api_smoke {
             SmokeTest::Api
+        } else if scale_smoke {
+            SmokeTest::Scale
         } else if dashboard_flow {
             SmokeTest::DashboardFlow
         } else if is_mode("weather") {

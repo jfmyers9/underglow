@@ -13,7 +13,7 @@ use underglow::setup::{
 
 mod visualization;
 use underglow::color_scale::ColorScale;
-use visualization::{Kind, LayerTarget, Visualization, add_scale};
+use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
 
 const HISTORY: usize = 40;
 pub type Stops = [[u8; 3]; 3];
@@ -31,6 +31,8 @@ pub enum Edit {
         signal: String,
         target: LayerTarget,
         stops: Option<ColorScale>,
+        #[serde(default)]
+        temperature: bool,
     },
     Layer {
         id: String,
@@ -41,10 +43,14 @@ pub enum Edit {
         fields: [WeatherField; 3],
     },
     RelinkCommandField {
+        unit: Option<String>,
+        policy: Option<StopPolicy>,
         id: String,
         key: FieldKey,
     },
     RelinkField {
+        unit: Option<String>,
+        policy: Option<StopPolicy>,
         id: String,
         key: FieldKey,
     },
@@ -81,6 +87,7 @@ pub enum Edit {
         settings: FieldSettings,
         #[serde(default)]
         keep_stops: bool,
+        policy: Option<StopPolicy>,
     },
     CreateSignal {
         metric: Metric,
@@ -90,6 +97,7 @@ pub enum Edit {
         destination: Destination,
     },
     Signal {
+        policy: Option<StopPolicy>,
         id: String,
         metric: Metric,
         name: String,
@@ -112,12 +120,15 @@ pub enum Destination {
     ColorScale {
         target: LayerTarget,
         stops: Option<ColorScale>,
+        #[serde(default)]
+        temperature: bool,
     },
     Meter {
         keys: Vec<String>,
     },
     Bind {
         layer: String,
+        policy: Option<StopPolicy>,
     },
 }
 
@@ -126,6 +137,13 @@ pub enum Destination {
 pub enum Change {
     SetTarget {
         target: LayerTarget,
+    },
+    InsertStop {
+        after: usize,
+    },
+    MoveToBottom,
+    BindResettingStops {
+        signal: String,
     },
     SetStops {
         stops: ColorScale,
@@ -320,6 +338,7 @@ struct LayerView {
     name: String,
     enabled: bool,
     brightness: u8,
+    opaque: bool,
     visualization: Option<Visualization>,
     target: Option<LayerTarget>,
 }
@@ -599,13 +618,25 @@ impl Draft {
                 signal,
                 target,
                 stops,
-            } => add_scale(&mut doc, signal, target, stops.clone())?,
+                temperature,
+            } => add_scale(&mut doc, signal, target, stops.clone(), *temperature)?,
             Edit::Layer { id, change } => edit_layer(&mut doc, id, change)?,
             Edit::WeatherDashboard {
                 connection_id,
                 fields,
             } => return weather_dashboard(connection_id, fields),
-            Edit::RelinkCommandField { id, key } | Edit::RelinkField { id, key } => {
+            Edit::RelinkCommandField {
+                id,
+                key,
+                unit,
+                policy,
+            }
+            | Edit::RelinkField {
+                id,
+                key,
+                unit,
+                policy,
+            } => {
                 let provider = if matches!(edit, Edit::RelinkCommandField { .. }) {
                     FieldProvider::Command
                 } else {
@@ -618,6 +649,10 @@ impl Draft {
                     .ok_or("Signal no longer exists.")?;
                 signal.connection_id.clone_from(&key.connection_id);
                 signal.field_id.clone_from(&key.field_id);
+                if let Some(unit) = unit {
+                    let old = std::mem::replace(&mut signal.unit, unit.trim().into());
+                    visualization::review_units(&mut doc, id, &old, *policy)?;
+                }
             }
             Edit::Undo => {
                 return self
@@ -662,20 +697,23 @@ impl Draft {
                 id,
                 settings,
                 keep_stops,
+                policy,
             } => {
                 let s = doc
                     .field_signals
                     .iter_mut()
                     .find(|s| s.id == *id)
                     .ok_or("Field signal no longer exists.")?;
-                if !keep_stops && s.unit != settings.unit.trim() && doc.layers.iter().any(|layer| {
-                    matches!(&layer.renderer, Renderer::ColorScale { signal_id, .. } if signal_id == id)
-                }) {
-                    return Err("Confirm the new unit for all linked color scales first.".into());
-                }
+                let old = s.unit.clone();
                 s.name = settings.name.trim().into();
                 s.unit = settings.unit.trim().into();
                 s.range = settings.range()?;
+                visualization::review_units(
+                    &mut doc,
+                    id,
+                    &old,
+                    policy.or(keep_stops.then_some(StopPolicy::Keep)),
+                )?;
             }
             Edit::CreateSignal {
                 metric,
@@ -696,12 +734,14 @@ impl Draft {
                 connect(&mut doc, id, destination)?;
             }
             Edit::Signal {
+                policy,
                 id,
                 metric,
                 name,
                 min_bp,
                 max_bp,
             } => {
+                let old = visualization::unit(&doc, id).to_owned();
                 let signal = doc
                     .signals
                     .iter_mut()
@@ -711,6 +751,7 @@ impl Draft {
                 signal.name = name.trim().into();
                 signal.min_bp = *min_bp;
                 signal.max_bp = *max_bp;
+                visualization::review_units(&mut doc, id, &old, *policy)?;
             }
             Edit::DeleteSignal { id } => {
                 if doc
@@ -857,9 +898,21 @@ fn fresh_signal(doc: &SetupDocument) -> String {
 fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Result<(), String> {
     match destination {
         Destination::Standalone => Ok(()),
-        Destination::ColorScale { target, stops } => add_scale(doc, &id, target, stops.clone()),
+        Destination::ColorScale {
+            target,
+            stops,
+            temperature,
+        } => add_scale(doc, &id, target, stops.clone(), *temperature),
         Destination::Meter { keys } => add_meter(doc, &id, keys),
-        Destination::Bind { layer } => edit_layer(doc, layer, &Change::Bind { signal: id }),
+        Destination::Bind { layer, policy } => edit_layer(
+            doc,
+            layer,
+            &match policy {
+                None => Change::Bind { signal: id },
+                Some(StopPolicy::Keep) => Change::BindKeepingStops { signal: id },
+                Some(StopPolicy::Reset) => Change::BindResettingStops { signal: id },
+            },
+        ),
     }
 }
 
@@ -926,11 +979,17 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
     }
     match change {
         Change::Name { name } => doc.layers[i].name = name.trim().into(),
-        Change::Bind { signal } | Change::BindKeepingStops { signal } => visualization::bind(
+        Change::Bind { signal }
+        | Change::BindKeepingStops { signal }
+        | Change::BindResettingStops { signal } => visualization::bind(
             doc,
             i,
             signal,
-            matches!(change, Change::BindKeepingStops { .. }),
+            match change {
+                Change::BindKeepingStops { .. } => Some(StopPolicy::Keep),
+                Change::BindResettingStops { .. } => Some(StopPolicy::Reset),
+                _ => None,
+            },
         )?,
         Change::Colors { colors } => {
             let Renderer::GradientMeter {
@@ -941,6 +1000,11 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
             };
             *current = *colors;
         }
+        Change::MoveToBottom => {
+            let layer = doc.layers.remove(i);
+            doc.layers.insert(0, layer);
+        }
+        Change::InsertStop { after } => visualization::insert_stop(&mut doc.layers[i], *after)?,
         Change::SetStops { stops } => {
             let Renderer::ColorScale { stops: current, .. } = &mut doc.layers[i].renderer else {
                 return Err("Choose a color scale.".into());

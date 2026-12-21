@@ -18,7 +18,8 @@ export type Target = { kind: "whole" } | { kind: "selection"; keys: string[] };
 export type Visualization =
   | { kind: "gradient-meter"; signal: string; colors: Stops }
   | { kind: "color-scale"; signal: string; stops: ColorStop[] };
-export type Layer = { id: string; name: string; enabled: boolean; brightness: number;
+export type StopPolicy = "keep" | "reset";
+export type Layer = { opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
   visualization: Visualization | null; target: Target | null };
 export type VisualizationReading = {
   signal_id: string; active: boolean; health: "ready" | "warming" | "stale" | "unavailable";
@@ -38,7 +39,9 @@ export type Draft = {
 export type Change =
   | { kind: "set-target"; target: Target }
   | { kind: "set-stops"; stops: ColorStop[] }
-  | { kind: "bind-keeping-stops"; signal: string }
+  | { kind: "insert-stop"; after:number }
+  | { kind: "move-to-bottom" }
+  | { kind: "bind-keeping-stops" | "bind-resetting-stops"; signal: string }
   | { kind: "convert"; visualization: Visualization["kind"]; target?: Target }
   | { kind: "name"; name: string }
   | { kind: "target"; keys: string[] }
@@ -48,10 +51,11 @@ export type Change =
   | { kind: "move"; up: boolean }
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
-export type Destination = {kind:"color-scale"; target:Target; stops?:ColorStop[]} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string };
+export type Destination = {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
 export type Edit =
+  | { kind:"edit-stops"; id:string; update:(stops:ColorStop[])=>ColorStop[] }
   | { kind: "temperature-wash"; connection_id:string; field:{field_id:string;unit:string;example:number|null} }
-  | { kind: "add-scale"; signal:string; target:Target; stops?:ColorStop[] }
+  | { kind: "add-scale"; signal:string; target:Target; stops?:ColorStop[]; temperature?:boolean }
   | { kind: "layer"; id:string; change:Change }
   | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
@@ -61,12 +65,12 @@ export type Edit =
   | { kind: "rename"; name: string }
   | { kind: "add"; signal: string; keys: string[] }
   | ({ kind: "create-signal"; destination: Destination } & Omit<Signal, "id">)
-  | { kind: "signal"; id: string; changes: Partial<Omit<Signal, "id">> }
+  | { kind: "signal"; id: string; policy?:StopPolicy; changes: Partial<Omit<Signal, "id">> }
   | { kind: "simulate"; id: string; value_bp: number | null }
   | {kind:"weather-dashboard";connection_id:string;fields:{field_id:string;unit:string;example:number|null}[]}
-  | {kind:"relink-field"|"relink-command-field";id:string;key:FieldKey}
+  | {kind:"relink-field"|"relink-command-field";id:string;key:FieldKey;unit?:string;policy?:StopPolicy}
   | {kind:"create-field"|"create-command-field";key:FieldKey;settings:FieldSettings;destination:Destination}
-  | {kind:"update-field";id:string;settings:FieldSettings;keep_stops?:boolean}
+  | {kind:"update-field";id:string;settings:FieldSettings;policy?:StopPolicy}
   | {kind:"simulate-field";id:string;value_milli:number|null}
   | { kind: "all-live" }
   | { kind: "delete-signal"; id: string }
@@ -139,20 +143,34 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             setLoading(true);
             next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, commandRevision:edit.commandRevision??null, sourceRevision:edit.sourceRevision??null });
             break;
+          case "edit-stops": {
+            // A blur can enqueue a value just before a click on Reverse or Remove.
+            // Always work from the last accepted stops, not a stale render.
+            const view = current.current?.layers.find(l => l.id === edit.id)?.visualization;
+            if (view?.kind !== "color-scale") throw new Error("Select a color scale.");
+            const stops = edit.update(view.stops);
+            next = await invoke<Draft>("edit_draft", {generation, group:group ?? null,
+              edit:{kind:"layer", id:edit.id, change:{kind:"set-stops",stops}}});
+            break;
+          }
           case "signal": {
             // Resolve fields after any preceding blur edit has been accepted.
             const signal = current.current?.signals.find(s => s.id === edit.id);
             if (!signal) throw new Error("Signal no longer exists.");
             const { name, metric, min_bp, max_bp } = signal;
             next = await invoke<Draft>("edit_draft", { generation, group: null,
-              edit: { kind: "signal", id: edit.id, name, metric, min_bp, max_bp, ...edit.changes } });
+              edit: { kind: "signal", id: edit.id, name, metric, min_bp, max_bp, policy:edit.policy, ...edit.changes } });
             break;
           }
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        accept(next, ["load", "add", "discard", "new", "dashboard","weather-dashboard","temperature-wash","add-scale"].includes(edit.kind)
-          || ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") && ["meter","color-scale"].includes(edit.destination.kind)));
+        const added = edit.kind === "add-scale" || edit.kind === "add" ||
+          ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
+            ["meter","color-scale"].includes(edit.destination.kind));
+        const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
+        accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash"].includes(edit.kind));
+        if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
