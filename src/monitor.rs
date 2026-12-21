@@ -168,6 +168,16 @@ impl<const N: usize> Drop for Worker<N> {
         if let Some(handle) = self.handle.take() {
             self.slot.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
             handle.thread().unpark();
+            // OS reads run outside the slot lock and cannot be cancelled.
+            // Join healthy workers, but don't hold up shutdown indefinitely
+            // if a platform call hangs. A late worker still sees stop.
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while !handle.is_finished() {
+                if Instant::now() >= deadline {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
             let _ = handle.join();
         }
     }
@@ -330,6 +340,28 @@ mod tests {
         );
         slot.publish(wake, pair);
         assert!(slot.latest.is_none());
+    }
+
+    #[test]
+    fn a_stalled_provider_cannot_block_engine_shutdown() {
+        use std::sync::mpsc;
+        let (release, blocked) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let slot = Arc::new(Mutex::new(Slot::<1>::default()));
+        let state = slot.clone();
+        let handle = thread::spawn(move || {
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+            finished.send(state.lock().unwrap().stop).unwrap();
+        });
+        let worker = Worker {
+            slot,
+            handle: Some(handle),
+        };
+        let start = Instant::now();
+        drop(worker);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        release.send(()).unwrap();
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
     }
 
     #[test]

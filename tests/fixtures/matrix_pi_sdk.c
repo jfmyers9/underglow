@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 typedef struct {
     bool connected; const char *model; uint8_t rows, columns, led_max;
@@ -22,9 +23,15 @@ void wooting_rgb_array_auto_update(bool enabled) {}
 bool wooting_rgb_array_set_full(const uint8_t *colors) {
     FILE *f = fopen(getenv("MATRIX_PI_LOG"), "a");
     if (!f) return false;
+#ifdef FRAME_TIMING
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    fprintf(f, "tick %lld%09ld\n", (long long)now.tv_sec, now.tv_nsec);
+#else
     fputs("frame ", f);
     for (unsigned int i = 0; i < 6 * 21 * 3; ++i) fprintf(f, "%02x", colors[i]);
     fputc('\n', f);
+#endif
     fclose(f);
     return true;
 }

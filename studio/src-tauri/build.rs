@@ -2,6 +2,7 @@ fn main() {
     let app = tauri_build::AppManifest::new().commands(&[
         "engine_status",
         "live_samples",
+        "smoke_presented",
         "open_editor",
         "edit_draft",
         "load_active",

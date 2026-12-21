@@ -68,6 +68,25 @@ bound. Earlier v2 builds only accepted F1–F12. Unfilled keys let lower layers
 show through. Layer brightness, opacity, blend and the final brightness cap
 use the same pipeline as other layers.
 
+### Dashboard reference frames
+
+For the unedited starter, each row below gives the number of lit keys in
+matrix order. The number row starts at 1 and ends at 0. The arrows fill
+↑, ←, ↓, →. Unlit positions preserve the lower layer.
+
+| CPU | RAM | Battery level | F keys | Number keys | Arrows |
+|---|---|---|---:|---:|---:|
+| 50% | 60% | 75% | 6 | 6 | 3 |
+| 100% | 0% | 25% | 12 | 0 | 1 |
+| 99.99% | 99.99% | 99.99% | 11 | 9 | 3 |
+| Warming | 100% | Unavailable | 0 | 10 | 0 |
+| 50% | Stale | 100% | 6 | 0 | 4 |
+
+For a separate one-key charging meter, charging lights the key in the high
+color. Both off and unknown leave the lower layer visible. Inspect
+`health` and `value_bp` to distinguish a ready zero from a missing reading.
+A level below 25% also fills no arrows. Use more keys for finer steps.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on

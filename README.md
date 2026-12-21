@@ -23,6 +23,8 @@ model, macOS/Linux packaging, background engine, configuration, and GUI plan.
 For native testing, [build the Studio package](studio/README.md#native-test-packages)
 or follow the [install, keyboard test and rollback guide](docs/studio-testing.md).
 The macOS DMG and Linux archive include a matching engine and companion.
+See the [Phase 7.6 test report](docs/studio-phase-7-testing.md) for measured
+performance, rollback results and remaining hardware checks.
 
 [Studio](studio/README.md) is the experimental visual editor for macOS and
 Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start

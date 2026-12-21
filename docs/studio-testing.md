@@ -68,6 +68,14 @@ prefix replaces any previous managed installation there. An alternate
 desktop entry. Keyboard access may require vendor udev rules. Run as the
 desktop user and leave system permissions unchanged during simulation.
 
+## First-use trial
+
+Give a tester the existing CPU setup and ask them to add RAM, simulate a
+low battery, save a copy, reopen it and explain which readings would reach
+the keyboard. Keep the procedure below out of sight until the trial ends.
+Record where the tester hesitates, needs help or mistakes preview for
+device output. Get explicit approval before any physical activation.
+
 ## Test the installed pair
 
 1. Open Studio. Confirm that the Engine tab is offline or shows the expected
@@ -101,14 +109,37 @@ desktop user and leave system permissions unchanged during simulation.
    Verify changing CPU load on F1–F12, RAM on 1–0, battery on the arrows
    and unaffected keys. On a laptop compare the indicator with the OS
    charging state, including when power is connected but charging has stopped.
-   Check a missing keyboard, retry, unplug and reconnect.
+   Check a missing keyboard, retry, unplug and reconnect. Sleep and wake
+   the computer. Confirm old values clear until fresh readings arrive.
    Quit Studio and verify the lighting continues. Reopen Studio and pause,
    or use `"$BIN/underglow" control pause`. Verify Wootility regains control.
    Stop testing if release fails. Record OS, CPU architecture, SDK versions,
    keyboard layout, firmware, brightness, steps and any preview differences.
-6. Compare idle CPU and frame timing at 30 and 60 fps over ten minutes with
-   the meter enabled and disabled. Keep the same background and brightness.
-   Record measurements separately for each supported machine.
+7. With lighting paused, select the original setup again. Verify the pilot
+   settings are intact. Leave lighting paused unless you intend to resume.
+
+## Record a test result
+
+Mark each item pass, fail or untested. Include observed and expected values
+and any recovery steps. Keep reports free of personal paths and credentials.
+
+| Check | Evidence to record |
+|---|---|
+| Build | Package checksum, OS, architecture, SDKs, keyboard, layout, firmware, brightness and fps |
+| Independent sources | CPU and RAM readings, battery present or absent, charging on, off and unknown |
+| Calibration | At 90% RAM, check two ranges of 0–100% and 80–100% read 90% and 50%. Simulate one while the other stays live. Bind two layers to one source, undo a deletion and clear simulations. |
+| Save and activation | Pilot and copy, restart, live readings after clearing simulations, explicit Resume |
+| Device | Preview match, close Studio, reconnect, sleep and wake, Pause releases control, pilot restored |
+| Performance | Ten minutes each of CPU alone and dashboard at 30 and 60 fps. Record frame intervals, missed frames, provider counts, memory change and preview latency. |
+| Recovery | Snapshot selected, matching earlier package, active setup and library after rollback |
+
+Compare RAM against the same counters as the engine. On Linux use
+`(MemTotal - MemAvailable) / MemTotal` in `/proc/meminfo`. On macOS use
+`vm_stat` anonymous minus purgeable plus wired and compressor pages, times
+page size, divided by `sysctl -n hw.memsize`. Allow for changes between
+samples. Compare battery level and charging with the OS power report.
+Repeat on a laptop and a machine without a battery. A VM cannot verify
+USB behavior or laptop power transitions.
 
 ## Stop, uninstall or roll back
 

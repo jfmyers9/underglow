@@ -15,20 +15,33 @@ use underglow::setup_library::SetupLibrary;
 use underglow::setup_sharing::{Format, ImportPreview, export_document};
 
 const FIXTURE: &str = include_str!("../examples/cpu-meter.json");
-const RAMP: [[u8; 3]; 12] = [
-    [45, 212, 191],
-    [81, 207, 167],
-    [118, 203, 144],
-    [157, 199, 120],
-    [194, 195, 96],
-    [231, 191, 73],
-    [249, 179, 65],
-    [248, 159, 71],
-    [248, 139, 77],
-    [247, 118, 84],
-    [246, 98, 90],
-    [246, 79, 97],
-];
+#[path = "fixtures/dashboard.rs"]
+mod dashboard;
+use dashboard::RAMP;
+
+#[test]
+fn dashboard_preserves_lower_layers_across_provider_changes() {
+    let mut runtime = CompiledSetup::compile(&dashboard::document()).unwrap();
+    for brightness in [128, 255] {
+        with_context(brightness, |ctx| {
+            runtime.validate_device(ctx.info).unwrap();
+            for case in dashboard::cases(brightness) {
+                runtime.set_metric_snapshot(case.snapshot);
+                assert_eq!(
+                    runtime.render(ctx, Duration::ZERO).as_bytes(),
+                    case.expected.as_bytes()
+                );
+                for ((id, metric), count) in dashboard::ROWS.into_iter().zip(case.counts) {
+                    let reading = runtime.meter_reading(id).unwrap();
+                    let sample = case.snapshot.get(metric).sample;
+                    assert_eq!(reading.health, sample.health());
+                    assert_eq!(reading.normalized_bp, sample.value_bp());
+                    assert_eq!(reading.lit_count, count);
+                }
+            }
+        });
+    }
+}
 
 fn cpu(sample: MetricSample) -> MetricSnapshot {
     MetricSnapshot::single(Metric::CpuUsage, sample)

@@ -759,7 +759,7 @@ fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
 }
 
 #[test]
-fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_samples() {
+fn studio_batches_live_dashboard_in_the_same_frame_without_persisting_samples() {
     use underglow::control::{self, Action};
     use underglow::setup::Metric::{BatteryCharging, BatteryLevel, CpuUsage, MemoryUsage};
     let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
@@ -794,7 +794,8 @@ fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_sampl
                 library_revision: info.library_revision,
             },
             mode: control::SaveMode::Create,
-            document: serde_json::from_str(include_str!("../examples/cpu-memory.json")).unwrap(),
+            document: serde_json::from_str(include_str!("../examples/system-dashboard.json"))
+                .unwrap(),
         },
     )
     .unwrap();
@@ -834,10 +835,25 @@ fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_sampl
         }
         let reply = control::request(&dir, Action::Preview).unwrap();
         assert_eq!(reply["generation"], info.generation);
-        if metrics.iter().any(|m| {
+        if [CpuUsage, MemoryUsage, BatteryLevel].iter().any(|m| {
             reply["samples"][json!(m).as_str().unwrap()]["sequence"] != batch.samples[m].sequence
         }) {
             continue;
+        }
+        let arrows = &reply["preview"]["meters"]["battery-arrows"];
+        assert_eq!(arrows["health"], json!(level.health));
+        assert_eq!(arrows["value_bp"], json!(level.value_bp));
+        let filled = usize::from(level.value_bp.unwrap_or(0)) / 2500;
+        assert_eq!(arrows["lit_count"], filled);
+        let pixels = reply["preview"]["rgb"].as_array().unwrap();
+        for (index, cell) in [4 * 21 + 15, 5 * 21 + 14, 5 * 21 + 15, 5 * 21 + 16]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                pixels[cell * 3..cell * 3 + 3].iter().any(|c| c != 0),
+                index < filled
+            );
         }
         for (metric, id, start, count) in [
             (CpuUsage, "cpu-row", 2, 12),

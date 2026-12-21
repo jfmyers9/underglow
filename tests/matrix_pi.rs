@@ -629,11 +629,11 @@ fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause
 }
 
 #[test]
-fn studio_live_cpu_and_ram_match_the_fake_keyboard_without_a_studio_client() {
+fn studio_live_dashboard_matches_the_fake_keyboard_without_a_studio_client() {
     let mut h = Harness::new();
     let doc: underglow::setup::SetupDocument =
-        serde_json::from_str(include_str!("../examples/cpu-memory.json")).unwrap();
-    let profile = h.dir.join("cpu-memory.toml");
+        serde_json::from_str(include_str!("../examples/system-dashboard.json")).unwrap();
+    let profile = h.dir.join("system-dashboard.toml");
     fs::write(
         &profile,
         toml::to_string(&std::collections::BTreeMap::from([("setup", doc)])).unwrap(),
@@ -642,14 +642,26 @@ fn studio_live_cpu_and_ram_match_the_fake_keyboard_without_a_studio_client() {
     h.start(profile.to_str().unwrap());
     assert!(h.log().is_empty());
     h.cli(&["control", "resume"]);
-    // The active renderer alone has to keep both workers running.
+    // The active renderer alone has to keep all three workers running.
     std::thread::sleep(Duration::from_millis(1500));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let result = h.cli(&["control", "preview"]);
         let samples = &result["samples"];
-        if samples["cpu.usage"]["health"] == "ready" && samples["memory.usage"]["health"] == "ready"
+        if samples["cpu.usage"]["health"] == "ready"
+            && samples["memory.usage"]["health"] == "ready"
+            && matches!(
+                samples["battery.level"]["health"].as_str(),
+                Some("ready" | "unavailable")
+            )
         {
+            let level = &samples["battery.level"];
+            let arrows = &result["preview"]["meters"]["battery-arrows"];
+            assert_eq!(arrows["health"], level["health"]);
+            assert_eq!(
+                arrows["lit_count"],
+                level["value_bp"].as_u64().unwrap_or(0) / 2500
+            );
             let expected: Vec<u8> =
                 serde_json::from_value(result["preview"]["rgb"].clone()).unwrap();
             h.wait_frame(0, |frame| frame == expected);

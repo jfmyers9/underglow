@@ -7,6 +7,7 @@
   "permissions": [
     "allow-engine-status",
     "allow-live-samples",
+    "allow-smoke-presented",
     "allow-open-editor",
     "allow-edit-draft",
     "allow-load-active",

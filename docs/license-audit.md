@@ -11,6 +11,12 @@ or the crate declares MPL-2.0. The frontend runtime dependencies are
 The npm lockfile, installed versions and notice texts are recorded separately
 from the Rust graphs. Development-only npm tools are excluded.
 
+The system providers use `sysinfo` for CPU and Linux memory. macOS memory
+uses `libc` and Mach host statistics. Battery monitoring uses the macOS
+`objc2-core-foundation` and `objc2-io-kit` bindings or Linux power supply
+sysfs. The OS supplies the Apple frameworks and the Linux kernel interface.
+The package smoke check verifies the target-specific provider inventory.
+
 See `studio-dependencies.json` under the app's Resources/notices or the Linux
 prefix's share/wooting-signals. It binds the three lockfiles, application
 executables, SDK inputs and collected notices by SHA-256. The manifest lists

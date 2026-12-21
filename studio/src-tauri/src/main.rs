@@ -1,6 +1,8 @@
 mod draft;
 mod operations;
 mod preview;
+mod smoke;
+use smoke::SmokeTest;
 
 use serde::Serialize;
 use underglow::control::{self, ControlError, Discovery};
@@ -87,7 +89,11 @@ async fn engine_status() -> Connection {
 
 // Only a bounded, typed list of metric IDs crosses into the engine.
 #[tauri::command]
-async fn live_samples(metrics: Vec<Metric>, legacy: bool) -> Result<control::SampleBatch, ()> {
+async fn live_samples(
+    smoke: tauri::State<'_, SmokeTest>,
+    metrics: Vec<Metric>,
+    legacy: bool,
+) -> Result<control::SampleBatch, ()> {
     control::requested_metrics(&metrics).map_err(|_| ())?;
     let start = std::time::Instant::now();
     let mut batch = tauri::async_runtime::spawn_blocking(move || {
@@ -106,10 +112,9 @@ async fn live_samples(metrics: Vec<Metric>, legacy: bool) -> Result<control::Sam
     .await
     .map_err(|_| ())??;
     batch.advance(start.elapsed());
+    smoke.sample(&mut batch)?;
     Ok(batch)
 }
-
-struct SmokeTest(bool);
 
 fn main() {
     let smoke = std::env::args_os()
@@ -123,13 +128,23 @@ fn main() {
         std::process::exit(2);
     }
     tauri::Builder::default()
-        .manage(SmokeTest(smoke))
+        .manage(if !smoke {
+            SmokeTest::Off
+        } else if std::env::args_os()
+            .nth(2)
+            .is_some_and(|arg| arg == "dashboard")
+        {
+            SmokeTest::Dashboard(Default::default())
+        } else {
+            SmokeTest::Live
+        })
         .manage(std::sync::Mutex::new(
             preview::Editor::new().expect("initialize editor"),
         ))
         .invoke_handler(tauri::generate_handler![
             engine_status,
             live_samples,
+            smoke::smoke_presented,
             preview::open_editor,
             preview::edit_draft,
             preview::load_active,

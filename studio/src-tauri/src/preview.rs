@@ -37,6 +37,8 @@ pub struct Start {
 
 #[derive(Serialize)]
 pub struct PreviewFrame {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    probe: bool,
     generation: String,
     sequence: String,
     rgb: Vec<[u8; 3]>,
@@ -204,6 +206,7 @@ impl Editor {
             })
             .collect();
         Ok(PreviewFrame {
+            probe: false,
             generation,
             sequence: self.sequence.to_string(),
             rgb,
@@ -349,7 +352,7 @@ pub fn preview_frame(
     brightness: u8,
     channel: Channel<PreviewFrame>,
 ) -> Result<(), String> {
-    let (frame, required, live) = {
+    let (mut frame, required, live) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
         let frame = editor.frame(generation, values, brightness)?;
         (
@@ -360,7 +363,18 @@ pub fn preview_frame(
     };
     // Require a real reading for every enabled meter in the smoke fixture.
     // CPU-only fixtures also exercise the fallback for older engines.
-    let complete = smoke.0
+    frame.probe = matches!(smoke.inner(), crate::SmokeTest::Dashboard(_))
+        && live
+        && frame.meters.len() == 4
+        && frame
+            .meters
+            .get("cpu-row")
+            .is_some_and(|m| m.normalized == Some(5000))
+        && frame
+            .meters
+            .get("ram-row")
+            .is_some_and(|m| m.normalized == Some(6000));
+    let complete = matches!(smoke.inner(), crate::SmokeTest::Live)
         && live
         && required != Default::default()
         && frame
@@ -380,6 +394,10 @@ pub fn preview_frame(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../../tests/fixtures/dashboard.rs"]
+mod dashboard;
 
 #[cfg(test)]
 mod tests {
@@ -438,6 +456,37 @@ mod tests {
                 255,
             )
             .unwrap()
+    }
+
+    #[test]
+    fn dashboard_host_matches_reference_pixels_with_a_visible_lower_layer() {
+        let mut editor = Editor::new().unwrap();
+        let doc = dashboard::document();
+        editor.install(compile(&doc, &editor.info).unwrap());
+        editor.draft.doc = doc;
+        for case in dashboard::cases(128) {
+            let value = |metric| case.snapshot.get(metric).sample.value_bp();
+            let frame = editor
+                .frame(
+                    editor.draft.view().generation,
+                    Values {
+                        cpu: value(Metric::CpuUsage),
+                        memory: value(Metric::MemoryUsage),
+                        level: value(Metric::BatteryLevel),
+                        charging: None,
+                    },
+                    128,
+                )
+                .unwrap();
+            for ((id, metric), count) in dashboard::ROWS.into_iter().zip(case.counts) {
+                assert_eq!(frame.meters[id].lit, count);
+                assert_eq!(frame.meters[id].normalized, value(metric));
+            }
+            for ((name, coord), rgb) in editor.keys.iter().zip(frame.rgb) {
+                let c = case.expected.get_coord(*coord);
+                assert_eq!(rgb, [c.red, c.green, c.blue], "{name}");
+            }
+        }
     }
 
     #[test]

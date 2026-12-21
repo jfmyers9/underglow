@@ -132,6 +132,10 @@ def notices(args, fixture):
             'Wooting RGB and Analog SDKs, MPL-2.0. See MPL-2.0.txt and the upstream sources.\n'
             f'https://github.com/WootingKb/wooting-rgb-sdk/tree/{rgb}\n'
             'https://github.com/WootingKb/wooting-analog-sdk/tree/v0.9.1')
+    providers = ('macOS uses libc for Mach memory statistics and objc2-core-foundation and '
+                 'objc2-io-kit for IOPowerSources. Apple frameworks are supplied by macOS.'
+                 if darwin else 'Linux uses sysinfo for physical memory and reads battery counters '
+                 'from /sys/class/power_supply. No additional battery service is bundled.')
     (directory / 'NOTICES.md').write_text(
         '# Underglow Studio — local testing only\n\nDo not distribute. Review pending.\n\n'
         'Application MIT terms are in APPLICATION-LICENSE.txt. This is an independent project.\n'
@@ -139,7 +143,8 @@ def notices(args, fixture):
         'combined target Cargo graphs including build dependencies. studio-dependencies.json lists '
         'crates without packaged notice text. See crate-sources.zip for their original archives '
         'and the MPL-2.0 crates. Native source correspondence, SDK internals, Rust runtimes '
-        'and license choices still require the distribution audit.\n\n' + sdks + '\n')
+        'and license choices still require the distribution audit.\n\n'
+        'CPU monitoring uses sysinfo. ' + providers + '\n\n' + sdks + '\n')
     report = {'schema_version': 1, 'status': 'local-test-only', 'fixture': fixture,
               'inputs': release.studio_inputs(args), 'frontend': frontend, 'rust': rust,
               'missing_crate_text': pending, 'files': {p.name: hashlib.sha256(p.read_bytes()).hexdigest()

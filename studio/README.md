@@ -220,10 +220,38 @@ dbus-run-session -- xvfb-run -a python3 packaging/smoke_studio.py target/studio-
 Both paths install locked npm dependencies in the checkout, embed the frontend,
 build the locked Rust packages, and collect notices. They leave the installed
 app and services alone. Run the smoke check only on trusted local artifacts.
-It opens a temporary copy, blocks both SDK paths, saves a meter while paused,
-restarts in simulation, waits for the real WebView to request a live meter
-frame, and restores the v1 backup. The separate CI job runs this with
-synthetic SDK fixtures and never publishes artifacts.
+The check blocks both SDK paths in a temporary home, saves CPU and RAM
+setups while paused and verifies both private migration snapshots. It opens
+the packaged WebView with live CPU and RAM, then reopens a dashboard with
+a charging indicator. It checks the real engine readings before cycling
+20 deterministic WebView frames through charging, off, missing status and
+no battery. Only the isolated `--smoke-test dashboard` host substitutes
+readings. No test value is sent to the engine. The reported timing runs
+from host receipt to a DOM check after two animation callbacks. Compare
+p95 to 250 ms and record the maximum separately.
+
+Add `--previous-bin /path/to/prior/bin` (on macOS use the prior app's
+`Contents/MacOS`) to open the v2 snapshot with a trusted previous engine.
+The check also restores v1 and reopens the preserved v3 dashboard.
+CI uses the candidate engine for all restores with synthetic SDKs and
+never publishes artifacts.
+
+For timing, build the release engine and run these from the repository root.
+
+```sh
+cargo build --release --locked --features gui --bins
+python3 scripts/studio_benchmark.py
+```
+
+This compiles the non-HID test SDK with a monotonic clock. Each isolated
+engine warms up for two seconds before a 600-second capture. The default is
+four consecutive runs. Use `--parallel` for simultaneous runs or `--seconds 5`
+for a quick check. Frame gaps are measured at the fake SDK. Missed slots
+are estimated by rounding each gap to whole frame periods and subtracting
+one. Provider sequence deltas count published polls during continuous
+demand. RSS is measured with `ps` in KiB. Record the platform, load and
+run mode alongside results. See the [test guide](../docs/studio-testing.md)
+for physical checks.
 
 The packages are private local tests. See [dependency review](../docs/license-audit.md)
 before any distribution. The existing companion release commands are unchanged.

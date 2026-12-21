@@ -1474,8 +1474,8 @@ impl Runtime {
         if let Some(active) = &mut self.active {
             match active.session.step(&mut *active.signal, interrupted) {
                 Ok(true) => {
-                    self.next_frame =
-                        Instant::now() + Duration::from_secs_f64(1.0 / f64::from(self.config.fps));
+                    let period = Duration::from_secs_f64(1.0 / f64::from(self.config.fps));
+                    self.next_frame = frame_deadline(self.next_frame, Instant::now(), period);
                     if self.healthy_since.elapsed() >= Duration::from_secs(30) {
                         self.retry_attempt = 0;
                     }
@@ -1492,6 +1492,13 @@ impl Runtime {
         }
     }
 }
+// Keep the requested cadence independent of render time and the control poll.
+// After a stall, skip missed frames instead of replaying them in a burst.
+fn frame_deadline(previous: Instant, now: Instant, period: Duration) -> Instant {
+    let next = previous + period;
+    if next > now { next } else { now + period }
+}
+
 struct SocketFile(PathBuf);
 impl Drop for SocketFile {
     fn drop(&mut self) {
@@ -1802,7 +1809,13 @@ pub fn run(
             runtime.next_preview = Instant::now() + Duration::from_millis(50);
         }
         runtime.advance(interrupted);
-        std::thread::sleep(Duration::from_millis(5));
+        let poll = Duration::from_millis(5);
+        let delay = if runtime.active.is_some() {
+            poll.min(runtime.next_frame.saturating_duration_since(Instant::now()))
+        } else {
+            poll
+        };
+        std::thread::sleep(delay);
     }
     // SIGTERM preserves enabled intent; an explicit pause/stop persists disabled.
     let released = runtime.release();
@@ -1917,10 +1930,50 @@ pub fn control(options: ControlOptions) -> ProgramResult {
 }
 
 #[cfg(test)]
+#[path = "../tests/fixtures/dashboard.rs"]
+mod dashboard;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use clap::Parser;
     use underglow::setup_edits::LayerEdit;
+
+    #[test]
+    fn studio_dashboard_control_preview_matches_reference_frames() {
+        let text = toml::to_string(&std::collections::BTreeMap::from([(
+            "setup",
+            dashboard::document(),
+        )]))
+        .unwrap();
+        let mut engine = runtime(text, PathBuf::from("/unused"));
+        for case in dashboard::cases(engine.config.brightness) {
+            let preview = engine.preview(case.snapshot).unwrap();
+            assert_eq!(preview["rgb"], serde_json::json!(case.expected.as_bytes()));
+            for ((id, metric), count) in dashboard::ROWS.into_iter().zip(case.counts) {
+                let meter = &preview["meters"][id];
+                let sample = case.snapshot.get(metric).sample;
+                assert_eq!(meter["health"], serde_json::json!(sample.health()));
+                assert_eq!(meter["normalized_bp"], serde_json::json!(sample.value_bp()));
+                assert_eq!(meter["lit_count"], count);
+            }
+        }
+        assert!(engine.active.is_none() && !engine.saved.enabled);
+    }
+
+    #[test]
+    fn frame_deadlines_absorb_render_time_and_skip_backlog() {
+        let start = Instant::now();
+        let period = Duration::from_millis(16);
+        assert_eq!(
+            frame_deadline(start, start + period / 3, period),
+            start + period
+        );
+        assert_eq!(
+            frame_deadline(start, start + period * 3, period),
+            start + period * 4
+        );
+    }
 
     #[test]
     fn library_switch_requires_pause_and_atomic_persistence_without_sdk_or_sources() {

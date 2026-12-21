@@ -152,6 +152,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
 }
 
 type Frame = {
+  probe?: boolean;
   generation: string; sequence: string; rgb: RGB[];
   meters: Record<string, { lit: number; normalized: number | null; active: boolean }>;
 };
@@ -226,5 +227,19 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   // Retain the last delivered pixels during a drag. The source identity
   // changes on document edits, engine changes and Live/Simulate switches.
   const frame = last?.source === source ? last.frame : undefined;
+  useEffect(() => {
+    if (!frame?.probe) return;
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => {
+        const caps = document.querySelectorAll<HTMLElement>(".cap.lit[data-key]");
+        void invoke("smoke_presented", {
+          keys: Array.from(caps, cap => cap.dataset.key),
+          charging: frame.meters.indicator.normalized,
+          level: frame.meters["battery-arrows"].normalized,
+        });
+      });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [frame]);
   return { frame, failed };
 }
