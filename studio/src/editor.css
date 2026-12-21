@@ -102,12 +102,7 @@ main.editing { margin: 0; width: 100% }
 dialog { width:min(460px,92vw); padding:22px; background:#1c1c24; color:var(--ink); border:1px solid #494556; border-radius:16px; box-shadow:0 20px 70px #0009 }
 dialog::backdrop { background:#07070caa; backdrop-filter:blur(4px) }
 dialog .line h2 { font-size:21px; margin:0; color:var(--ink) }
-dialog .line:first-child { margin-bottom:18px }
-.source { background:radial-gradient(ellipse at top right,#3e3159,transparent 64%),#25242f; padding:19px; border:1px solid #484057; border-radius:11px; margin-bottom:14px }
-.source .line { margin:5px 0 }
-.source output { font-size:19px }
-.source p + p { margin:11px 0 }
-.source button { width:100% }
+dialog > .line:first-child { margin-bottom:18px }
 .reuse { padding:12px 0; border-bottom:1px solid var(--line) }
 .reuse div { flex:1; overflow-wrap:anywhere; color:var(--ink) }
 .actions { justify-content:end; margin-top:20px }
@@ -169,4 +164,55 @@ dialog .line:first-child { margin-bottom:18px }
   .toolbar { gap:5px; padding-inline:12px }
   .editor .toolbar input { width:138px }
   .toolbar .badge { display:none }
+}
+
+.preview-banner { display:flex; justify-content:center; align-items:center; gap:18px; padding:6px 14px; font-size:12px; background:#382e23; color:#ffcf90 }
+.editor .preview-banner button { color:#ffe2b6; text-decoration:underline; white-space:nowrap }
+.monitor[data-simulated=true] { border-color:#836242 }
+.monitor .line > div:first-child { min-width:0; overflow-wrap:anywhere }
+.monitor .modes { flex:none }
+.monitor[data-simulated=true] .measure p, .editor .signal-row[data-simulated=true] :is(svg,small), .editor .shared { color:#ffc991 }
+.measure > p { flex:1; text-align:right }
+.editor dialog:has(.sources) { width:min(790px,94vw); padding:0; overflow:hidden; max-height:92vh }
+dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--line); margin-bottom:0 }
+.sources { display:grid; grid-template-columns:minmax(225px,36%) minmax(0,1fr); height:min(612px,calc(92vh - 64px)) }
+.sources > div { overflow:auto; scrollbar-width:thin; padding:20px }
+.source-list { border-right:1px solid var(--line); background:#18181f }
+.source-list .label { margin:0 0 10px 5px }
+.source-list button + .label { margin-top:22px }
+.editor .source-list button { width:100%; background:transparent; justify-content:space-between; border:1px solid transparent; padding:9px 10px; text-align:left; margin-bottom:3px; font-weight:550; line-height:1.3 }
+.editor .source-list button[aria-pressed=true] { background:#342d49; border-color:#6e5c97; color:#e6dcff }
+.editor .source-list .restore { color:var(--accent); font-size:12px }
+.source-list output { color:#78e4c4; font-size:14px }
+.source-list em { font-size:11px; font-style:normal; background:#45372d; color:#ffd09d; padding:3px 5px; border-radius:5px }
+.sources .source-detail { display:flex; flex-direction:column; gap:10px; padding:18px 24px }
+.source-detail > * { flex:none }
+.source-detail .line h2 { font-size:18px }
+.source-detail label { display:block; color:#ceccda; font-size:12px }
+.source-detail :is(label > input,select) { margin-top:5px }
+.source-detail .monitor { margin:0; padding:12px 14px; background:#17171f }
+.source-detail .measure { margin-bottom:0; min-height:50px; gap:10px }
+.source-detail .measure output { font-size:23px }
+.source-detail .history { height:48px }
+.matches, .shared { padding:9px 12px; background:#2a2736; border-radius:8px }
+.matches button { display:inline-flex; margin:6px 6px 0 0; font-size:12px; color:#dacbff }
+.meter-target { border-top:1px solid var(--line); margin-top:5px; padding-top:12px }
+.meter-target .actions { margin:12px 0 4px }
+.meter-target p { text-align:right }
+.meter-target .shared { margin-top:8px; text-align:left }
+.source-reading { padding:14px 16px; margin:6px 0; border-radius:9px; border:1px solid #363945; background:#17171e }
+.source-reading output { font-size:21px; color:#78e4c4 }
+.source-reading > div:last-child { height:5px; margin-top:9px; background:#32323c; border-radius:4px }
+.source-reading i { display:block; height:100%; background:linear-gradient(90deg,#387daf,#62e5c0); border-radius:4px }
+@media (max-width:710px), (max-height:735px) {
+  .sources { grid-template-columns:34% minmax(0,1fr) }
+  .sources > .source-list { padding:12px 8px }
+  .source-list button { flex-wrap:wrap; gap:3px }
+  .editor .source-list button { padding:6px }
+  .sources .source-detail { padding:12px 15px; gap:8px }
+  .source-reading { display:none }
+  .source-detail .measure { flex-wrap:wrap }
+  .source-detail .measure > div:first-child { min-width:105px }
+  .source-detail .simulation { min-width:140px }
+  .meter-target { padding-top:8px }
 }

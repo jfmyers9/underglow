@@ -2,7 +2,7 @@
 use crate::draft::{self, Draft, Edit, Origin, View};
 use crate::operations;
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use underglow::device::DeviceInfo;
@@ -16,6 +16,7 @@ use underglow::setup::{Metric, SetupDocument};
 
 pub struct Editor {
     draft: Draft,
+    operation: Weak<()>,
     runtime: CompiledSetup,
     info: DeviceInfo,
     layout: KeyboardLayout,
@@ -72,6 +73,7 @@ impl Editor {
         Ok(Self {
             runtime: compile(&draft.doc, &info)?,
             draft,
+            operation: Weak::new(),
             info,
             layout,
             keys,
@@ -82,8 +84,30 @@ impl Editor {
         })
     }
 
+    fn check_edit(&self, generation: &str) -> Result<(), String> {
+        self.draft.check(generation)?;
+        if self.operation.upgrade().is_some() {
+            return Err("Wait for the current engine request to finish.".into());
+        }
+        Ok(())
+    }
+
+    // Reserve mutations across async engine I/O, without locking out frames.
+    // Dropping the token releases the reservation on every error path.
+    fn reserve(&mut self, generation: &str) -> Result<Arc<()>, String> {
+        self.check_edit(generation)?;
+        let token = Arc::new(());
+        self.operation = Arc::downgrade(&token);
+        Ok(token)
+    }
+
+    fn sync_preview(&mut self) {
+        self.runtime.set_preview_samples(|id| self.draft.sample(id));
+    }
+
     fn install(&mut self, runtime: CompiledSetup) {
         self.runtime = runtime;
+        self.sync_preview();
         self.start = Instant::now();
         self.previous = Duration::ZERO;
         self.tick = 0;
@@ -95,7 +119,11 @@ impl Editor {
         edit: Edit,
         group: Option<String>,
     ) -> Result<View, String> {
-        self.draft.check(generation)?;
+        self.check_edit(generation)?;
+        if self.draft.preview_edit(&edit)? {
+            self.sync_preview();
+            return Ok(self.draft.view());
+        }
         let next = self.draft.candidate(&edit)?;
         if next != self.draft.doc || matches!(edit, Edit::Undo | Edit::Discard) {
             let runtime = compile(&next, &self.info)?;
@@ -198,9 +226,13 @@ pub async fn load_active(
     generation: String,
     selected: Option<(Origin, String)>,
 ) -> Result<View, String> {
+    let _reservation = editor
+        .lock()
+        .map_err(|_| "Editor unavailable.")?
+        .reserve(&generation)?;
     let (origin, doc) =
         operations::background(move || draft::load(&operations::dir()?, selected)).await?;
-    acknowledge(editor, generation, origin, doc)
+    acknowledge(editor, generation, origin, doc, false)
 }
 
 fn acknowledge(
@@ -208,11 +240,16 @@ fn acknowledge(
     generation: String,
     origin: Origin,
     doc: SetupDocument,
+    saved: bool,
 ) -> Result<View, String> {
     let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
     editor.draft.check(&generation)?;
     let runtime = compile(&doc, &editor.info)?;
-    editor.draft.replace(origin, doc);
+    if saved {
+        editor.draft.saved(origin, doc);
+    } else {
+        editor.draft.replace(origin, doc);
+    }
     editor.install(runtime);
     Ok(editor.draft.view())
 }
@@ -225,16 +262,18 @@ pub async fn save_setup(
     copy: Option<String>,
     pause: bool,
 ) -> Result<View, String> {
-    let (mode, doc) = {
-        let editor = editor.lock().map_err(|_| "Editor unavailable.")?;
-        editor.draft.check(&generation)?;
-        editor.draft.prepare_save(&expected, copy)?
+    let (_reservation, (mode, doc)) = {
+        let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+        (
+            editor.reserve(&generation)?,
+            editor.draft.prepare_save(&expected, copy)?,
+        )
     };
     let (origin, doc) = operations::background(move || {
         operations::save(&operations::dir()?, expected, mode, doc, pause)
     })
     .await?;
-    acknowledge(editor, generation, origin, doc)
+    acknowledge(editor, generation, origin, doc, true)
 }
 
 #[tauri::command]
@@ -243,12 +282,15 @@ pub async fn resume_lighting(
     generation: String,
     expected: Origin,
 ) -> Result<(), String> {
-    let expected = {
-        let editor = editor.lock().map_err(|_| "Editor unavailable.")?;
-        editor.draft.check(&generation)?;
-        editor.draft.resume_base(&expected)?
+    let (reservation, expected) = {
+        let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
+        (
+            editor.reserve(&generation)?,
+            editor.draft.resume_base(&expected)?,
+        )
     };
     operations::background(move || {
+        let _reservation = reservation;
         operations::lighting(
             &operations::dir()?,
             underglow::control::Action::StudioResume { expected },
@@ -300,14 +342,19 @@ pub fn preview_frame(
     brightness: u8,
     channel: Channel<PreviewFrame>,
 ) -> Result<(), String> {
-    let (frame, required) = {
+    let (frame, required, live) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
         let frame = editor.frame(generation, values.cpu, values.memory, brightness)?;
-        (frame, editor.runtime.requirements().metrics)
+        (
+            frame,
+            editor.runtime.requirements().metrics,
+            editor.draft.live(),
+        )
     };
     // Require a real reading for every enabled meter in the smoke fixture.
     // CPU-only fixtures also exercise the fallback for older engines.
     let complete = smoke.0
+        && live
         && required != Default::default()
         && frame
             .meters
@@ -327,7 +374,27 @@ pub fn preview_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draft::Change;
+    use crate::draft::{Change, Destination};
+
+    fn create(metric: Metric) -> Edit {
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/system-dashboard.json")).unwrap();
+        let signal = doc.signals.iter().find(|s| s.metric == metric).unwrap();
+        let layer = doc.layers.iter().find(|layer| {
+            matches!(&layer.renderer, underglow::setup::Renderer::GradientMeter { signal_id, .. }
+                if signal_id == &signal.id)
+        }).unwrap();
+        let underglow::setup::Target::Selection { keys, .. } = &layer.target else {
+            panic!()
+        };
+        Edit::CreateSignal {
+            metric,
+            name: signal.name.clone(),
+            min_bp: 0,
+            max_bp: 10000,
+            destination: Destination::Meter { keys: keys.clone() },
+        }
+    }
 
     fn apply(editor: &mut Editor, edit: Edit) {
         editor
@@ -340,6 +407,199 @@ mod tests {
             id: "meter-1".into(),
             change,
         }
+    }
+
+    fn simulate(id: &str, value_bp: Option<u16>) -> Edit {
+        Edit::Simulate {
+            id: id.into(),
+            value_bp,
+        }
+    }
+
+    fn render(editor: &mut Editor, ram: Option<u16>) -> PreviewFrame {
+        editor
+            .frame(editor.draft.view().generation, Some(5000), ram, 255)
+            .unwrap()
+    }
+
+    #[test]
+    fn raw_overrides_are_per_signal_before_scaling_and_shared_by_linked_layers() {
+        let mut editor = Editor::new().unwrap();
+        apply(&mut editor, create(Metric::MemoryUsage));
+        apply(
+            &mut editor,
+            Edit::CreateSignal {
+                metric: Metric::MemoryUsage,
+                name: "High RAM".into(),
+                min_bp: 8000,
+                max_bp: 10000,
+                destination: Destination::Meter {
+                    keys: (1..=12).map(|i| format!("F{i}")).collect(),
+                },
+            },
+        );
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: "signal-2".into(),
+                keys: vec!["W".into(), "A".into(), "S".into(), "D".into()],
+            },
+        );
+        let frame = render(&mut editor, Some(9000));
+        assert_eq!(frame.meters["meter-1"].normalized, Some(9000));
+        assert_eq!(frame.meters["meter-2"].normalized, Some(5000));
+        assert_eq!(frame.meters["meter-3"].lit, 2);
+        apply(&mut editor, simulate("signal-2", Some(9500)));
+        assert!(editor.frame(frame.generation, None, None, 255).is_err());
+        let frame = render(&mut editor, Some(7000));
+        assert_eq!(frame.meters["meter-1"].lit, 7);
+        assert_eq!(frame.meters["meter-2"].lit, 9);
+        assert_eq!(frame.meters["meter-3"].lit, 3);
+        let lit = |key: &str| {
+            frame.rgb[editor
+                .keys
+                .iter()
+                .position(|(name, _)| name == key)
+                .unwrap()]
+                != [0; 3]
+        };
+        assert!(lit("7") && !lit("8") && lit("F9") && !lit("F10") && lit("S") && !lit("D"));
+        apply(&mut editor, simulate("signal-1", Some(0)));
+        apply(&mut editor, simulate("signal-2", None));
+        let frame = render(&mut editor, None);
+        assert_eq!(frame.meters["meter-1"].normalized, Some(0));
+        assert!(!frame.meters["meter-2"].active);
+        apply(&mut editor, Edit::AllLive);
+        assert_eq!(render(&mut editor, Some(9000)).meters["meter-1"].lit, 9);
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.layers.len(), 2);
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc.signals.len(), 1);
+    }
+
+    #[test]
+    fn charging_is_discrete_and_invalidated_when_a_binding_changes_metric() {
+        let mut editor = Editor::new().unwrap();
+        apply(&mut editor, create(Metric::BatteryLevel));
+        apply(
+            &mut editor,
+            Edit::CreateSignal {
+                name: "Charging".into(),
+                metric: Metric::BatteryCharging,
+                min_bp: 0,
+                max_bp: 10000,
+                destination: Destination::Standalone,
+            },
+        );
+        assert_eq!(editor.draft.doc.layers.len(), 1);
+        for edit in [
+            simulate("missing", Some(0)),
+            simulate("signal-1", Some(10001)),
+            simulate("signal-2", Some(1)),
+        ] {
+            assert!(editor.edit("2", edit, None).is_err());
+        }
+        apply(&mut editor, simulate("signal-1", Some(2499)));
+        apply(
+            &mut editor,
+            Edit::Add {
+                signal: "signal-2".into(),
+                keys: vec!["Space".into()],
+            },
+        );
+        for (input, lit) in [(Some(0), 0), (Some(10000), 1), (None, 0)] {
+            apply(&mut editor, simulate("signal-2", input));
+            let frame = render(&mut editor, None);
+            assert_eq!(frame.meters["meter-2"].normalized, input);
+            assert_eq!(frame.meters["meter-2"].lit, lit);
+            assert_eq!(frame.meters["meter-1"].normalized, Some(2499));
+            assert_eq!(frame.meters["meter-1"].lit, 0);
+        }
+        apply(
+            &mut editor,
+            Edit::Signal {
+                id: "signal-1".into(),
+                metric: Metric::CpuUsage,
+                name: "CPU".into(),
+                min_bp: 0,
+                max_bp: 10000,
+            },
+        );
+        assert!(editor.draft.live());
+        apply(&mut editor, simulate("signal-1", Some(10000)));
+        apply(&mut editor, Edit::Undo);
+        assert!(editor.draft.live());
+        apply(&mut editor, Edit::Undo);
+        apply(&mut editor, simulate("signal-2", Some(10000)));
+        apply(
+            &mut editor,
+            Edit::DeleteSignal {
+                id: "signal-2".into(),
+            },
+        );
+        apply(&mut editor, Edit::Undo);
+        assert!(editor.draft.live());
+        assert_eq!(editor.draft.doc.signals.len(), 2);
+    }
+
+    #[test]
+    fn saves_keep_private_preview_but_resume_requires_live_and_exclusive_access() {
+        let mut editor = Editor::new().unwrap();
+        apply(&mut editor, create(Metric::CpuUsage));
+        apply(
+            &mut editor,
+            Edit::CreateSignal {
+                name: "RAM".into(),
+                metric: Metric::MemoryUsage,
+                min_bp: 0,
+                max_bp: 10000,
+                destination: Destination::Bind {
+                    layer: "meter-1".into(),
+                },
+            },
+        );
+        assert_eq!(render(&mut editor, Some(2500)).meters["meter-1"].lit, 3);
+        apply(&mut editor, simulate("signal-2", Some(7654)));
+        apply(&mut editor, meter(Change::Brightness { brightness: 100 }));
+        assert_eq!(render(&mut editor, None).meters["meter-1"].lit, 9);
+        let origin: Origin = serde_json::from_value(serde_json::json!({
+            "generation":"test","id":"original","revision":"0","library_revision":"1"
+        }))
+        .unwrap();
+        let (_, doc) = editor
+            .draft
+            .prepare_save(&origin, Some("Copy".into()))
+            .unwrap();
+        assert!(
+            !serde_json::to_string(&doc.signals)
+                .unwrap()
+                .contains("7654")
+        );
+        let saved: Origin = serde_json::from_value(serde_json::json!({
+            "generation":"test","id":doc.id,"revision":"0","library_revision":"2"
+        }))
+        .unwrap();
+        editor.draft.saved(saved.clone(), doc.clone());
+        let view = serde_json::to_value(editor.draft.view()).unwrap();
+        assert_eq!(view["dirty"], false);
+        assert_eq!(view["overrides"]["signal-2"], 7654);
+        assert!(editor.draft.resume_base(&saved).is_err());
+        apply(&mut editor, Edit::AllLive);
+        assert!(editor.draft.resume_base(&saved).is_ok());
+        let generation = editor.draft.view().generation;
+        let reservation = editor.reserve(&generation).unwrap();
+        assert!(
+            editor
+                .edit(&generation, simulate("signal-2", Some(0)), None)
+                .is_err()
+        );
+        assert!(editor.edit(&generation, Edit::New, None).is_err());
+        assert!(editor.reserve(&generation).is_err());
+        drop(reservation);
+        apply(&mut editor, simulate("signal-1", Some(0)));
+        assert!(editor.draft.resume_base(&saved).is_err());
+        editor.draft.replace(saved, doc);
+        assert!(editor.draft.live());
     }
 
     #[test]
@@ -359,13 +619,7 @@ mod tests {
         assert_eq!(frame.meters["cpu-row"].lit, 6);
         assert_eq!(frame.meters["ram-row"].normalized, None);
         assert_eq!(frame.meters["battery-arrows"].normalized, None);
-        apply(
-            &mut editor,
-            Edit::Add {
-                signal: None,
-                metric: None,
-            },
-        );
+        apply(&mut editor, create(Metric::CpuUsage));
         let (_, copy) = editor
             .draft
             .prepare_save(&origin, Some("Copy".into()))
@@ -395,22 +649,10 @@ mod tests {
     }
 
     #[test]
-    fn adding_ram_uses_number_row_and_keeps_simulated_cpu_separate() {
+    fn adding_ram_uses_number_row_and_keeps_live_cpu_separate() {
         let mut editor = Editor::new().unwrap();
-        apply(
-            &mut editor,
-            Edit::Add {
-                signal: None,
-                metric: None,
-            },
-        );
-        apply(
-            &mut editor,
-            Edit::Add {
-                signal: None,
-                metric: Some(Metric::MemoryUsage),
-            },
-        );
+        apply(&mut editor, create(Metric::CpuUsage));
+        apply(&mut editor, create(Metric::MemoryUsage));
         assert_eq!(editor.draft.doc.schema_version, 3);
         let frame = editor
             .frame("2".into(), Some(2500), Some(6000), 255)
@@ -432,13 +674,7 @@ mod tests {
     fn blank_to_custom_meter_renders_the_host_layout_and_undoes_whole_edits() {
         let mut editor = Editor::new().unwrap();
         let blank = editor.draft.doc.clone();
-        apply(
-            &mut editor,
-            Edit::Add {
-                signal: None,
-                metric: None,
-            },
-        );
+        apply(&mut editor, create(Metric::CpuUsage));
         let original = editor.draft.doc.clone();
         assert_eq!(original.signals.len(), 1);
         assert_eq!(original.layers.len(), 1);
@@ -486,22 +722,17 @@ mod tests {
     #[test]
     fn shared_signals_remain_linked_and_rejected_edits_preserve_the_frame_and_history() {
         let mut editor = Editor::new().unwrap();
-        apply(
-            &mut editor,
-            Edit::Add {
-                signal: None,
-                metric: None,
-            },
-        );
+        apply(&mut editor, create(Metric::CpuUsage));
         let id = editor.draft.doc.signals[0].id.clone();
         apply(
             &mut editor,
             Edit::Add {
-                signal: Some(id.clone()),
-                metric: None,
+                signal: id.clone(),
+                keys: (1..=12).map(|i| format!("F{i}")).collect(),
             },
         );
         let update = |max_bp| Edit::Signal {
+            metric: Metric::CpuUsage,
             id: id.clone(),
             name: "High CPU".into(),
             min_bp: 2500,

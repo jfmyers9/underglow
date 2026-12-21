@@ -73,19 +73,22 @@ desktop user and leave system permissions unchanged during simulation.
 1. Open Studio. Confirm that the Engine tab is offline or shows the expected
    engine. **Start engine** starts the sibling binary paused. An incompatible
    engine must be stopped first. The companion is `"$BIN/underglow-gui"`.
-2. Create a new setup, add **System → CPU usage**, and target F1 through
+2. Create a new setup, choose **Sources → CPU usage → Add meter**, and target F1 through
    F12. In Simulate, check 0%, 25%, 50%, 75%, 99.99% and 100% light
    0, 3, 6, 9, 11 and 12 keys. Check keyboard navigation and resize the window.
-   Choose **Sources → Add RAM meter**. Check that the number row follows
-   physical RAM usage while you simulate CPU. Compare both readings in Live
-   mode with `"$BIN/underglow" control studio-samples cpu.usage memory.usage`.
-3. **Save setup**, reopen from **Library**, then restart Studio. Confirm the
-   same name, gradient, signal range and targets. Check **Live** against
-   `"$BIN/underglow" control preview`. Saving leaves lighting paused.
+   Return CPU to Live. Choose **Sources → RAM usage → Add meter**. Simulate
+   RAM at 75%. Check that seven number keys fill while F1–F12 follow CPU.
+   Compare the live values in Sources with
+   `"$BIN/underglow" control studio-samples cpu.usage memory.usage`.
+3. Choose **Save setup → Save as a new copy** while RAM is simulated.
+   Check that the simulation badge remains visible, lighting stays paused
+   and Resume is blocked. Open the copy in **Library**. Confirm both rows
+   are live and the name, gradients, ranges and targets survived. Check
+   `"$BIN/underglow" control preview` and restart Studio to verify persistence.
 4. While paused, edit a draft and restart the engine. Check that the draft
    survives, a stale save is blocked and you can load active or save a copy.
    Check the companion can read the meter without dropping it.
-5. Only with explicit hardware opt-in, choose **Live → Resume lighting**.
+5. Only with explicit hardware opt-in, clear all simulations and choose **Resume lighting**.
    Verify changing CPU load on F1–F12, RAM on 1–0, both gradients and
    unaffected keys. Check a missing keyboard, retry, unplug and reconnect.
    Quit Studio and verify the lighting continues. Reopen Studio and pause,

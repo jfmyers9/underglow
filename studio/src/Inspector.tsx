@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { labels, metrics, range } from "./signals";
 import { hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
 
 export function Field({ name, value, commit }: { name: string; value: string; commit: (value: string) => void }) {
@@ -14,32 +15,57 @@ export function Field({ name, value, commit }: { name: string; value: string; co
     }}/>;
 }
 
-function Range({ signal, save }: { signal: Signal; save: (min_bp: number, max_bp: number) => void }) {
-  const initial = [signal.min_bp / 100, signal.max_bp / 100].map(String);
-  const [fields, setFields] = useState(initial);
-  const [min, max] = fields.map(v => Math.round(Number(v) * 100));
-  const valid = fields.every(v => /^([0-9]+(\.[0-9]{0,2})?|\.[0-9]{1,2})$/.test(v)) && min < max && max <= 10000;
-  const changed = min !== signal.min_bp || max !== signal.max_bp;
+export function RangeFields({ fields, update, initial, save }: {
+  fields: string[]; update: (fields: string[]) => void; initial: string[]; save?: () => void;
+}) {
+  const valid = !!range(fields);
   return <div className="range-edit">
     <div className="pair" onBlur={event => {
-      if (event.currentTarget.contains(event.relatedTarget)) return;
-      if (valid && changed) save(min, max);
+      if (!event.currentTarget.contains(event.relatedTarget)) save?.();
     }}>
       {["Minimum", "Maximum"].map((label, i) => <label key={i}>{label}
         <span className="suffix">
           <input inputMode="decimal" value={fields[i]} aria-label={label + " percentage"} aria-invalid={!valid}
-            onChange={e => setFields(i === 0 ? [e.target.value, fields[1]] : [fields[0], e.target.value])}
+            onChange={e => update(i === 0 ? [e.target.value, fields[1]] : [fields[0], e.target.value])}
             onKeyDown={e => {
-              if (e.key === "Escape") setFields(initial);
+              if (e.key === "Escape") update(initial);
               if (e.key === "Enter") e.currentTarget.blur();
             }}/>
           <span>%</span>
         </span></label>)}
     </div>
     {!valid && <p className="invalid" role="alert">Use 0–100% with up to two decimals. Minimum must be lower than maximum.
-      <button onClick={() => setFields(initial)}>Reset range</button></p>}
+      <button onClick={() => update(initial)}>Reset range</button></p>}
   </div>;
 }
+
+export function SignalFields({ draft, signal, edit, pickMetric, onValidity }: {
+  draft: Draft; signal: Signal; edit: (edit: Edit) => void; pickMetric?: boolean; onValidity?: (valid: boolean) => void;
+}) {
+  const initial = [signal.min_bp / 100, signal.max_bp / 100].map(String);
+  const [fields, setFields] = useState(initial);
+  const linked = draft.layers.filter(l => l.meter?.signal === signal.id);
+  const update = (changes: Partial<Omit<Signal, "id">>) => edit({ kind: "signal", id: signal.id, changes });
+  return <>
+    {linked.length > 1 && <p className="shared">Changes affect {linked.length} layers · {linked.map(l => l.name).join(", ")}</p>}
+    {pickMetric && <label>System reading<select value={signal.metric} onChange={e => {
+      const metric = e.currentTarget.value as Signal["metric"];
+      onValidity?.(true);
+      update(metric === "battery.charging" ? {metric, min_bp:0, max_bp:10000} : {metric});
+    }}>{metrics.map(m => <option key={m} value={m}>{labels[m]}</option>)}</select></label>}
+    <label>Signal name<Field name="Signal name" value={signal.name} commit={name => update({ name })}/></label>
+    {signal.metric === "battery.charging" ? <p>Charging has a fixed on/off range.</p> :
+      <RangeFields fields={fields} update={next => {
+        setFields(next);
+        onValidity?.(!!range(next));
+      }} initial={initial} save={() => {
+        const values = range(fields);
+        if (values && (values.min_bp !== signal.min_bp || values.max_bp !== signal.max_bp)) update(values);
+      }}/>}
+  </>;
+}
+
+export const fieldKey = (s: Signal) => [s.id, s.metric, s.min_bp, s.max_bp].join(":");
 
 const palettes: Record<string, Stops> = {
   "Traffic": [[45,212,191],[250,189,62],[246,79,97]],
@@ -80,16 +106,12 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
 }
 
 export function Inspector({ draft, layer, edit, sources }: {
-  draft: Draft; layer: Layer; edit: (edit: Edit, group?: string) => void; sources: () => void;
+  draft: Draft; layer: Layer; edit: (edit: Edit, group?: string) => void; sources: (newSignal: boolean) => void;
 }) {
   const gesture = useRef<string | undefined>(undefined);
   const meter = layer.meter!;
   const signal = draft.signals.find(s => s.id === meter.signal)!;
-  const uses = draft.layers.filter(l => l.meter?.signal === signal.id).length;
   function change(change: Change, group?: string) { edit({ kind: "meter", id: layer.id, change }, group); }
-  function updateSignal(values: Partial<Signal>) {
-    edit({ kind: "signal", id: signal.id, name: signal.name, min_bp: signal.min_bp, max_bp: signal.max_bp, ...values });
-  }
   return <aside className="inspector">
     <div className="block">
       <div className="line"><b>Gradient meter</b>
@@ -99,16 +121,13 @@ export function Inspector({ draft, layer, edit, sources }: {
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
     <div className="block">
-      <div className="line"><b>Signal</b><button className="link" onClick={sources}>Sources</button></div>
+      <div className="line"><b>Signal</b><button className="link" onClick={() => sources(false)}>Sources</button></div>
       <select aria-label="Linked signal" value={signal.id}
-        onChange={e => change({ kind:"bind", signal: e.currentTarget.value })}>
-        {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        onChange={e => e.currentTarget.value ? change({ kind:"bind", signal: e.currentTarget.value }) : sources(true)}>
+        {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}{s.name !== labels[s.metric] && " · " + labels[s.metric]}</option>)}
+        <option value="">＋ New signal…</option>
       </select>
-      <label>Signal name<Field name="Signal name" value={signal.name} commit={name => updateSignal({ name })}/></label>
-      {signal.metric === "battery.charging" ? <p>Charging is an on/off signal with a fixed range.</p> :
-        <Range key={[signal.id,signal.min_bp,signal.max_bp].join(":")} signal={signal}
-          save={(min_bp,max_bp) => updateSignal({ min_bp,max_bp })}/>}
-      {uses > 1 && <p>Signal edits affect all {uses} linked layers.</p>}
+      <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>
     </div>
     <div className="block">
       <Gradient colors={meter.colors} apply={(colors, group) => change({ kind:"colors", colors }, group)}/>

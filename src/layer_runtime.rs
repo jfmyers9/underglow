@@ -9,7 +9,7 @@ use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
 use crate::layout::{MatrixCoord, Zone};
-use crate::meter::{MeterReading, MetricSet, MetricSnapshot};
+use crate::meter::{MeterReading, MetricSample, MetricSet, MetricSnapshot};
 use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
@@ -35,6 +35,7 @@ struct CompiledLayer {
     transition: FrameTransition,
     definition: Layer,
     signal: Option<crate::setup::SignalDefinition>,
+    preview_sample: Option<MetricSample>,
     coordinates: Vec<MatrixCoord>,
     zones: Vec<Zone>,
     simulation: Simulation,
@@ -245,6 +246,7 @@ impl CompiledSetup {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
                 signal,
+                preview_sample: None,
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -273,6 +275,14 @@ impl CompiledSetup {
     /// omitted metrics cannot keep a previous value.
     pub fn set_metric_snapshot(&mut self, metrics: MetricSnapshot) {
         self.metrics = metrics;
+    }
+
+    /// Replace private preview inputs by signal ID. All linked meters see the
+    /// same raw value, while other signals keep using the provider snapshot.
+    pub fn set_preview_samples(&mut self, mut lookup: impl FnMut(&str) -> Option<MetricSample>) {
+        for layer in &mut self.layers {
+            layer.preview_sample = layer.signal.as_ref().and_then(|signal| lookup(&signal.id));
+        }
     }
 
     pub fn meter_reading(&self, layer_id: &str) -> Option<MeterReading<'_>> {
@@ -672,15 +682,24 @@ impl CompiledSetup {
 }
 
 impl CompiledLayer {
+    fn sample(&self, metrics: &MetricSnapshot, metric: crate::setup::Metric) -> MetricSample {
+        self.preview_sample
+            .unwrap_or_else(|| metrics.get(metric).sample)
+    }
+
     fn has_sample(&self, metrics: &MetricSnapshot) -> bool {
         self.signal
             .as_ref()
-            .is_none_or(|signal| metrics.get(signal.metric).sample.is_ready())
+            .is_none_or(|signal| self.sample(metrics, signal.metric).is_ready())
     }
 
     fn meter(&self, metrics: &MetricSnapshot) -> Option<MeterReading<'_>> {
         self.signal.as_ref().map(|signal| {
-            MeterReading::new(signal, metrics.get(signal.metric).sample, &self.coordinates)
+            MeterReading::new(
+                signal,
+                self.sample(metrics, signal.metric),
+                &self.coordinates,
+            )
         })
     }
 

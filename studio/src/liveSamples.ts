@@ -1,7 +1,7 @@
 export type LiveMetric = "cpu.usage" | "memory.usage";
 export type Reading = {
   sequence: string;
-  health: "warming" | "ready" | "stale" | "unavailable";
+  health: "warming" | "ready" | "stale" | "unavailable" | "disconnected";
   age_ms: number | null;
   value_bp: number | null;
 };

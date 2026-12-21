@@ -1,4 +1,5 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { presets } from "./signals";
 import type { Key, RGB } from "./draft";
 
 const legends: Record<string,string> = {
@@ -12,11 +13,6 @@ const legends: Record<string,string> = {
 const widths: Record<string, number> = {
   Backspace: 2, Tab: 1.5, Backslash: 1.5, CapsLock: 1.75, Enter: 2.25, ShiftLeft: 2.25, ShiftRight: 2.75,
   ControlLeft: 1.25, MetaLeft: 1.25, AltLeft: 1.25, Space: 6.25, AltRight: 1.25, ControlRight: 1.25,
-};
-const presets: Record<string, string[]> = {
-  "F1–F12": Array.from({ length: 12 }, (_, i) => "F" + (i + 1)),
-  "Number row": [..."1234567890"], WASD: [..."WASD"],
-  Arrows: ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"],
 };
 const normalize = (names: string[]) => new Set(names.map(s => s.toLowerCase()));
 
@@ -64,6 +60,11 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
     setPreview(null);
   }
   const all = keys.map(k => k[0]);
+  const order = all.filter(key => chosen.has(key.toLowerCase()));
+  function keyLabel(name: string) {
+    const i = order.indexOf(name);
+    return i < 0 ? name : name + " · " + (i + 1) + " of " + order.length;
+  }
   const x = [0,0,0,0,0,0];
   return <>
     <div className="board" role="group" aria-label="Wooting 80HE ANSI keyboard"
@@ -115,7 +116,7 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
             buttons?.[next]?.focus();
           }}
           aria-pressed={selected} disabled={!target} style={style}
-          className={"cap" + (lit ? " lit" : "")} title={name + " · RGB " + color.join(", ")}
+          className={"cap" + (lit ? " lit" : "")} title={keyLabel(name) + " · RGB " + color.join(", ")}
           onPointerEnter={() => setHover(name)} onPointerLeave={() => setHover("")}
           onClick={event => {
             // Pointer gestures commit once on release. Enter, Space and assistive clicks use click.
@@ -128,7 +129,7 @@ export function Keyboard({ keys, rgb, target, setTarget }: Props) {
       })}
     </div>
     {target && <div className="target-tools">
-      <div className="line"><b>Target keys</b><span>{hover || chosen.size + " selected"}</span></div>
+      <div className="line"><b>Target keys</b><span>{hover ? keyLabel(hover) : chosen.size + " selected"}</span></div>
       <div className="shortcuts">
         {Object.entries({ ...presets, "All keys": all }).map(([label, names]) =>
           <button key={label} aria-pressed={chosen.size === names.length && names.every(n => chosen.has(n.toLowerCase()))}

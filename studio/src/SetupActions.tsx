@@ -9,7 +9,7 @@ export type Output = {
 };
 type Props = {
   draft: Draft; edit: (edit: Edit) => void; engine: string; output: Output | null;
-  active: Origin | null; live: boolean; changed: boolean;
+  active: Origin | null; changed: boolean;
 };
 type Entry = { id: string; name: string; layers: number };
 type Confirmation = { action: "save" | "library" | "resume"; expected: Origin; pause: boolean; brightness: number };
@@ -38,7 +38,8 @@ function Library({ expected, dirty, open }: { expected: Origin; dirty: boolean; 
   </>;
 }
 
-export function SetupActions({ draft, edit, engine, output, active, live, changed }: Props) {
+export function SetupActions({ draft, edit, engine, output, active, changed }: Props) {
+  const live = Object.keys(draft.overrides).length === 0;
   const [confirm, setConfirm] = useState<Confirmation>();
   const [copy, setCopy] = useState(false);
   const [name, setName] = useState("");
@@ -70,7 +71,7 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">Update the engine to save these signals</span>}
+        {!compatible && <span className="action-hint">{draft.signals.some(s => s.metric.startsWith("battery.")) ? "Battery is preview only" : "Update the engine to save these signals"}</span>}
         <button className="primary" disabled={!compatible} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
@@ -78,7 +79,7 @@ export function SetupActions({ draft, edit, engine, output, active, live, change
           {output.canResume ? status : reason}
         </span>
         {running ? <button onClick={() => edit({kind:"pause",expected:active})}>Pause lighting</button>
-          : output.canResume && (saved && !live ? <span className="action-hint">Switch to Live to resume</span> :
+          : output.canResume && (saved && !live ? <span className="action-hint">Return all to Live to resume</span> :
             <button className="resume" disabled={!saved} title={saved ? "Run the saved setup" : "Save and select the setup first"}
               onClick={() => show("resume")}>Resume lighting</button>)}
       </>}

@@ -1,0 +1,60 @@
+import { useEffect, useId, useState } from "react";
+import type { Draft, Edit, Signal } from "./draft";
+import { display, labels, override, type SourceReading } from "./signals";
+
+function History({ sequence, value }: { sequence?: string; value: number | null }) {
+  const trace = useId();
+  const [points, setPoints] = useState<number[]>([]);
+  useEffect(() => {
+    setPoints(before => value === null ? [] : [...before.slice(-59), value]);
+  }, [sequence, value]);
+  const path = points.map((n, i) => (i === 0 ? "M" : "L") + (60 - points.length + i) * 10 + " " + (100 - n / 100)).join(" ");
+  return <svg className="history" viewBox="0 0 590 100" preserveAspectRatio="none" aria-label="Recent live readings">
+    <defs><linearGradient id={trace} x1="0" y1="0" x2="0" y2="1">
+      <stop stopColor="#54e7c3" stopOpacity=".36"/><stop offset="1" stopColor="#54e7c3" stopOpacity=".02"/>
+    </linearGradient></defs>
+    {[0,25,50,75,100].map(y => <path key={y} d={"M0 "+y+" h590"} stroke="#34343d" strokeDasharray="4 5"/>)}
+    {points.length > 0 && <>
+      <path d={path + " V100 H" + (60-points.length)*10 + " Z"} fill={"url(#" + trace + ")"}/>
+      <path d={path} stroke="#5adbb9" strokeWidth="2" fill="none" vectorEffect="non-scaling-stroke"/>
+    </>}
+  </svg>;
+}
+
+export function SignalPreview({ draft, signal, sample, edit, generation, children }: {
+  draft: Draft; signal: Signal; sample: SourceReading; edit: (edit: Edit) => void;
+  generation: string | null; children?: React.ReactNode;
+}) {
+  const simulated = override(draft, signal.id);
+  const live = simulated === undefined;
+  const charging = signal.metric === "battery.charging";
+  const value = simulated ?? sample.value;
+  const text = display(signal.metric, value);
+  const set = (value_bp: number | null) => edit({kind:"simulate", id:signal.id, value_bp});
+  return <div className="monitor" data-simulated={!live}>
+    <div className="line">
+      <div><b>{signal.name}</b>{signal.name !== labels[signal.metric] && <small>{labels[signal.metric]}</small>}</div>
+      <div className="modes" role="group" aria-label={signal.name + " input"}>
+        <button aria-pressed={live} onClick={() => !live && set(null)}>Live</button>
+        <button aria-pressed={!live} onClick={() => live && set(sample.value ?? (charging ? 10000 : 5000))}>Simulate</button>
+      </div>
+    </div>
+    <div className="measure">
+      <div><output aria-label={signal.name}>{text}</output>
+        <p>{live ? sample.status : "Simulated · preview only"}</p></div>
+      {live ? sample.value !== null ?
+        <History key={generation + ":" + signal.id + ":" + signal.metric} sequence={sample.sequence} value={value}/> :
+        <p>Choose Simulate to test this signal.</p>
+        : charging ? <div className="line">Charging
+          <button role="switch" aria-label="Simulated charging" aria-checked={!!value}
+            onClick={() => set(value ? 0 : 10000)}><i/></button></div>
+        : <div className="simulation">
+          <input aria-label={"Simulated " + signal.name} type="range" min="0" max="10000" value={simulated}
+            aria-valuetext={text} onChange={e => set(e.currentTarget.valueAsNumber)}/>
+          <div className="shortcuts">{[0,2500,5000,7500,9999,10000].map(bp =>
+            <button key={bp} aria-pressed={bp===simulated} onClick={() => set(bp)}>{bp/100}%</button>)}</div>
+        </div>}
+    </div>
+    {children}
+  </div>;
+}

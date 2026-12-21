@@ -29,9 +29,9 @@ a temporary library that is deleted when the demo closes.
 
 Open **New setup** for a blank draft and edit its name in the toolbar. The
 demo opens [CPU and RAM](../examples/cpu-memory.json) with two live meters.
-CPU simulation also works offline.
+Each named signal can be simulated offline.
 
-1. Choose **Sources** or **Add layer**, then **System → CPU usage → Use in Studio**.
+1. Choose **Sources** or **Add layer**, then **CPU usage → Add meter**.
    This creates a named signal and a gradient meter above the other layers.
 2. Choose **Simulate** and try 50%. Six keys light on the default F1–F12 row.
    Set **Maximum** to 50 and press Enter. At the same input, all twelve fill.
@@ -44,16 +44,37 @@ CPU simulation also works offline.
    **Preview brightness** limits the whole preview.
 5. Choose **Live** to use whole-machine CPU usage. The first measurement
    takes about a second. An expired reading clears only the CPU contribution.
-6. In **Sources**, choose **Add RAM meter**. The blue-to-violet meter uses
-   the number row from 1 through 0. The editor shows the percentage of physical
-   RAM in use. CPU simulation leaves RAM live. Return CPU to **Live** before
-   resuming on a physical keyboard.
+6. Choose **Sources → RAM usage → Add meter**. The blue-to-violet meter uses
+   the number row from 1 through 0. Simulate RAM at 75% to fill seven keys
+   while CPU stays live on F1–F12. The system readings in Sources keep
+   showing actual measurements, even during simulation.
 
-**Sources → Add meter** next to an existing signal reuses its name and range.
-Each layer keeps its own colors, target and brightness. Change the linked
-signal in the inspector. Remove or reassign all linked meters before deleting
-a signal in **Sources**. The stack shows the top layer first. The arrows move
-the selected meter above or below its neighbors.
+### Configure and test signals
+
+- **Create signal** saves a named reading and range in the draft without
+  adding a layer. **Add meter** creates both in one undo step. Check the
+  suggested target and any overlap warning before adding a layer.
+- Choose a signal in the sidebar or under **Your signals** to edit its name,
+  reading or range, simulate it or add another meter. Shared edits and
+  simulations affect every linked layer. Each layer keeps its own colors,
+  keys and brightness. Use **Linked signal** in the inspector to switch an
+  existing layer to another signal or choose **New signal…** to create one.
+  Remove or reassign all linked meters before deleting a signal.
+- For two independent ranges, create a second RAM signal named High RAM with
+  minimum 80 and maximum 100. Choose Arrows as its target. At a raw value
+  of 90%, the full-range meter is 90% full and High RAM is 50% full.
+  Simulate either one while the other continues following the system.
+- **Battery level** and **Charging** are preview-only until the engine
+  supports battery sampling. Try a level of 25% on the arrows or choose
+  one key for charging and toggle it on and off. Remove these signals
+  before saving a CPU and RAM setup.
+- **Live** clears one simulation. **Return all to Live** clears them all.
+  Simulations survive range and style changes and saving a copy. They stay
+  out of undo history and the library. Changing a signal's reading or deleting
+  it clears its simulation. Opening another setup starts with live inputs.
+
+The stack shows the top layer first. The arrows move the selected meter
+above or below its neighbors.
 
 **Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
 **Discard** returns to the last loaded setup or initial blank draft. **Load
@@ -77,8 +98,8 @@ at up to 30 fps while the editor is visible.
    choose **Select setup** and confirm. If another client changes the
    selection or library, reload the active setup or save a new copy.
 3. For an 80HE ANSI, [build the RGB SDK](../README.md#1-build-the-rgb-sdk)
-   or set `WOOTING_RGB_SDK_PATH` before launching the engine. Select **Live**
-   with a clean, selected setup, choose **Resume lighting** and confirm the
+   or set `WOOTING_RGB_SDK_PATH` before launching the engine. With a clean,
+   selected setup, clear all simulations, choose **Resume lighting** and confirm the
    name and engine brightness. The preview brightness slider stays local.
 4. Check for **Lighting active**. If the engine is retrying, check the SDK,
    USB connection, layout and other RGB writers. Use **Pause lighting** to
@@ -121,11 +142,12 @@ automatically. A pre-Studio engine can supply basic status with an upgrade
 notice. A protocol mismatch requires matching client and engine builds.
 
 The read-only `live_samples` host command polls at most twice a second
-while the editor is visible. RAM is requested only while its source card is
-visible or an enabled RAM meter needs it. The engine reads CPU every second
+while the editor is visible. Studio requests readings for visible source cards,
+the selected live signal and enabled live meters. The engine reads CPU every second
 and RAM every two seconds. Each worker parks five seconds after demand ends.
-Studio expires CPU at three seconds and RAM at six. Switching CPU simulation
-on or off leaves live RAM meters connected.
+Studio expires CPU at three seconds and RAM at six. Signals using the same
+reading share a sample. Each simulated signal gets its own raw value
+before the Rust renderer applies its range.
 
 New engines advertise `studio-samples-v1` and `supported_metrics` through
 `studio-info`. Older engines still support CPU through `studio-sample`.

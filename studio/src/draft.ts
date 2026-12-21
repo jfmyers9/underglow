@@ -14,6 +14,7 @@ export type Origin = { generation: string; id: string; revision: string; library
 export type Draft = {
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
+  overrides: Record<string, number>;
   origin: Origin | null; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
@@ -25,6 +26,7 @@ export type Change =
   | { kind: "move"; up: boolean }
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
+export type Destination = { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string };
 export type Edit =
   | { kind: "new" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
@@ -32,8 +34,11 @@ export type Edit =
   | { kind: "resume" | "pause"; expected: Origin }
   | { kind: "start" }
   | { kind: "rename"; name: string }
-  | { kind: "add"; signal: string | null; metric?: "cpu.usage" | "memory.usage" }
-  | ({ kind: "signal" } & Omit<Signal, "metric">)
+  | { kind: "add"; signal: string; keys: string[] }
+  | ({ kind: "create-signal"; destination: Destination } & Omit<Signal, "id">)
+  | { kind: "signal"; id: string; changes: Partial<Omit<Signal, "id">> }
+  | { kind: "simulate"; id: string; value_bp: number | null }
+  | { kind: "all-live" }
   | { kind: "delete-signal"; id: string }
   | { kind: "meter"; id: string; change: Change };
 
@@ -52,8 +57,10 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   const [formEpoch, resetForms] = useState(0);
   const [selected, select] = useState("");
   const current = useRef<Draft | undefined>(undefined);
-  const chain = useRef(Promise.resolve());
+  const chain = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
+  const [documentRevision, setDocumentRevision] = useState("0");
   const started = useRef(false);
+  const queuedInput = useRef<Extract<Edit, {kind:"simulate"}> | null>(null);
 
   function accept(next: Draft, first: boolean) {
     current.current = next;
@@ -66,7 +73,15 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   function edit(edit: Edit, group?: string) {
     // Once a user starts a draft, a late first connection must never replace it.
     if (edit.kind !== "start") started.current = true;
+    // A drag can outpace host round trips. Replace the last unsent position
+    // only when no other signal, mode switch or document edit intervened.
+    if (edit.kind === "simulate" && edit.value_bp !== null && queuedInput.current?.id === edit.id) {
+      queuedInput.current.value_bp = edit.value_bp;
+      return chain.current;
+    }
+    queuedInput.current = edit.kind === "simulate" && edit.value_bp !== null ? edit : null;
     chain.current = chain.current.then(async () => {
+      if (queuedInput.current === edit) queuedInput.current = null;
       const generation = current.current?.generation;
       if (generation === undefined) return;
       try {
@@ -89,12 +104,24 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             setLoading(true);
             next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy });
             break;
+          case "signal": {
+            // Resolve fields after any preceding blur edit has been accepted.
+            const signal = current.current?.signals.find(s => s.id === edit.id);
+            if (!signal) throw new Error("Signal no longer exists.");
+            const { name, metric, min_bp, max_bp } = signal;
+            next = await invoke<Draft>("edit_draft", { generation, group: null,
+              edit: { kind: "signal", id: edit.id, name, metric, min_bp, max_bp, ...edit.changes } });
+            break;
+          }
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        accept(next, ["load", "add", "discard", "new"].includes(edit.kind));
+        accept(next, ["load", "add", "discard", "new"].includes(edit.kind)
+          || (edit.kind === "create-signal" && edit.destination.kind === "meter"));
+        if (edit.kind !== "simulate" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
         if (["load", "discard", "undo", "new"].includes(edit.kind)) resetForms(n => n + 1);
+        return next;
       } catch (error) {
         setError(String(error));
       } finally {
@@ -119,7 +146,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
     if (draft.generation === "0") void edit({ kind: "load" });
   }, [active, draft]);
 
-  return { draft, keys, selected, select, edit, loading, error, setError, formEpoch };
+  return { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch };
 }
 
 type Frame = {
@@ -141,6 +168,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   valueBp: number | null, memoryBp: number | null, brightness: number, source: string) {
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
+  const nextFrame = useRef(0);
   const sequence = useRef(-1n);
   const timer = useRef<number | undefined>(undefined);
   const [last, setLast] = useState<{ frame: Frame; source: string; cpu: boolean; memory: boolean }>();
@@ -152,8 +180,13 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
     async function render() {
       const input = latest.current;
       if (running.current || !input) return;
+      const delay = nextFrame.current - performance.now();
+      if (delay > 0) {
+        timer.current = window.setTimeout(render, Math.ceil(delay));
+        return;
+      }
       running.current = true;
-      const started = performance.now();
+      nextFrame.current = performance.now() + 1000 / 30;
       try {
         const frame = await receiveFrame(input);
         if (input === latest.current && frame.generation === input.generation && BigInt(frame.sequence) > sequence.current) {
@@ -165,8 +198,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
         if (input === latest.current) setFailed(true);
       } finally {
         running.current = false;
-        if (latest.current && input !== latest.current) void render();
-        else if (latest.current?.animated) timer.current = window.setTimeout(render, Math.max(0, 1000 / 30 - (performance.now() - started)));
+        if (latest.current && (input !== latest.current || latest.current.animated)) void render();
       }
     }
     function update() {
@@ -183,7 +215,9 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
     };
   }, [visible, generation, animated, valueBp, memoryBp, brightness, source]);
 
+  // Retain the last delivered pixels during a drag. The source identity
+  // changes on document edits, engine changes and Live/Simulate switches.
   const frame = last && last.source === source && last.cpu === (valueBp !== null) && last.memory === (memoryBp !== null)
-    && last.frame.generation === generation ? last.frame : undefined;
+    ? last.frame : undefined;
   return { frame, failed };
 }

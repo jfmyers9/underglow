@@ -72,7 +72,7 @@ export function useLiveSamples(generation: string | null, batch: boolean, cpu: b
           clear();
           const samples: Samples = {};
           for (const metric of metrics) {
-            samples[metric] = { sequence: "0", health: "unavailable", age_ms: null, value_bp: null };
+            samples[metric] = { sequence: "0", health: "disconnected", age_ms: null, value_bp: null };
           }
           setLast({ generation: engine, samples });
         }

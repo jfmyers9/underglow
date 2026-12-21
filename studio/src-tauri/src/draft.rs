@@ -1,10 +1,11 @@
 //! The desktop host owns the full setup. Only editable fields cross into the window.
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
+use underglow::meter::MetricSample;
 use underglow::setup::{
-    Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, Target,
+    Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, SignalSource, Target,
 };
 
 const HISTORY: usize = 40;
@@ -20,11 +21,24 @@ pub enum Edit {
         name: String,
     },
     Add {
-        signal: Option<String>,
-        metric: Option<Metric>,
+        signal: String,
+        keys: Vec<String>,
+    },
+    Simulate {
+        id: String,
+        value_bp: Option<u16>,
+    },
+    AllLive,
+    CreateSignal {
+        metric: Metric,
+        name: String,
+        min_bp: u16,
+        max_bp: u16,
+        destination: Destination,
     },
     Signal {
         id: String,
+        metric: Metric,
         name: String,
         min_bp: u16,
         max_bp: u16,
@@ -36,6 +50,14 @@ pub enum Edit {
         id: String,
         change: Change,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Destination {
+    Standalone,
+    Meter { keys: Vec<String> },
+    Bind { layer: String },
 }
 
 #[derive(Deserialize)]
@@ -143,6 +165,7 @@ pub struct View {
     undo: bool,
     origin: Option<Origin>,
     signals: Vec<SignalDefinition>,
+    overrides: BTreeMap<String, u16>,
     layers: Vec<LayerView>,
     animated: bool,
 }
@@ -169,6 +192,7 @@ pub struct Draft {
     pub doc: SetupDocument,
     generation: u64,
     history: VecDeque<SetupDocument>,
+    overrides: BTreeMap<String, MetricSample>,
     group: Option<String>,
 }
 
@@ -180,8 +204,8 @@ fn blank() -> SetupDocument {
     SetupDocument {
         schema_version: SCHEMA_VERSION,
         revision: 0,
-        id: format!("cpu-{stamp:x}"),
-        name: "CPU meter".into(),
+        id: format!("studio-{stamp:x}"),
+        name: "Untitled setup".into(),
         layers: vec![],
         signals: vec![],
         groups: Default::default(),
@@ -197,6 +221,7 @@ impl Draft {
             origin: None,
             generation: 0,
             history: VecDeque::new(),
+            overrides: BTreeMap::new(),
             group: None,
         }
     }
@@ -245,6 +270,11 @@ impl Draft {
             undo: !self.history.is_empty(),
             origin: self.origin.clone(),
             signals: self.doc.signals.clone(),
+            overrides: self
+                .overrides
+                .iter()
+                .filter_map(|(id, s)| Some((id.clone(), s.value_bp()?)))
+                .collect(),
             layers,
             animated: self.doc.layers.iter().any(|l| {
                 l.enabled
@@ -256,7 +286,57 @@ impl Draft {
         }
     }
 
+    pub fn sample(&self, id: &str) -> Option<MetricSample> {
+        self.overrides.get(id).copied()
+    }
+
+    pub fn live(&self) -> bool {
+        self.overrides.is_empty()
+    }
+
+    // Share the frame generation with document edits, but keep preview inputs
+    // out of setup serialization, dirty checks and undo snapshots.
+    pub fn preview_edit(&mut self, edit: &Edit) -> Result<bool, String> {
+        match edit {
+            Edit::Simulate { id, value_bp } => {
+                let signal = self
+                    .doc
+                    .signals
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .ok_or("Signal no longer exists.")?;
+                if let Some(bp) = value_bp {
+                    if signal.metric == Metric::BatteryCharging && !matches!(bp, 0 | 10000) {
+                        return Err("Charging must be on or off.".into());
+                    }
+                    self.overrides.insert(id.clone(), MetricSample::ready(*bp)?);
+                } else {
+                    self.overrides.remove(id);
+                }
+            }
+            Edit::AllLive => self.overrides.clear(),
+            _ => return Ok(false),
+        }
+        self.generation += 1;
+        Ok(true)
+    }
+
+    fn retain_compatible(&mut self, next: &SetupDocument) {
+        self.overrides.retain(|id, _| {
+            self.doc.signals.iter().any(|old| {
+                old.id == *id
+                    && next
+                        .signals
+                        .iter()
+                        .any(|s| s.id == *id && s.metric == old.metric)
+            })
+        });
+    }
+
     pub fn resume_base(&self, expected: &Origin) -> Result<StudioBase, String> {
+        if !self.live() {
+            return Err("Return all signals to Live before resuming lighting.".into());
+        }
         if self.origin.as_ref() != Some(expected)
             || self.base != self.doc
             || self.doc.id != expected.id
@@ -291,6 +371,12 @@ impl Draft {
     }
 
     pub fn replace(&mut self, origin: Origin, doc: SetupDocument) {
+        self.overrides.clear();
+        self.saved(origin, doc);
+    }
+
+    pub fn saved(&mut self, origin: Origin, doc: SetupDocument) {
+        self.retain_compatible(&doc);
         self.base = doc.clone();
         self.doc = doc;
         self.origin = Some(origin);
@@ -313,9 +399,37 @@ impl Draft {
             }
             Edit::Discard => return Ok(self.base.clone()),
             Edit::Rename { name } => doc.name = name.trim().into(),
-            Edit::Add { signal, metric } => add_meter(&mut doc, signal.as_deref(), *metric)?,
+            Edit::Simulate { .. } | Edit::AllLive => {
+                return Err("Preview inputs cannot edit a setup.".into());
+            }
+            Edit::Add { signal, keys } => add_meter(&mut doc, signal, keys)?,
+            Edit::CreateSignal {
+                metric,
+                name,
+                min_bp,
+                max_bp,
+                destination,
+            } => {
+                let (id, _) = fresh("signal", |id| doc.signals.iter().any(|s| s.id == id));
+                doc.signals.push(SignalDefinition {
+                    id: id.clone(),
+                    name: name.trim().into(),
+                    source: SignalSource::System,
+                    metric: *metric,
+                    min_bp: *min_bp,
+                    max_bp: *max_bp,
+                });
+                match destination {
+                    Destination::Standalone => (),
+                    Destination::Meter { keys } => add_meter(&mut doc, &id, keys)?,
+                    Destination::Bind { layer } => {
+                        edit_meter(&mut doc, layer, &Change::Bind { signal: id })?
+                    }
+                }
+            }
             Edit::Signal {
                 id,
+                metric,
                 name,
                 min_bp,
                 max_bp,
@@ -325,6 +439,7 @@ impl Draft {
                     .iter_mut()
                     .find(|s| s.id == *id)
                     .ok_or("Signal no longer exists.")?;
+                signal.metric = *metric;
                 signal.name = name.trim().into();
                 signal.min_bp = *min_bp;
                 signal.max_bp = *max_bp;
@@ -360,6 +475,11 @@ impl Draft {
                 self.history.push_back(self.doc.clone());
             }
         }
+        if self.doc.id != doc.id {
+            self.overrides.clear();
+        } else {
+            self.retain_compatible(&doc);
+        }
         self.group = group;
         self.doc = doc;
         self.generation += 1;
@@ -373,61 +493,45 @@ fn fresh(prefix: &str, mut taken: impl FnMut(&str) -> bool) -> (String, usize) {
         .unwrap()
 }
 
-fn add_meter(
-    doc: &mut SetupDocument,
-    shared: Option<&str>,
-    metric: Option<Metric>,
-) -> Result<(), String> {
-    let metric = match (shared, metric) {
-        (Some(_), Some(_)) => return Err("Choose a signal or a metric.".into()),
-        (Some(id), None) => {
-            doc.signals
-                .iter()
-                .find(|signal| signal.id == id)
-                .ok_or("Signal no longer exists.")?
-                .metric
-        }
-        (None, metric) => metric.unwrap_or(Metric::CpuUsage),
-    };
-    let mut template: SetupDocument =
-        serde_json::from_str(include_str!("../../../examples/cpu-memory.json"))
-            .map_err(|_| "Meter template is invalid.")?;
-    let index = template
+fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), String> {
+    let signal = doc
         .signals
         .iter()
-        .position(|s| s.metric == metric)
-        .ok_or("This source is unavailable.")?;
-    let mut signal = template.signals.remove(index);
-    let mut layer = template.layers.into_iter().find(|layer| {
-        matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == &signal.id)
-    }).ok_or("Missing meter template.")?;
-    let (id, index) = fresh("meter", |id| doc.layers.iter().any(|l| l.id == id));
-    layer.id = id;
-    layer.name = if metric == Metric::MemoryUsage {
-        "RAM usage".into()
-    } else if index == 1 {
-        "Gradient meter".into()
-    } else {
-        format!("Gradient meter {index}")
-    };
-    let signal = if let Some(id) = shared {
-        id.to_owned()
-    } else {
-        let prefix = if metric == Metric::MemoryUsage {
-            "ram"
-        } else {
-            "cpu"
-        };
-        let (id, index) = fresh(prefix, |id| doc.signals.iter().any(|s| s.id == id));
-        signal.id.clone_from(&id);
-        if index != 1 || doc.signals.iter().any(|s| s.name == signal.name) {
-            signal.name = format!("{} {}", signal.name, index.max(doc.signals.len() + 1));
+        .find(|signal| signal.id == id)
+        .ok_or("Signal no longer exists.")?;
+    let template: SetupDocument =
+        serde_json::from_str(include_str!("../../../examples/system-dashboard.json"))
+            .map_err(|_| "Meter template is invalid.")?;
+    let metric = if signal.metric == Metric::BatteryCharging {
+        if keys.len() != 1 {
+            return Err("Choose one key for the charging indicator.".into());
         }
-        doc.signals.push(signal);
-        id
+        Metric::BatteryLevel
+    } else {
+        signal.metric
+    };
+    let source = template
+        .signals
+        .iter()
+        .find(|s| s.metric == metric)
+        .ok_or("This source is unavailable.")?;
+    let mut layer = template.layers.into_iter().find(|layer| {
+        matches!(&layer.renderer, Renderer::GradientMeter { signal_id, .. } if signal_id == &source.id)
+    }).ok_or("Missing meter template.")?;
+    let (layer_id, index) = fresh("meter", |id| doc.layers.iter().any(|l| l.id == id));
+    layer.id = layer_id;
+    layer.name = if doc.layers.iter().any(|l| l.name == signal.name) {
+        format!("Gradient meter {index}")
+    } else {
+        signal.name.clone()
+    };
+    layer.target = Target::Selection {
+        keys: keys.to_vec(),
+        groups: vec![],
+        zones: vec![],
     };
     if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
-        *signal_id = signal;
+        signal_id.clone_from(&signal.id);
     }
     doc.layers.push(layer);
     Ok(())
@@ -541,9 +645,14 @@ mod tests {
         };
         let mut draft = Draft::new();
         draft.replace(origin, doc.clone());
-        let add = Edit::Add {
-            signal: None,
-            metric: None,
+        let add = Edit::CreateSignal {
+            metric: Metric::CpuUsage,
+            name: "CPU usage".into(),
+            min_bp: 0,
+            max_bp: 10000,
+            destination: Destination::Meter {
+                keys: vec!["F1".into()],
+            },
         };
         let next = draft.candidate(&add).unwrap();
         next.validate().unwrap();
