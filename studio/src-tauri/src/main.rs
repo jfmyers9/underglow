@@ -141,43 +141,58 @@ async fn live_samples(
 }
 
 fn main() {
-    let smoke = std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--smoke-test");
-    if smoke
-        && (std::env::var("WOOTING_DEV_SIMULATION").as_deref() != Ok("1")
-            || std::env::var_os("WOOTING_STATE_DIR").is_none_or(|p| p.is_empty()))
-    {
-        eprintln!("Smoke testing requires an isolated simulation engine.");
-        std::process::exit(2);
+    let mut args = std::env::args_os().skip(1);
+    let smoke = args.next().is_some_and(|arg| arg == "--smoke-test");
+    let mode = args.next();
+    let is_mode = |name: &str| smoke && mode.as_deref().is_some_and(|arg| arg == name);
+    let dashboard_flow = is_mode("dashboard-flow") || is_mode("dashboard-pause");
+    if smoke {
+        let has = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        let allowed = if dashboard_flow {
+            cfg!(feature = "fixture-smoke")
+                && std::env::var_os("WOOTING_DEV_SIMULATION").is_none()
+                && has("WOOTING_RGB_SDK_PATH")
+                && has("WOOTING_ANALOG_SDK_PATH")
+                && has("UNDERGLOW_TEST_RGB_LOG")
+        } else {
+            std::env::var("WOOTING_DEV_SIMULATION").as_deref() == Ok("1")
+        };
+        if !has("WOOTING_STATE_DIR") || !allowed {
+            eprintln!("Smoke testing requires isolated state and simulation or a fixture package.");
+            std::process::exit(2);
+        }
     }
-    let api_smoke = smoke && std::env::args_os().nth(2).is_some_and(|arg| arg == "api");
+    let api_smoke = is_mode("api");
+    let pause_only = is_mode("dashboard-pause");
     tauri::Builder::default()
         .on_page_load(move |view, load| {
-            if api_smoke
-                && view.label() == "main"
-                && matches!(load.event(), tauri::webview::PageLoadEvent::Finished)
+            if view.label() != "main"
+                || !matches!(load.event(), tauri::webview::PageLoadEvent::Finished)
             {
+                return;
+            }
+            if api_smoke {
                 view.window()
                     .set_size(tauri::LogicalSize::new(600., 525.))
                     .expect("test compact layout");
                 view.eval(include_str!("../../tests/api-smoke.js"))
                     .expect("load simulation check");
             }
+            if dashboard_flow {
+                let script = include_str!("../../tests/dashboard-smoke.js");
+                view.eval(format!("({script})({pause_only});"))
+                    .expect("load dashboard flow check");
+            }
         })
         .manage(if !smoke {
             SmokeTest::Off
         } else if api_smoke {
             SmokeTest::Api
-        } else if std::env::args_os()
-            .nth(2)
-            .is_some_and(|arg| arg == "weather")
-        {
+        } else if dashboard_flow {
+            SmokeTest::DashboardFlow
+        } else if is_mode("weather") {
             SmokeTest::Weather(Default::default())
-        } else if std::env::args_os()
-            .nth(2)
-            .is_some_and(|arg| arg == "dashboard")
-        {
+        } else if is_mode("dashboard") {
             SmokeTest::Dashboard(Default::default())
         } else {
             SmokeTest::Live

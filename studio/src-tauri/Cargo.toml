@@ -8,6 +8,7 @@ publish = false
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+fixture-smoke = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

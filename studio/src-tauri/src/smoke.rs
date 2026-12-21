@@ -1,5 +1,4 @@
-//! Installed WebView probe. Only constructed by --smoke-test in
-//! isolated simulation. Test values never cross the engine boundary.
+//! Installed WebView probes for isolated simulation and fixture packages.
 use std::sync::Mutex;
 use std::time::Instant;
 use underglow::control::SampleBatch;
@@ -9,6 +8,7 @@ use underglow::setup::Metric;
 pub enum SmokeTest {
     Off,
     Api,
+    DashboardFlow,
     Live,
     Dashboard(Mutex<Probe>),
     Weather(Mutex<Probe>),
@@ -107,12 +107,27 @@ pub fn smoke_presented(
     charging: Option<u16>,
     level: Option<u16>,
 ) -> Result<(), ()> {
-    if matches!(smoke.inner(), SmokeTest::Api) {
+    if matches!(smoke.inner(), SmokeTest::DashboardFlow) && keys == ["before-resume"] {
+        let log = std::env::var_os("UNDERGLOW_TEST_RGB_LOG").ok_or(())?;
+        return match std::path::Path::new(&log).try_exists() {
+            Ok(false) => Ok(()),
+            _ => {
+                eprintln!("Dashboard flow accessed the RGB SDK before Resume");
+                Err(())
+            }
+        };
+    }
+    let flow = match smoke.inner() {
+        SmokeTest::Api => Some("Studio API builder"),
+        SmokeTest::DashboardFlow => Some("Studio dashboard flow"),
+        _ => None,
+    };
+    if let Some(flow) = flow {
         if keys == ["passed"] {
-            println!("Studio API builder passed");
+            println!("{flow} passed");
             app.exit(0);
         } else {
-            eprintln!("Studio API builder failed at {keys:?}");
+            eprintln!("{flow} failed at {keys:?}");
             app.exit(1);
         }
         return Ok(());
