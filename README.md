@@ -84,6 +84,32 @@ simulation. See [development workflow](docs/dev.md) for explicit hardware testin
 No service or login startup is enabled automatically. Foreground commands refuse
 while the engine owns hardware; pause it before using `doctor` or a standalone toy.
 
+## Edit lighting setups through MCP
+
+With a matching local Underglow engine running, register the installed CLI in
+your harness. Replace the example path with the absolute path to your binary.
+Studio can stay closed.
+
+```sh
+codex mcp add underglow -- /absolute/path/to/underglow mcp
+claude mcp add --scope user --transport stdio underglow -- /absolute/path/to/underglow mcp
+```
+
+For another local stdio client, use that path as the command and `mcp` as its
+single argument. The server supports the [2026-07-28 MCP revision](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
+and the 2025-11-25 and earlier handshake-based revisions through 2024-11-05.
+If the engine uses a custom state directory, set the MCP
+process's `WOOTING_STATE_DIR` to the same path. The harness uses its own model
+and sign-in and receives the setup details and previews requested by its tools.
+
+Try “Move my CPU meter to the number row and show me an amber preview at 75%.”
+The server edits targets, gradient colors, and brightness on saved 80HE ANSI
+system meters. When you ask the harness to save, it adds a copy to the normal
+setup library. A proposal ID can be reused for preview and save while the
+stdio process that created it is running. Saved copies can be reopened from
+another process. Underglow's existing controls handle selection and activation.
+See the [MCP milestone and acceptance checks](docs/roadmap.md#7-edit-lighting-setups-from-codex-and-claude-code).
+
 ## First toy: pressure-driven ripples
 
 Press a key lightly for a gentle ripple; press deeper for brighter expanding

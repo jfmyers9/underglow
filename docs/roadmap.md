@@ -314,10 +314,98 @@ and resume behavior. Start with existing integrations rather than new providers.
 cleanly without a second hardware writer. A simple visualization-only setup stays
 simple and makes no unnecessary network requests.
 
+### 7. Edit lighting setups from Codex and Claude Code
+
+**MVP implemented.** A user can describe a change to a saved Underglow lighting
+setup, preview it, and save a new copy in their chosen harness with Studio
+closed. The harness owns the conversation, model, and sign-in. Studio can open
+the result from the ordinary setup library for manual editing.
+
+#### MVP
+
+- Package `underglow mcp` with the CLI. The harness launches it on demand over
+  stdio using the installed binary's absolute path. Reuse the existing private
+  engine socket and Rust setup validation and rendering. Keep protocol messages
+  on stdout and diagnostics on stderr. Return an actionable error if the local
+  engine is stopped or incompatible. Document registration for
+  [Codex](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and
+  [Claude Code](https://code.claude.com/docs/en/mcp) using the same entry point.
+- Start with the 80HE ANSI keyboard and a saved setup with a system gradient
+  meter. Support retargeting a meter, editing its three color stops and layer
+  brightness, and simulating its input for preview. Preserve other layers and
+  signal definitions. Use stable setup and layer IDs and named keys from the
+  existing layout.
+- Saving a new copy is the only persistent write in the tool set. Live
+  selection, hardware activation, and source management stay in
+  the existing Underglow controls.
+
+| Proposed tool | Contract |
+| --- | --- |
+| `list_setups` | List saved setup IDs, names, and the current setup so the harness can find the requested setup. |
+| `get_setup` | Return the requested setup's editable fields, stable layer IDs, and a revision token. |
+| `get_capabilities` | Return the supported layout, named keys, and edit and simulation capabilities. |
+| `propose_edit` | Validate a typed batch against the inspected revision and return a proposal ID and a before/after summary. An invalid batch leaves the last valid proposal available. |
+| `preview_setup` | Render a proposal at an explicit simulated value. Return a keyboard PNG and a text summary of lit keys. Simulation values stay in the preview. |
+| `save_setup_copy` | When the user asks to save, persist the exact proposal as a new library entry and return its ID. Leave the original, current selection, and lighting state intact. |
+
+Reuse the engine's revision-checked library persistence for the save. Give the
+copy a fresh ID and reject collisions instead of overwriting. A stale proposal
+returns a conflict with guidance to reload and preview again. A repeated save
+of the same proposal and destination must return the existing result or a clear
+already-saved error without adding a second entry. Keep proposals in the stdio
+process and use the explicit proposal ID for preview and save. The same command
+serves 2026-07-28 clients through per-request metadata and `server/discover` and
+keeps `initialize` for handshake-based clients.
+
+#### Acceptance with Studio closed
+
+Use the same installed Underglow build and a fresh isolated state directory for
+each run. Start the engine paused with `WOOTING_DEV_SIMULATION=1`, seed
+[CPU meter](../examples/cpu-meter.json), and leave Studio closed throughout.
+Point the MCP subprocess at the same `WOOTING_STATE_DIR`. Run the same exercise
+once in Codex and once in Claude Code with local execution.
+
+1. Register the installed executable and verify the tools are discoverable.
+   Send the prompt below without prescribing a tool sequence or giving the
+   harness a source checkout. The harness completes the edit through MCP.
+
+   > Move the CPU meter from the function row to the number row (1 through 0).
+   > Use #78350F, #F59E0B, and #FDE68A for the gradient stops and show me the
+   > result at 75%. Let me review it before saving.
+
+2. Check that the proposed diff includes keys and palette. The preview lights
+   keys 1–7, with the function row dark. Ask to see 50% and check that keys 1–5
+   light. Capture the image where the harness displays it and verify the text
+   summary in both harnesses. Check the engine library revision before and after
+   the previews and confirm the harness makes no save call during review.
+3. Say **Save this as CPU Amber**. Verify exactly one new entry, with a fresh ID,
+   the requested targets and palette, and the original signal definition. Compare
+   the engine's current selection, paused intent, and original setup with the
+   initial snapshot. Restart the harness and engine and reopen the copy via MCP
+   to verify persistence and the absence of simulated values in the saved setup.
+
+Add a repeatable protocol test against the isolated engine for invalid keys,
+stale revisions, repeated saves, and an unavailable engine. Assert that failed
+operations leave the library and runtime state intact. Record the harness and
+Underglow versions, OS, tool results, and before/after engine checks for both
+real harness runs. Use CLI checks as independent evidence for the test operator.
+
+**Done when** both harnesses complete the same edit, preview, and save-copy flow
+through the packaged stdio server with Studio closed, and the protocol tests pass.
+
+**Acceptance to date.** On macOS 27.3 arm64, Codex 0.179.0-alpha.5.1 completed
+all three turns with Studio closed using a staged Underglow 0.1.0 CLI build.
+The tool stream contained PNGs and the expected 75% and 50% key lists. The
+isolated engine confirmed that only one new copy was saved, that the original
+and pause state were preserved, and that the copy reopened after both processes
+restarted. Claude Code 2.1.207 reported the same stdio server connected using an
+isolated configuration. Its signed-in editing flow remains unverified. The
+stdio protocol and engine integration tests passed.
+
 ## Remaining acceptance and deferred work
 
-The software pieces above are implemented and hardware-free checks pass. This
-does not claim the physical/release completion criteria are satisfied:
+The software pieces in milestones 1–6 are implemented and hardware-free checks
+pass. Physical and release acceptance still includes the following:
 
 - Exact Wootility coexistence restrictions: milestone 1 hardware evidence.
 - Config and IPC currently use version 1; future versions need explicit migrations.

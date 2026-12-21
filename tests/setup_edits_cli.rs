@@ -1070,3 +1070,211 @@ fn studio_api_sessions_bind_the_reviewed_form_and_never_modify_lighting() {
     assert_eq!(call(Command::List)["ok"], false);
     h.stop();
 }
+
+#[test]
+fn legacy_stdio_mcp_previews_and_stores_a_copy_without_studio_or_hardware() {
+    mcp_round_trip(false);
+}
+
+#[test]
+fn current_stdio_mcp_previews_and_stores_a_copy_without_studio_or_hardware() {
+    mcp_round_trip(true);
+}
+
+fn mcp_round_trip(current: bool) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::{BufRead, BufReader};
+
+    let mut engine = Harness::new(include_str!("../examples/layers-profile.toml"));
+    engine.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(include_str!("../examples/cpu-meter.json")),
+        true,
+    );
+    let original = engine.show();
+    let initial = engine.disk();
+    let mut server = engine
+        .command()
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut output = BufReader::new(server.stdout.take().unwrap());
+    let mut id = 0;
+    let mut rpc = |method: &str, mut params: Value| -> Value {
+        if current {
+            params["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": {"name": "underglow-test", "version": "1"}
+            });
+        }
+        id += 1;
+        writeln!(
+            input,
+            "{}",
+            json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params
+            })
+        )
+        .unwrap();
+        input.flush().unwrap();
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], id);
+        assert!(response.get("error").is_none(), "{response}");
+        if current {
+            assert_eq!(response["result"]["resultType"], "complete");
+        } else {
+            assert!(response["result"].get("resultType").is_none());
+        }
+        response["result"].clone()
+    };
+    if !current {
+        assert_eq!(
+            rpc("initialize", json!({"protocolVersion": "2025-11-25"}))["protocolVersion"],
+            "2025-11-25"
+        );
+    }
+    let tools = rpc("tools/list", json!({}));
+    assert_eq!(tools["tools"].as_array().unwrap().len(), 6);
+    if current {
+        let discovery = rpc("server/discover", json!({}));
+        assert_eq!(discovery["supportedVersions"][0], "2026-07-28");
+        assert_eq!(discovery["supportedVersions"][1], "2025-11-25");
+    }
+    let mut call =
+        |name: &str, args: Value| rpc("tools/call", json!({"name": name, "arguments": args}));
+    let inspected = call("get_setup", json!({"setup_id": "cpu-meter"}));
+    let revision = inspected["structuredContent"]["revision_token"].clone();
+    assert!(revision.is_string(), "{inspected}");
+    let plans = |keys: Value| {
+        json!({"setup_id": "cpu-meter", "revision_token": revision, "edits": [{
+            "layer_id": "meter", "keys": keys, "colors": [[120,53,15],[245,158,11],[253,230,138]],
+            "brightness": 190
+        }]})
+    };
+    let keys = json!(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
+    let proposal =
+        call("propose_edit", plans(keys.clone()))["structuredContent"]["proposal_id"].clone();
+    assert!(proposal.is_string());
+    assert_eq!(
+        call("propose_edit", plans(json!(["NO_SUCH_KEY"])))["isError"],
+        true
+    );
+
+    for (value, lit) in [(7500, 7), (5000, 5)] {
+        let preview = call(
+            "preview_setup",
+            json!({
+                "proposal_id": proposal, "signal_id": "load", "value_bp": value
+            }),
+        );
+        let expected = (1..=lit).map(|key| key.to_string()).collect::<Vec<_>>();
+        assert_eq!(preview["structuredContent"]["lit_keys"], json!(expected));
+        assert_eq!(preview["content"][1]["mimeType"], "image/png");
+        let png = STANDARD
+            .decode(preview["content"][1]["data"].as_str().unwrap())
+            .unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+    }
+    assert_eq!(
+        engine.disk(),
+        initial,
+        "inspection and preview must not write state"
+    );
+
+    let save = json!({"proposal_id": proposal, "name": "CPU Amber"});
+    let saved = call("save_setup_copy", save.clone());
+    assert_eq!(
+        saved["structuredContent"]["already_saved"], false,
+        "{saved}"
+    );
+    let id = saved["structuredContent"]["setup_id"].as_str().unwrap();
+    let after_save = engine.disk();
+    assert_eq!(
+        call("save_setup_copy", save)["structuredContent"]["already_saved"],
+        true
+    );
+    assert_eq!(
+        engine.disk(),
+        after_save,
+        "repeating a save must not write another copy"
+    );
+    assert_eq!(engine.show(), original);
+    let saved_doc = engine.call(&["library", "get", id], None, true)["library"]["document"].clone();
+    let mut expected = original["document"].clone();
+    expected["id"] = json!(id);
+    expected["name"] = json!("CPU Amber");
+    expected["revision"] = json!(0);
+    expected["layers"][0]["target"]["keys"] = keys;
+    expected["layers"][0]["brightness"] = json!(190);
+    expected["layers"][0]["renderer"]["colors"] =
+        json!([[120, 53, 15], [245, 158, 11], [253, 230, 138]]);
+    assert_eq!(saved_doc, expected);
+    assert_eq!(call("propose_edit", plans(json!(["W"])))["isError"], true);
+
+    let current = call("get_setup", json!({"setup_id": "cpu-meter"}));
+    let stale = call(
+        "propose_edit",
+        json!({
+            "setup_id": "cpu-meter", "revision_token": current["structuredContent"]["revision_token"],
+            "edits": [{"layer_id": "meter", "keys": ["W"]}]
+        }),
+    );
+    let stale_id = stale["structuredContent"]["proposal_id"].as_str().unwrap();
+    let fresh = call(
+        "propose_edit",
+        json!({
+            "setup_id": "cpu-meter", "revision_token": current["structuredContent"]["revision_token"],
+            "edits": [{"layer_id": "meter", "keys": ["A"]}]
+        }),
+    );
+    assert_eq!(
+        call(
+            "save_setup_copy",
+            json!({
+                "proposal_id": fresh["structuredContent"]["proposal_id"], "name": "CPU A"
+            })
+        )["structuredContent"]["name"],
+        "CPU A"
+    );
+    let before_conflict = engine.disk();
+    let rejected = call(
+        "save_setup_copy",
+        json!({"proposal_id": stale_id, "name": "CPU W"}),
+    );
+    assert_eq!(rejected["isError"], true, "{rejected}");
+    assert!(
+        rejected["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("library changed")
+    );
+    assert_eq!(engine.disk(), before_conflict);
+
+    engine.stop();
+    let offline = call("list_setups", json!({}));
+    assert_eq!(offline["isError"], true);
+    assert!(
+        offline["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("engine is unavailable")
+    );
+    drop(input);
+    assert!(server.wait().unwrap().success());
+    engine.start();
+    assert_eq!(
+        engine.call(&["library", "get", id], None, true)["library"]["document"],
+        expected
+    );
+    assert_eq!(engine.show(), original);
+    engine.stop();
+}

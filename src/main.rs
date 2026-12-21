@@ -12,6 +12,7 @@ mod external_rules;
 mod http_workers;
 mod ingress;
 mod managed_connectors;
+mod mcp;
 mod memory;
 mod migration;
 mod monitor;
@@ -68,6 +69,8 @@ enum Command {
     DiskDev(command_sources::Options),
     /// Control a running engine over its user-private Unix socket; emits JSON.
     Control(engine::ControlOptions),
+    /// Serve lighting setup tools over local MCP stdio.
+    Mcp,
     /// Publish external facts without changing engine controls or acquiring hardware.
     External(ingress::ExternalOptions),
     /// Isolated synthetic connector diagnostics and hardware-free overlay previews.
@@ -331,10 +334,14 @@ enum SignalCommand {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Mcp) {
+        return mcp::run();
+    }
     let interrupted = install_ctrlc_handler()?;
 
     let needs_hardware = match &cli.command {
         Command::Engine(_)
+        | Command::Mcp
         | Command::ApiDev(_)
         | Command::DiskDev(_)
         | Command::Control(_)
@@ -360,6 +367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::ApiDev(options) => api_sources::run(options, &interrupted)?,
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
         Command::Control(options) => engine::control(options)?,
+        Command::Mcp => unreachable!(),
         Command::External(options) => ingress::external(options)?,
         Command::Diagnostics(options) => diagnostics::run(options)?,
         Command::Doctor(options) => doctor::run(options, cli.sdk_path.as_deref(), &interrupted)?,
