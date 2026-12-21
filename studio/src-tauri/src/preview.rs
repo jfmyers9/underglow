@@ -136,18 +136,23 @@ impl Editor {
     fn frame(
         &mut self,
         generation: String,
-        cpu_bp: Option<u16>,
-        memory_bp: Option<u16>,
+        values: Values,
         brightness: u8,
     ) -> Result<PreviewFrame, String> {
         self.draft.check(&generation)?;
-        let cpu = cpu_bp.map(MetricSample::ready).transpose()?;
-        let memory = memory_bp.map(MetricSample::ready).transpose()?;
+        let cpu = values.cpu.map(MetricSample::ready).transpose()?;
+        let memory = values.memory.map(MetricSample::ready).transpose()?;
+        let level = values.level.map(MetricSample::ready).transpose()?;
+        if values.charging.is_some_and(|bp| !matches!(bp, 0 | 10000)) {
+            return Err("Charging must be on or off.".into());
+        }
+        let charging = values.charging.map(MetricSample::ready).transpose()?;
         let snapshot = MetricSnapshot::capture(self.runtime.requirements().metrics, |metric| {
             let sample = match metric {
                 Metric::CpuUsage => cpu,
                 Metric::MemoryUsage => memory,
-                Metric::BatteryLevel | Metric::BatteryCharging => None,
+                Metric::BatteryLevel => level,
+                Metric::BatteryCharging => charging,
             }
             .unwrap_or(MetricSample::UNAVAILABLE);
             MetricObservation {
@@ -325,11 +330,13 @@ pub fn edit_draft(
         .edit(&generation, edit, group)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Values {
     cpu: Option<u16>,
     memory: Option<u16>,
+    level: Option<u16>,
+    charging: Option<u16>,
 }
 
 #[tauri::command]
@@ -344,7 +351,7 @@ pub fn preview_frame(
 ) -> Result<(), String> {
     let (frame, required, live) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
-        let frame = editor.frame(generation, values.cpu, values.memory, brightness)?;
+        let frame = editor.frame(generation, values, brightness)?;
         (
             frame,
             editor.runtime.requirements().metrics,
@@ -365,6 +372,9 @@ pub fn preview_frame(
         println!("Studio smoke: live meter frame sent");
         if required.contains(Metric::CpuUsage) && required.contains(Metric::MemoryUsage) {
             println!("Studio smoke: CPU and RAM active");
+        }
+        if required.contains(Metric::BatteryLevel) {
+            println!("Studio smoke: battery level active");
         }
         app.exit(0);
     }
@@ -418,8 +428,111 @@ mod tests {
 
     fn render(editor: &mut Editor, ram: Option<u16>) -> PreviewFrame {
         editor
-            .frame(editor.draft.view().generation, Some(5000), ram, 255)
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    cpu: Some(5000),
+                    memory: ram,
+                    ..Default::default()
+                },
+                255,
+            )
             .unwrap()
+    }
+
+    #[test]
+    fn dashboard_is_a_fresh_undoable_draft_with_three_independent_rows() {
+        let mut editor = Editor::new().unwrap();
+        let before = editor.draft.doc.clone();
+        apply(&mut editor, Edit::Dashboard);
+        let first = editor.draft.doc.clone();
+        assert_eq!(first.name, "System dashboard");
+        assert_eq!(first.layers.len(), 3);
+        assert_eq!(first.signals.len(), 3);
+        assert_ne!(first.id, "system-dashboard");
+        let view = serde_json::to_value(editor.draft.view()).unwrap();
+        assert_eq!(view["dirty"], true);
+        assert_eq!(view["stored"], false);
+        for (cpu, memory, level, counts) in [
+            (Some(5000), Some(6000), Some(7500), [6, 6, 3]),
+            (Some(10000), Some(0), Some(2500), [12, 0, 1]),
+            (Some(9999), Some(9999), Some(9999), [11, 9, 3]),
+            (None, Some(10000), None, [0, 10, 0]),
+            (Some(5000), None, Some(10000), [6, 0, 4]),
+            (Some(5000), Some(6000), None, [6, 6, 0]),
+        ] {
+            let values = Values {
+                cpu,
+                memory,
+                level,
+                charging: None,
+            };
+            let frame = editor
+                .frame(editor.draft.view().generation, values, 255)
+                .unwrap();
+            for (layer, count) in first.layers.iter().zip(counts) {
+                assert_eq!(frame.meters[&layer.id].lit, count);
+                let underglow::setup::Target::Selection { keys, .. } = &layer.target else {
+                    panic!()
+                };
+                for (i, name) in keys.iter().enumerate() {
+                    let idx = editor.keys.iter().position(|(key, _)| key == name).unwrap();
+                    assert_eq!(frame.rgb[idx] != [0; 3], i < count, "{name}");
+                }
+            }
+        }
+        apply(&mut editor, simulate(&first.signals[2].id, Some(0)));
+        apply(&mut editor, Edit::Undo);
+        assert_eq!(editor.draft.doc, before);
+        assert!(editor.draft.live());
+        apply(&mut editor, Edit::Dashboard);
+        assert_ne!(editor.draft.doc.id, first.id);
+        assert_ne!(editor.draft.doc.signals[0].id, first.signals[0].id);
+    }
+
+    #[test]
+    fn live_charging_does_not_depend_on_capacity_and_can_be_simulated() {
+        let mut editor = Editor::new().unwrap();
+        apply(
+            &mut editor,
+            Edit::CreateSignal {
+                metric: Metric::BatteryCharging,
+                name: "Charging".into(),
+                min_bp: 0,
+                max_bp: 10000,
+                destination: Destination::Meter {
+                    keys: vec!["Space".into()],
+                },
+            },
+        );
+        let frame = |editor: &mut Editor, charging| {
+            editor.frame(
+                editor.draft.view().generation,
+                Values {
+                    charging,
+                    ..Default::default()
+                },
+                255,
+            )
+        };
+        assert!(frame(&mut editor, Some(1)).is_err());
+        assert_eq!(
+            frame(&mut editor, None).unwrap().meters["meter-1"].normalized,
+            None
+        );
+        assert_eq!(
+            frame(&mut editor, Some(10000)).unwrap().meters["meter-1"].lit,
+            1
+        );
+        assert_eq!(
+            frame(&mut editor, Some(0)).unwrap().meters["meter-1"].normalized,
+            Some(0)
+        );
+        apply(&mut editor, simulate("signal-1", Some(10000)));
+        assert_eq!(
+            frame(&mut editor, Some(0)).unwrap().meters["meter-1"].lit,
+            1
+        );
     }
 
     #[test]
@@ -450,7 +563,19 @@ mod tests {
         assert_eq!(frame.meters["meter-2"].normalized, Some(5000));
         assert_eq!(frame.meters["meter-3"].lit, 2);
         apply(&mut editor, simulate("signal-2", Some(9500)));
-        assert!(editor.frame(frame.generation, None, None, 255).is_err());
+        assert!(
+            editor
+                .frame(
+                    frame.generation,
+                    Values {
+                        cpu: None,
+                        memory: None,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .is_err()
+        );
         let frame = render(&mut editor, Some(7000));
         assert_eq!(frame.meters["meter-1"].lit, 7);
         assert_eq!(frame.meters["meter-2"].lit, 9);
@@ -614,7 +739,15 @@ mod tests {
         editor.install(compile(&doc, &editor.info).unwrap());
         editor.draft.replace(origin.clone(), doc.clone());
         let frame = editor
-            .frame(editor.draft.view().generation, Some(5000), None, 255)
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    cpu: Some(5000),
+                    memory: None,
+                    ..Default::default()
+                },
+                255,
+            )
             .unwrap();
         assert_eq!(frame.meters["cpu-row"].lit, 6);
         assert_eq!(frame.meters["ram-row"].normalized, None);
@@ -655,17 +788,47 @@ mod tests {
         apply(&mut editor, create(Metric::MemoryUsage));
         assert_eq!(editor.draft.doc.schema_version, 3);
         let frame = editor
-            .frame("2".into(), Some(2500), Some(6000), 255)
+            .frame(
+                "2".into(),
+                Values {
+                    cpu: Some(2500),
+                    memory: Some(6000),
+                    ..Default::default()
+                },
+                255,
+            )
             .unwrap();
         assert_eq!(frame.meters["meter-1"].lit, 3);
         assert_eq!(frame.meters["meter-2"].lit, 6);
         let index = |name: &str| editor.keys.iter().position(|(s, _)| s == name).unwrap();
         assert_eq!(frame.rgb[index("1")], [56, 189, 248]);
         assert_eq!(frame.rgb[index("7")], [0; 3]);
-        let frame = editor.frame("2".into(), None, Some(6000), 255).unwrap();
+        let frame = editor
+            .frame(
+                "2".into(),
+                Values {
+                    cpu: None,
+                    memory: Some(6000),
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
         assert!(!frame.meters["meter-1"].active);
         assert_eq!(frame.meters["meter-2"].lit, 6);
-        assert!(editor.frame("2".into(), None, Some(10001), 255).is_err());
+        assert!(
+            editor
+                .frame(
+                    "2".into(),
+                    Values {
+                        cpu: None,
+                        memory: Some(10001),
+                        ..Default::default()
+                    },
+                    255
+                )
+                .is_err()
+        );
         apply(&mut editor, Edit::Undo);
         assert_eq!(editor.draft.doc.schema_version, 2);
     }
@@ -678,7 +841,17 @@ mod tests {
         let original = editor.draft.doc.clone();
         assert_eq!(original.signals.len(), 1);
         assert_eq!(original.layers.len(), 1);
-        let frame = editor.frame("1".into(), Some(5000), None, 255).unwrap();
+        let frame = editor
+            .frame(
+                "1".into(),
+                Values {
+                    cpu: Some(5000),
+                    memory: None,
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
         let index = |name: &str| editor.keys.iter().position(|(s, _)| s == name).unwrap();
         assert_eq!(frame.meters["meter-1"].lit, 6);
         assert_eq!(frame.rgb[index("F1")], [45, 212, 191]);
@@ -700,17 +873,62 @@ mod tests {
             }),
         );
         apply(&mut editor, meter(Change::Brightness { brightness: 128 }));
-        let full = editor.frame("4".into(), Some(10000), None, 255).unwrap();
+        let full = editor
+            .frame(
+                "4".into(),
+                Values {
+                    cpu: Some(10000),
+                    memory: None,
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
         assert_eq!(full.rgb[arrow], [128, 0, 0]);
         assert_ne!(full.rgb[space], [0; 3]);
         assert_ne!(full.rgb[a], [0; 3]);
         assert_eq!(full.rgb.iter().filter(|rgb| **rgb != [0; 3]).count(), 3);
         assert_eq!(
-            editor.frame("4".into(), None, None, 255).unwrap().rgb,
+            editor
+                .frame(
+                    "4".into(),
+                    Values {
+                        cpu: None,
+                        memory: None,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .unwrap()
+                .rgb,
             vec![[0; 3]; editor.keys.len()]
         );
-        assert!(editor.frame("4".into(), Some(10001), None, 255).is_err());
-        assert!(editor.frame("1".into(), Some(5000), None, 255).is_err());
+        assert!(
+            editor
+                .frame(
+                    "4".into(),
+                    Values {
+                        cpu: Some(10001),
+                        memory: None,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .is_err()
+        );
+        assert!(
+            editor
+                .frame(
+                    "1".into(),
+                    Values {
+                        cpu: Some(5000),
+                        memory: None,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .is_err()
+        );
         for _ in 0..3 {
             apply(&mut editor, Edit::Undo);
         }
@@ -754,7 +972,17 @@ mod tests {
             assert!(editor.edit("3", edit, None).is_err());
             assert_eq!(editor.draft.doc, before);
         }
-        let frame = editor.frame("3".into(), Some(3750), None, 255).unwrap();
+        let frame = editor
+            .frame(
+                "3".into(),
+                Values {
+                    cpu: Some(3750),
+                    memory: None,
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
         assert_eq!(frame.meters.len(), 2);
         for value in frame.meters.values() {
             assert_eq!(value.lit, 3);

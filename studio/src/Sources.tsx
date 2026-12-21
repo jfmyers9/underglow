@@ -113,7 +113,8 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
         <RangeFields fields={fields} initial={["0","100"]} update={change}/>}
       {draft.signals.length >= 16 && <p className="invalid">This setup already has 16 signals. Reuse one or delete an unused signal.</p>}
     </>}
-    {metric.startsWith("battery.") && <p className="shared">Battery signals can be simulated. Remove them before saving with this engine.</p>}
+    {metric.startsWith("battery.") && sample(metric).value === null &&
+      <p className="shared">{sample(metric).status}. You can still simulate this signal.</p>}
     {error && <p className="invalid" role="alert">{error}</p>}
     {bind ? <button className="primary" disabled={!valid || pending} onClick={() => submit()}>
       {signal ? "Use for " : "Create and link to "}{bind.name}</button> :
@@ -123,7 +124,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
 }
 
 function SignalReading({ metric, sample }: { metric: Metric; sample: SourceReading }) {
-  if (metric.startsWith("battery.")) return null;
+  if (metric === "battery.charging" || (metric === "battery.level" && sample.value === null)) return null;
   return <div className="source-reading">
     <div className="line"><span>{sample.status}</span><output>{display(metric, sample.value)}</output></div>
     <div><i style={{width: (sample.value ?? 0) / 100 + "%"}}/></div>

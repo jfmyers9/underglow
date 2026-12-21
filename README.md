@@ -26,8 +26,9 @@ The macOS DMG and Linux archive include a matching engine and companion.
 
 [Studio](studio/README.md) is the experimental visual editor for macOS and
 Linux. Run `npm --prefix studio ci` once, then `make studio`. Choose **Start
-engine** if offline. Choose **New setup** and **Sources** to build a live CPU
-meter on an 80HE ANSI. **Save setup** stores the setup in the engine library
+engine** if offline. Choose **New setup → System dashboard** for CPU on
+F1–F12, RAM on the number row and battery level on the arrows of an 80HE
+ANSI. Add a charging indicator from **Sources**. **Save setup** stores the setup in the engine library
 and leaves lighting paused. Use **Library** to reopen a saved setup.
 
 For physical output, [build the RGB SDK](#1-build-the-rgb-sdk), switch to

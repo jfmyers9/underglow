@@ -1,11 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
+import type { LiveMetric, Samples } from "./liveSamples";
+
 export type RGB = [number, number, number];
 export type Stops = [RGB, RGB, RGB];
 export type Key = [name: string, row: number, column: number];
 export type Signal = {
-  metric: "cpu.usage" | "memory.usage" | "battery.level" | "battery.charging";
+  metric: LiveMetric;
   id: string; name: string; min_bp: number; max_bp: number;
 };
 export type Meter = { signal: string; colors: Stops; keys: string[] };
@@ -28,7 +30,7 @@ export type Change =
   | { kind: "remove" };
 export type Destination = { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string };
 export type Edit =
-  | { kind: "new" | "undo" | "discard" }
+  | { kind: "new" | "dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
   | { kind: "save"; expected: Origin; pause: boolean; copy: string | null }
   | { kind: "resume" | "pause"; expected: Origin }
@@ -116,11 +118,11 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        accept(next, ["load", "add", "discard", "new"].includes(edit.kind)
+        accept(next, ["load", "add", "discard", "new", "dashboard"].includes(edit.kind)
           || (edit.kind === "create-signal" && edit.destination.kind === "meter"));
         if (edit.kind !== "simulate" && edit.kind !== "all-live") setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
-        if (["load", "discard", "undo", "new"].includes(edit.kind)) resetForms(n => n + 1);
+        if (["load", "discard", "undo", "new", "dashboard"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
       } catch (error) {
         setError(String(error));
@@ -153,29 +155,35 @@ type Frame = {
   generation: string; sequence: string; rgb: RGB[];
   meters: Record<string, { lit: number; normalized: number | null; active: boolean }>;
 };
-type Request = { generation: string; valueBp: number | null; memoryBp: number | null; brightness: number; source: string; animated: boolean };
+type Values = { cpu: number | null; memory: number | null; level: number | null; charging: number | null };
+type Request = { generation: string; values: Values; brightness: number; source: string; animated: boolean };
 
-function receiveFrame({ generation, brightness, valueBp, memoryBp }: Request) {
+function receiveFrame({ generation, brightness, values }: Request) {
   return new Promise<Frame>((resolve, reject) => {
     const channel = new Channel<Frame>(resolve);
-    invoke("preview_frame", { generation, brightness, values: { cpu: valueBp, memory: memoryBp }, channel }).catch(reject);
+    invoke("preview_frame", { generation, brightness, values, channel }).catch(reject);
   });
 }
 
 // Pull the next frame only after delivery. Changes during a render replace
 // the pending input, never queue up obsolete frames or request engine samples.
 export function useFrame(visible: boolean, generation: string | undefined, animated: boolean,
-  valueBp: number | null, memoryBp: number | null, brightness: number, source: string) {
+  samples: Samples, brightness: number, identity: string) {
+  const cpu = samples["cpu.usage"]?.value_bp ?? null;
+  const memory = samples["memory.usage"]?.value_bp ?? null;
+  const level = samples["battery.level"]?.value_bp ?? null;
+  const charging = samples["battery.charging"]?.value_bp ?? null;
+  const source = identity + [cpu, memory, level, charging].map(v => v !== null).join(",");
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const nextFrame = useRef(0);
   const sequence = useRef(-1n);
   const timer = useRef<number | undefined>(undefined);
-  const [last, setLast] = useState<{ frame: Frame; source: string; cpu: boolean; memory: boolean }>();
+  const [last, setLast] = useState<{ frame: Frame; source: string }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, valueBp, memoryBp, brightness, source };
+    const request = { generation, animated, values: {cpu, memory, level, charging}, brightness, source };
 
     async function render() {
       const input = latest.current;
@@ -191,7 +199,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
         const frame = await receiveFrame(input);
         if (input === latest.current && frame.generation === input.generation && BigInt(frame.sequence) > sequence.current) {
           sequence.current = BigInt(frame.sequence);
-          setLast({ frame, source: input.source, cpu: input.valueBp !== null, memory: input.memoryBp !== null });
+          setLast({ frame, source: input.source });
           setFailed(false);
         }
       } catch {
@@ -213,11 +221,10 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
       window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [visible, generation, animated, valueBp, memoryBp, brightness, source]);
+  }, [visible, generation, animated, cpu, memory, level, charging, brightness, source]);
 
   // Retain the last delivered pixels during a drag. The source identity
   // changes on document edits, engine changes and Live/Simulate switches.
-  const frame = last && last.source === source && last.cpu === (valueBp !== null) && last.memory === (memoryBp !== null)
-    ? last.frame : undefined;
+  const frame = last?.source === source ? last.frame : undefined;
   return { frame, failed };
 }

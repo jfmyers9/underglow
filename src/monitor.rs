@@ -6,16 +6,16 @@ use std::time::{Duration, Instant, SystemTime};
 use underglow::meter::{Health, MetricObservation, MetricSample};
 use underglow::setup::Metric;
 
-pub(crate) trait Provider: Default + 'static {
+pub(crate) trait Provider<const N: usize = 1>: Default + 'static {
     const METRIC: Metric;
     const THREAD: &'static str;
     fn interval() -> Duration {
         Self::METRIC.provider().poll_interval()
     }
-    fn sample(&mut self, since_previous: Option<Duration>) -> MetricSample;
+    fn sample(&mut self, since_previous: Option<Duration>) -> [MetricSample; N];
 }
 
-const LEASE: Duration = Duration::from_secs(5);
+const MIN_LEASE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 struct Stamp {
@@ -41,43 +41,47 @@ impl Stamp {
 }
 
 #[derive(Default)]
-struct Slot {
-    demand: Option<Stamp>,
-    latest: Option<(Stamp, MetricSample)>,
+struct Slot<const N: usize> {
+    demand: Option<(Stamp, Duration)>,
+    latest: Option<(Stamp, [MetricSample; N])>,
     sequence: u64,
     reset: bool,
     stop: bool,
 }
 
-impl Slot {
+impl<const N: usize> Slot<N> {
     fn demanded(&self, now: Stamp) -> bool {
         self.demand
-            .and_then(|last| now.since(last))
-            .is_some_and(|age| age < LEASE)
+            .is_some_and(|(last, lease)| now.since(last).is_some_and(|age| age < lease))
     }
 
-    fn renew(&mut self, now: Stamp, metric: Metric) -> MetricObservation {
+    fn renew(&mut self, now: Stamp, metric: Metric) -> [MetricObservation; N] {
         if !self.demanded(now) {
             self.reset = true;
             self.latest = None;
             self.sequence += 1;
         }
-        self.demand = Some(now);
+        let lease = MIN_LEASE.max(metric.provider().poll_interval() * 2);
+        self.demand = Some((now, lease));
         let age = self.latest.and_then(|(at, _)| now.since(at));
-        let sample = match self.latest {
-            None => MetricSample::WARMING,
-            Some((_, sample)) if sample.health() == Health::Unavailable => sample,
-            Some((_, sample)) if age.is_some_and(|age| age < metric.max_age()) => sample,
-            _ => MetricSample::STALE,
-        };
-        MetricObservation {
-            sample,
-            sequence: self.sequence,
-            age,
-        }
+        let samples = self
+            .latest
+            .map_or([MetricSample::WARMING; N], |(_, samples)| samples);
+        samples.map(|sample| {
+            let expired = self.latest.is_some() && age.is_none_or(|age| age >= metric.max_age());
+            MetricObservation {
+                sample: if expired && sample.health() != Health::Unavailable {
+                    MetricSample::STALE
+                } else {
+                    sample
+                },
+                sequence: self.sequence,
+                age,
+            }
+        })
     }
 
-    fn publish(&mut self, at: Stamp, sample: MetricSample) {
+    fn publish(&mut self, at: Stamp, sample: [MetricSample; N]) {
         // An in-flight result from before a lease renewal must not become current.
         if !self.reset && self.demanded(at) {
             self.sequence += 1;
@@ -86,7 +90,7 @@ impl Slot {
     }
 }
 
-fn run<P: Provider>(slot: Arc<Mutex<Slot>>) {
+fn run<const N: usize, P: Provider<N>>(slot: Arc<Mutex<Slot<N>>>) {
     let interval = P::interval();
     let mut provider = None;
     let mut previous = None;
@@ -114,44 +118,52 @@ fn run<P: Provider>(slot: Arc<Mutex<Slot>>) {
             thread::park_timeout(interval - age);
             continue;
         }
+        let gap = provider.as_ref().and(gap);
         let sample = provider.get_or_insert_with(P::default).sample(gap);
         let mut state = slot.lock().unwrap();
         let done = Stamp::now();
         let slow = done
             .since(now)
             .is_none_or(|elapsed| elapsed >= P::METRIC.max_age());
-        let sample = if slow { MetricSample::STALE } else { sample };
+        let sample = if slow {
+            [MetricSample::STALE; N]
+        } else {
+            sample
+        };
         state.publish(done, sample);
         drop(state);
-        if matches!(sample.health(), Health::Unavailable | Health::Stale) {
+        if sample
+            .iter()
+            .all(|s| matches!(s.health(), Health::Unavailable | Health::Stale))
+        {
             provider = None;
-            previous = None;
-        } else {
-            previous = Some(done);
         }
+        // A spurious wake or an unconsumed unpark must not cause a tight
+        // retry loop on machines without batteries.
+        previous = Some(done);
         // Start the next interval after the read. Never catch up missed ticks.
         thread::park_timeout(interval);
     }
 }
 
-struct Worker {
-    slot: Arc<Mutex<Slot>>,
+struct Worker<const N: usize> {
+    slot: Arc<Mutex<Slot<N>>>,
     handle: Option<JoinHandle<()>>,
 }
 
-impl Worker {
-    fn start<P: Provider>() -> Self {
+impl<const N: usize> Worker<N> {
+    fn start<P: Provider<N>>() -> Self {
         let slot = Arc::new(Mutex::new(Slot::default()));
         let state = slot.clone();
         let handle = thread::Builder::new()
             .name(P::THREAD.into())
-            .spawn(move || run::<P>(state))
+            .spawn(move || run::<N, P>(state))
             .ok();
         Self { slot, handle }
     }
 }
 
-impl Drop for Worker {
+impl<const N: usize> Drop for Worker<N> {
     fn drop(&mut self) {
         if let Some(handle) = self.handle.take() {
             self.slot.lock().unwrap_or_else(|e| e.into_inner()).stop = true;
@@ -162,14 +174,20 @@ impl Drop for Worker {
 }
 
 #[derive(Clone)]
-pub(crate) struct Monitor {
-    worker: Arc<OnceLock<Worker>>,
-    start: fn() -> Worker,
+pub(crate) struct Monitor<const N: usize = 1> {
+    worker: Arc<OnceLock<Worker<N>>>,
+    start: fn() -> Worker<N>,
     metric: Metric,
 }
 
-impl Monitor {
-    pub fn new<P: Provider>() -> Self {
+impl Monitor<1> {
+    pub fn read(&self) -> MetricObservation {
+        self.read_all()[0]
+    }
+}
+
+impl<const N: usize> Monitor<N> {
+    pub fn new<P: Provider<N>>() -> Self {
         Self {
             worker: Arc::default(),
             start: Worker::start::<P>,
@@ -182,13 +200,13 @@ impl Monitor {
         self.worker.get().is_some()
     }
 
-    pub fn read(&self) -> MetricObservation {
+    pub fn read_all(&self) -> [MetricObservation; N] {
         let worker = self.worker.get_or_init(self.start);
         let Some(handle) = worker.handle.as_ref().filter(|h| !h.is_finished()) else {
-            return MetricObservation::default();
+            return [MetricObservation::default(); N];
         };
         let Ok(mut slot) = worker.slot.lock() else {
-            return MetricObservation::default();
+            return [MetricObservation::default(); N];
         };
         let reading = slot.renew(Stamp::now(), self.metric);
         if slot.reset {
@@ -212,41 +230,41 @@ mod tests {
 
     #[test]
     fn clients_share_latest_until_expiry_and_late_publications_are_discarded() {
-        let mut slot = Slot::default();
+        let mut slot = Slot::<1>::default();
         let start = Stamp::now();
         assert!(!slot.demanded(start));
         assert_eq!(
-            slot.renew(start, Metric::CpuUsage).sample.health(),
+            slot.renew(start, Metric::CpuUsage)[0].sample.health(),
             Health::Warming
         );
         slot.reset = false;
-        slot.publish(start, MetricSample::ready(0).unwrap());
-        let first = slot.renew(later(start, 1), Metric::CpuUsage);
-        let second = slot.renew(later(start, 2), Metric::CpuUsage);
+        slot.publish(start, [MetricSample::ready(0).unwrap()]);
+        let first = slot.renew(later(start, 1), Metric::CpuUsage)[0];
+        let second = slot.renew(later(start, 2), Metric::CpuUsage)[0];
         assert_eq!(first.sequence, second.sequence);
         assert_eq!(second.age, Some(Duration::from_secs(2)));
         assert_eq!(second.sample.value_bp(), Some(0));
-        let stale = slot.renew(later(start, 3), Metric::CpuUsage);
+        let stale = slot.renew(later(start, 3), Metric::CpuUsage)[0];
         assert_eq!(stale.sample.health(), Health::Stale);
         assert!(stale.sample.value_bp().is_none());
-        slot.publish(later(start, 4), MetricSample::UNAVAILABLE);
+        slot.publish(later(start, 4), [MetricSample::UNAVAILABLE]);
         assert_eq!(
-            slot.renew(later(start, 4), Metric::CpuUsage)
+            slot.renew(later(start, 4), Metric::CpuUsage)[0]
                 .sample
                 .health(),
             Health::Unavailable
         );
         assert!(slot.demanded(later(start, 8)));
         assert!(!slot.demanded(later(start, 9)));
-        let renewed = slot.renew(later(start, 9), Metric::CpuUsage);
+        let renewed = slot.renew(later(start, 9), Metric::CpuUsage)[0];
         assert!(renewed.sequence > first.sequence);
         assert_eq!(renewed.sample.health(), Health::Warming);
-        slot.publish(later(start, 9), MetricSample::ready(8000).unwrap());
+        slot.publish(later(start, 9), [MetricSample::ready(8000).unwrap()]);
         assert!(slot.latest.is_none());
         slot.reset = false;
-        slot.publish(later(start, 10), MetricSample::ready(6000).unwrap());
+        slot.publish(later(start, 10), [MetricSample::ready(6000).unwrap()]);
         assert_eq!(
-            slot.renew(later(start, 10), Metric::CpuUsage)
+            slot.renew(later(start, 10), Metric::CpuUsage)[0]
                 .sample
                 .value_bp(),
             Some(6000)
@@ -254,31 +272,63 @@ mod tests {
         let mut wake = later(start, 11);
         wake.wall += Duration::from_secs(3600);
         assert_eq!(
-            slot.renew(wake, Metric::CpuUsage).sample.health(),
+            slot.renew(wake, Metric::CpuUsage)[0].sample.health(),
             Health::Warming
         );
     }
 
     #[test]
     fn ram_stales_after_six_seconds_and_reset_discards_inflight_results() {
-        let mut slot = Slot::default();
+        let mut slot = Slot::<1>::default();
         let start = Stamp::now();
         let ram = Metric::MemoryUsage;
         slot.renew(start, ram);
         slot.reset = false;
-        slot.publish(start, MetricSample::ready(4200).unwrap());
-        let first = slot.renew(later(start, 3), ram);
-        let second = slot.renew(later(start, 5), ram);
+        slot.publish(start, [MetricSample::ready(4200).unwrap()]);
+        let first = slot.renew(later(start, 3), ram)[0];
+        let second = slot.renew(later(start, 5), ram)[0];
         assert_eq!(first.sequence, second.sequence);
         assert_eq!(second.sample.value_bp(), Some(4200));
         assert_eq!(
-            slot.renew(later(start, 6), ram).sample.health(),
+            slot.renew(later(start, 6), ram)[0].sample.health(),
             Health::Stale
         );
         let mut wake = later(start, 7);
         wake.wall += Duration::from_secs(120);
-        assert_eq!(slot.renew(wake, ram).sample.health(), Health::Warming);
-        slot.publish(wake, MetricSample::ready(7777).unwrap());
+        assert_eq!(slot.renew(wake, ram)[0].sample.health(), Health::Warming);
+        slot.publish(wake, [MetricSample::ready(7777).unwrap()]);
+        assert!(slot.latest.is_none());
+    }
+
+    #[test]
+    fn battery_fields_share_a_lease_epoch_and_expire_together() {
+        let mut slot = Slot::<2>::default();
+        let start = Stamp::now();
+        let metric = Metric::BatteryLevel;
+        slot.renew(start, metric);
+        slot.reset = false;
+        let pair = [
+            MetricSample::ready(7500).unwrap(),
+            MetricSample::ready(0).unwrap(),
+        ];
+        slot.publish(start, pair);
+        assert!(slot.demanded(later(start, 6)));
+        let [level, charging] = slot.renew(later(start, 8), metric);
+        assert_eq!(level.sequence, charging.sequence);
+        assert_eq!(level.age, charging.age);
+        assert_eq!(charging.sample.value_bp(), Some(0));
+        assert_eq!(level.sample.value_bp(), Some(7500));
+        let stale = slot.renew(later(start, 15), metric);
+        assert!(stale.iter().all(|s| s.sample.health() == Health::Stale));
+        assert!(!slot.demanded(later(start, 25)));
+        let mut wake = later(start, 16);
+        wake.wall += Duration::from_secs(60);
+        assert!(
+            slot.renew(wake, metric)
+                .iter()
+                .all(|s| s.sample.health() == Health::Warming)
+        );
+        slot.publish(wake, pair);
         assert!(slot.latest.is_none());
     }
 

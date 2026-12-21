@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { display, needsReading, override, presets, range, reading } from "../src/signals.ts";
+import { display, idleBatteryLayers, needsReading, override, presets, range, reading } from "../src/signals.ts";
 
 const ram = "memory.usage";
 const cpu = "cpu.usage";
@@ -41,4 +41,40 @@ test("source health distinguishes a zero, unavailable reading and unsupported en
   assert.equal(display("battery.charging", 0), "Off");
   assert.equal(display("battery.charging", 10000), "On");
   assert.deepEqual(presets["Number row"], [..."1234567890"]);
+});
+
+test("unavailable battery fields affect only linked, enabled, live meters", () => {
+  const level = "battery.level", charging = "battery.charging";
+  const battery = {
+    ...draft, overrides:{},
+    signals:[{id:"a",metric:level},{id:"b",metric:charging},{id:"c",metric:cpu}],
+    layers:draft.layers.map((l,i) => ({...l, name:["Arrows","Space","CPU"][i]})),
+  };
+  const unavailable = {health:"unavailable", reason:"no_battery", value_bp:null};
+  const samples = {[level]:{health:"ready",value_bp:0,age_ms:0},[charging]:unavailable};
+  const show = metric => reading(metric, "connected", [level, charging], samples);
+  assert.equal(show(level).value, 0);
+  assert.match(show(charging).status,/No system battery/);
+  assert.deepEqual(idleBatteryLayers(battery,samples), [{name:"Space",metric:charging}]);
+  assert.deepEqual(idleBatteryLayers({...battery,overrides:{b:0}},samples), []);
+  samples[charging]={...unavailable, reason:"missing_field"};
+  assert.match(show(charging).status,/Charging state unknown/);
+  battery.layers[1].enabled=false;
+  assert.deepEqual(idleBatteryLayers(battery,samples), []);
+  samples[level]={...unavailable, reason:"incompatible_units"};
+  assert.match(show(level).status,/combine/);
+  assert.match(reading(level,"connected",[cpu],samples).status,/Update/);
+});
+
+test("a live battery monitor shows charging and capacity from the same batch", () => {
+  const level = "battery.level", charging = "battery.charging";
+  const doc = { signals:[{id:"level", metric:level}], layers:[], overrides:{} };
+  assert.equal(needsReading(doc,charging,"level",false), true);
+  assert.equal(needsReading(doc,charging,undefined,false), false);
+  assert.equal(needsReading({...doc,overrides:{level:5000}},charging,"level",false), false);
+  const samples = {
+    [level]:{health:"ready",value_bp:10000,age_ms:50},
+    [charging]:{health:"ready",value_bp:0,age_ms:50},
+  };
+  assert.deepEqual(reading(level, "connected", [level,charging], samples).battery,{level:10000,charging:0});
 });

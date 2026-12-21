@@ -38,26 +38,51 @@ pub enum Health {
     Unavailable,
 }
 
+/// Stable, non-sensitive causes for unavailable system readings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnavailableReason {
+    NoBattery,
+    MissingField,
+    IncompatibleUnits,
+    ReadFailed,
+}
+
 /// A missing observation has no numeric value. Ready zero is a valid reading.
 #[derive(Clone, Copy, Debug)]
 pub struct MetricSample {
     health: Health,
+    reason: Option<UnavailableReason>,
     value_bp: Option<u16>,
 }
 
 impl MetricSample {
     pub const WARMING: Self = Self {
         health: Health::Warming,
+        reason: None,
         value_bp: None,
     };
     pub const STALE: Self = Self {
         health: Health::Stale,
+        reason: None,
         value_bp: None,
     };
     pub const UNAVAILABLE: Self = Self {
         health: Health::Unavailable,
+        reason: None,
         value_bp: None,
     };
+
+    pub fn unavailable(reason: UnavailableReason) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::UNAVAILABLE
+        }
+    }
+
+    pub fn reason(self) -> Option<UnavailableReason> {
+        self.reason
+    }
 
     pub fn health(self) -> Health {
         self.health
@@ -77,6 +102,7 @@ impl MetricSample {
         }
         Ok(Self {
             health: Health::Ready,
+            reason: None,
             value_bp: Some(value_bp),
         })
     }

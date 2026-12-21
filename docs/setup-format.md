@@ -46,11 +46,11 @@ One basis point is 0.01%.
 | `battery.charging` | Charging state | Fixed `min_bp = 0`, `max_bp = 10000` |
 
 Charging uses 0 for off and 10000 for on. A missing reading is unavailable.
-The [CPU and RAM dashboard](../examples/cpu-memory.json) uses both live
-metrics. The engine also stores battery definitions. Battery readings remain
-unavailable until a provider is added. Studio requires live support for each
-signal before pausing to save. The library and setup CLI retain support for
-all four definitions.
+The [system dashboard](../examples/system-dashboard.json) uses battery
+level on the four arrows alongside the CPU and RAM rows. Charging is an
+optional, separate signal. Studio checks that the engine supports each
+metric before pausing to save. A missing battery leaves only the affected
+meters idle and does not prevent saving or resuming.
 
 A layer with `kind = "gradient-meter"` references the signal by `signal_id`
 and supplies exactly three RGB byte triples in `colors`. Multiple layers
@@ -77,9 +77,22 @@ Linux uses total minus available. macOS counts internal pages less purgeable
 pages, plus wired and compressed pages. The ratio excludes swap and process
 limits. A failed measurement contributes no pixels. A measured zero is valid.
 
+Battery level and charging share one observation every five seconds on
+demand. macOS uses the present internal battery reported by IOPowerSources.
+Linux reads system batteries from the [power supply class](https://docs.kernel.org/power/power_supply_class.html)
+under `/sys/class/power_supply`, excluding UPS
+and peripheral batteries. One battery uses reported capacity or a matched
+remaining/full pair. Multiple packs require comparable energy counters
+and use the ratio of sums. Charging is on if any pack is charging and off
+only when all explicitly report off. Missing status leaves capacity usable.
+
+An unavailable battery reading can include a `reason` of `no_battery`,
+`missing_field`, `incompatible_units` or `read_failed`. The worker keeps
+checking while there is demand.
+
 ```sh
 underglow control studio-info
-underglow control studio-samples cpu.usage memory.usage
+underglow control studio-samples cpu.usage memory.usage battery.level battery.charging
 underglow control preview
 ```
 
@@ -96,8 +109,9 @@ The response contains an engine `generation` and a `samples` map keyed by
 the requested IDs. Each entry carries a decimal-string `sequence`, `age_ms`,
 `health` and `value_bp`. Compare sequence numbers within the same provider
 and engine generation. Warming, stale and unavailable readings have null
-values. CPU expires at three seconds and RAM at six. A request renews demand
-for five seconds, even when lighting is paused. Only enabled meter layers
+values. CPU expires at three seconds, RAM at six and battery readings at
+fifteen. A request renews demand for five seconds for CPU and RAM, or ten
+seconds for battery, even when lighting is paused. Only enabled meter layers
 renew demand from active lighting.
 
 `control preview` returns readings and per-layer `preview.meters` from the

@@ -18,13 +18,13 @@ impl Provider for Cpu {
             .max(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL)
     }
 
-    fn sample(&mut self, gap: Option<Duration>) -> MetricSample {
+    fn sample(&mut self, gap: Option<Duration>) -> [MetricSample; 1] {
         if !sysinfo::IS_SUPPORTED_SYSTEM {
-            return MetricSample::UNAVAILABLE;
+            return [MetricSample::UNAVAILABLE];
         }
         self.0.refresh_cpu_usage();
         let percent = (!self.0.cpus().is_empty()).then(|| self.0.global_cpu_usage());
-        measure(gap, percent)
+        [measure(gap, percent)]
     }
 }
 

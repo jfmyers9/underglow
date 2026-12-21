@@ -3484,6 +3484,8 @@ dependencies = [
  "ctrlc",
  "libc",
  "libloading 0.8.9",
+ "objc2-core-foundation",
+ "objc2-io-kit",
  "serde",
  "serde_json",
  "sysinfo",

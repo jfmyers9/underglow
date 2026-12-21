@@ -9,7 +9,7 @@ export type Output = {
 };
 type Props = {
   draft: Draft; edit: (edit: Edit) => void; engine: string; output: Output | null;
-  active: Origin | null; changed: boolean;
+  active: Origin | null; changed: boolean; batteryWarning: string;
 };
 type Entry = { id: string; name: string; layers: number };
 type Confirmation = { action: "save" | "library" | "resume"; expected: Origin; pause: boolean; brightness: number };
@@ -38,7 +38,7 @@ function Library({ expected, dirty, open }: { expected: Origin; dirty: boolean; 
   </>;
 }
 
-export function SetupActions({ draft, edit, engine, output, active, changed }: Props) {
+export function SetupActions({ draft, edit, engine, output, active, changed, batteryWarning }: Props) {
   const live = Object.keys(draft.overrides).length === 0;
   const [confirm, setConfirm] = useState<Confirmation>();
   const [copy, setCopy] = useState(false);
@@ -71,7 +71,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed }: P
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">{draft.signals.some(s => s.metric.startsWith("battery.")) ? "Battery is preview only" : "Update the engine to save these signals"}</span>}
+        {!compatible && <span className="action-hint">Update the engine to save these signals</span>}
         <button className="primary" disabled={!compatible} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
         </button>
@@ -90,6 +90,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed }: P
           open={id => perform({kind:"load",selected:[confirm.expected,id]})}/>
         : confirm.action === "resume" ? <>
           <p>Run <b>{draft.name}</b> on your physical keyboard with live inputs and engine brightness {confirm.brightness} / 255?</p>
+          {batteryWarning && <p className="shared">{batteryWarning}</p>}
           <p>Underglow takes control of RGB lighting and keeps running after Studio closes. Pause to release the keyboard.</p>
           <div className="actions"><button onClick={close}>Cancel</button>
             <button className="primary" disabled={!saved || !live} onClick={() => perform({kind:"resume",expected:confirm.expected})}>Resume lighting</button></div>

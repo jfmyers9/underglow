@@ -6,12 +6,12 @@ import { Field, Inspector } from "./Inspector";
 
 import { Sources } from "./Sources";
 import { SignalPreview } from "./SignalPreview";
-import { display, labels, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
 type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
-type Modal = "sources" | "discard" | "load" | null;
+type Modal = "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
@@ -22,13 +22,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const meter = layer?.meter;
   const signal = draft?.signals.find(s => s.id === meter?.signal);
   const supported = output?.liveMetrics ?? [];
-  const needs = (metric: "cpu.usage" | "memory.usage") => supported.includes(metric)
-    && needsReading(draft, metric, signal?.id, modal === "sources");
-  const samples = useLiveSamples(visible ? generation : null, !!output?.batch, needs("cpu.usage"), needs("memory.usage"));
+  const requested = metrics.filter(m => supported.includes(m) &&
+    needsReading(draft, m, signal?.id, modal === "sources" || (modal === "new" && m !== "battery.charging")));
+  const samples = useLiveSamples(visible ? generation : null, !!output?.batch, requested);
   const sample = (metric: Metric) => sourceReading(metric, engine, supported, samples);
   const overrides = Object.keys(draft?.overrides ?? {});
   const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
-    samples["cpu.usage"]?.value_bp ?? null, samples["memory.usage"]?.value_bp ?? null, brightness,
+    samples, brightness,
     JSON.stringify([generation, documentRevision, overrides]));
   const reading = frame?.meters[selected];
   const close = () => setModal(null);
@@ -49,6 +49,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const idle = idleBatteryLayers(draft, samples);
+  const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
+    ". Idle until available · " + idle.map(l => l.name).join(", ") : "";
   const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
   const issue = error || (failed ? "Could not render this frame." : "");
   return <div className="editor">
@@ -56,12 +59,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <Field name="Setup name" value={draft.name} commit={name => edit({ kind:"rename", name })}/>
       <span className="badge">{loading ? "Working…" : draft.dirty ? "Unsaved" : draft.stored ? "Saved" : "Draft"}</span>
       <div className="spacer"/>
-      <button onClick={() => edit({ kind:"new" })}>New setup</button>
+      <button onClick={() => setModal("new")}>New setup</button>
 
       <button disabled={!draft.undo} title="Undo (⌘/Ctrl Z)" onClick={() => edit({ kind:"undo" })}>↶ Undo</button>
       <button disabled={!draft.dirty} onClick={() => setModal("discard")}>Discard</button>
       <SetupActions draft={draft} edit={edit} active={active} output={output} engine={engine}
-        changed={changed}/>
+        changed={changed} batteryWarning={warning}/>
     </div>
     {!!overrides.length && <div className="preview-banner">
       <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} simulated</span>
@@ -105,7 +108,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <p className="privacy">Edits affect the preview only. Save selects a setup and leaves lighting paused. Resume sends it to your keyboard.</p>
       </aside>
       <div className="canvas">
-        {draft.signals.some(s => s.metric.startsWith("battery.")) && <p className="context">Battery is preview only. Remove battery signals to save this setup.</p>}
+        {warning && <p className="context" role="status">{warning}</p>}
         {draft.layers.some(l => !l.meter) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
           <div className="line">
@@ -143,6 +146,30 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
+    {modal === "new" && <Dialog title="New setup" close={close}>
+      <div className="starters">
+        <button className="starter" onClick={() => {close(); void edit({kind:"dashboard"});}}>
+          <span className="line"><b>System dashboard</b><span className="badge">3 meters</span></span>
+          {(["cpu.usage","memory.usage","battery.level"] as const).map((m,i) => {
+            const {value, status} = sample(m);
+            const count = [12,10,4][i];
+            return <span className="starter-row" key={m}>
+              <span>{labels[m]}<small>{["F1–F12","1–0","Arrow keys"][i]}</small></span>
+              <span className="starter-keys" aria-hidden="true">
+                {Array.from({length:count},(_,n) => <i key={n} data-lit={value !== null && (n+1)*10000 <= value*count}/>)}
+              </span>
+              <output>{display(m,value)}</output>
+              {value === null && <small>{status}</small>}
+            </span>;
+          })}
+        </button>
+        <button className="starter" onClick={() => {close(); void edit({kind:"new"});}}>
+          <b>Blank setup</b><small>Choose your own signals, keys and gradients.</small>
+        </button>
+      </div>
+      <p>Starts an unsaved draft. Your keyboard keeps its current settings.</p>
+      {draft.dirty && <p>Use Undo to recover your current edits before saving the new setup.</p>}
+    </Dialog>}
     {modal === "sources" && <Sources draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>

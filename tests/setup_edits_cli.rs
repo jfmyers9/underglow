@@ -738,7 +738,7 @@ fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
     assert_eq!(preview["preview"]["meters"]["ram-row"]["health"], "warming");
     assert_eq!(
         preview["preview"]["meters"]["battery-arrows"]["health"],
-        "unavailable"
+        "warming"
     );
     assert!(preview["samples"]["battery.level"]["value_bp"].is_null());
     assert_eq!(fs::read(&backup).unwrap(), v2);
@@ -761,18 +761,21 @@ fn studio_v3_inactive_upgrade_is_atomic_reopens_and_rolls_back_to_cpu() {
 #[test]
 fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_samples() {
     use underglow::control::{self, Action};
-    use underglow::setup::Metric::{BatteryLevel, CpuUsage, MemoryUsage};
+    use underglow::setup::Metric::{BatteryCharging, BatteryLevel, CpuUsage, MemoryUsage};
     let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
     let dir = h.dir.join("runtime");
     let info = control::discover(&dir).unwrap().studio.unwrap();
     assert!(info.features.iter().any(|f| f == "studio-samples-v1"));
-    assert_eq!(info.live_metrics(), [CpuUsage, MemoryUsage]);
+    assert_eq!(
+        info.live_metrics(),
+        [CpuUsage, MemoryUsage, BatteryLevel, BatteryCharging]
+    );
     let metrics = [MemoryUsage, CpuUsage];
     let before = h.disk();
     for bad in [
         vec![],
         vec![CpuUsage, CpuUsage],
-        vec![MemoryUsage, BatteryLevel],
+        vec![MemoryUsage, BatteryLevel, BatteryLevel],
         vec![MemoryUsage; 5],
     ] {
         let response = control::request(&dir, Action::StudioSamples { metrics: bad }).unwrap();
@@ -808,8 +811,24 @@ fn studio_batches_live_cpu_and_memory_in_the_same_frame_without_persisting_sampl
             "no matching live CPU and memory readings"
         );
         std::thread::sleep(Duration::from_millis(100));
-        let batch = control::studio_samples(&dir, &metrics).unwrap();
+        let batch = control::studio_samples(&dir, control::LIVE_METRICS).unwrap();
         assert_eq!(batch.generation, info.generation);
+        let level = &batch.samples[&BatteryLevel];
+        let charging = &batch.samples[&BatteryCharging];
+        assert_eq!(level.sequence, charging.sequence);
+        assert_eq!(level.age_ms, charging.age_ms);
+        if level.health == underglow::meter::Health::Warming {
+            continue;
+        }
+        for reading in [level, charging] {
+            if reading.health == underglow::meter::Health::Unavailable {
+                assert!(reading.reason.is_some());
+                assert!(reading.value_bp.is_none());
+            } else {
+                assert!(matches!(reading.value_bp, Some(0..=10000)));
+            }
+        }
+        assert!(matches!(charging.value_bp, None | Some(0 | 10000)));
         if metrics.iter().any(|m| batch.samples[m].value_bp.is_none()) {
             continue;
         }

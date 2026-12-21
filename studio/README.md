@@ -2,7 +2,7 @@
 
 Studio is a Tauri desktop editor for the Underglow engine. **Editor** works
 on a private draft. **Engine** shows the selected setup and actual keyboard
-output state. The engine owns the library, CPU and RAM sampling and the keyboard.
+output state. The engine owns the library, CPU, RAM and battery sampling and the keyboard.
 
 ## Run from the repository root
 
@@ -25,9 +25,23 @@ app's setup adoption flow before saving in Studio.
 For a hardware-disabled trial, run `make studio-demo`. It stores changes in
 a temporary library that is deleted when the demo closes.
 
+## Try the system dashboard
+
+Choose **New setup → System dashboard**. The starter shows live readings
+and creates a fresh, unsaved copy of the [dashboard](../examples/system-dashboard.json).
+CPU fills F1–F12, physical RAM fills the number row and battery level fills
+the arrows in the order ↑, ←, ↓, →. Select the battery layer to see the
+exact percentage and charging state. The first arrow lights at 25%.
+
+Choose **Sources → Charging**, select one indicator key and choose
+**Add meter** to light that key while charging. A full or paused battery on
+AC power can report **Off**. If the system has no battery, the affected
+meters stay idle. You can still simulate them, save the setup and use CPU
+and RAM live. Choose **Return all to Live** before resuming lighting.
+
 ## Make a CPU and RAM dashboard
 
-Open **New setup** for a blank draft and edit its name in the toolbar. The
+Open **New setup → Blank setup** and edit its name in the toolbar. The
 demo opens [CPU and RAM](../examples/cpu-memory.json) with two live meters.
 Each named signal can be simulated offline.
 
@@ -64,10 +78,8 @@ Each named signal can be simulated offline.
   minimum 80 and maximum 100. Choose Arrows as its target. At a raw value
   of 90%, the full-range meter is 90% full and High RAM is 50% full.
   Simulate either one while the other continues following the system.
-- **Battery level** and **Charging** are preview-only until the engine
-  supports battery sampling. Try a level of 25% on the arrows or choose
-  one key for charging and toggle it on and off. Remove these signals
-  before saving a CPU and RAM setup.
+- Simulate **Battery level** at 25% on the arrows or toggle **Charging**
+  on and off. Each follows its own live reading when you clear simulation.
 - **Live** clears one simulation. **Return all to Live** clears them all.
   Simulations survive range and style changes and saving a copy. They stay
   out of undo history and the library. Changing a signal's reading or deleting
@@ -121,7 +133,8 @@ and deletes the temporary state.
 
 Copy the printed demo CLI command into another terminal. Keep the printed
 `WOOTING_STATE_DIR` prefix and replace `studio-info` with
-`studio-samples cpu.usage memory.usage` to inspect both observations, or
+`studio-samples cpu.usage memory.usage battery.level battery.charging`
+to inspect all four readings, or
 `preview` to see them alongside the engine's rendered pixels. Match the
 engine generation and each metric's sequence when comparing responses.
 Use `settings --brightness 134` to check the **Engine** view updates independently
@@ -143,16 +156,17 @@ notice. A protocol mismatch requires matching client and engine builds.
 
 The read-only `live_samples` host command polls at most twice a second
 while the editor is visible. Studio requests readings for visible source cards,
-the selected live signal and enabled live meters. The engine reads CPU every second
-and RAM every two seconds. Each worker parks five seconds after demand ends.
-Studio expires CPU at three seconds and RAM at six. Signals using the same
-reading share a sample. Each simulated signal gets its own raw value
+the selected live monitor and enabled live meters. The engine reads CPU
+every second, RAM every two seconds and both battery fields together every
+five seconds. Idle CPU and RAM workers park after five seconds without
+demand. Battery demand lasts ten seconds. Readings expire after three
+poll intervals. Signals using the same reading share a sample. Each simulated signal gets its own raw value
 before the Rust renderer applies its range.
 
 New engines advertise `studio-samples-v1` and `supported_metrics` through
 `studio-info`. Older engines still support CPU through `studio-sample`.
-Studio checks live support before pausing to save. The library and setup CLI
-can preserve battery definitions, but live battery sampling is pending.
+Studio checks engine support before pausing to save. Use a matching engine
+to save battery signals, including on machines without a battery.
 
 ## Verify
 
@@ -161,7 +175,7 @@ npm --prefix studio test
 npm --prefix studio run build
 cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
-cargo test --locked --bin underglow -- cpu::tests memory::tests monitor::tests
+cargo test --locked --bin underglow -- cpu::tests memory::tests battery:: monitor::tests
 cargo test --locked --test gradient_meter
 cargo test --locked --test setup_edits_cli --test matrix_pi studio_
 ```

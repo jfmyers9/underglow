@@ -1,3 +1,4 @@
+mod battery;
 mod config;
 mod connection_store;
 mod cpu;

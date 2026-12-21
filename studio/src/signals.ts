@@ -18,8 +18,12 @@ export function override(draft: Draft, id: string) {
 }
 
 export function needsReading(draft: Draft | undefined, metric: LiveMetric, selected: string | undefined, sources: boolean) {
-  return sources || !!draft?.signals.some(s => s.metric === metric && override(draft, s.id) === undefined &&
-    (selected === s.id || draft.layers.some(l => l.enabled && l.meter?.signal === s.id)));
+  return sources || !!draft?.signals.some(s => {
+    if (override(draft, s.id) !== undefined) return false;
+    // The selected battery monitor displays both fields from one observation.
+    if (selected === s.id && s.metric.startsWith("battery.") && metric.startsWith("battery.")) return true;
+    return s.metric === metric && (selected === s.id || draft.layers.some(l => l.enabled && l.meter?.signal === s.id));
+  });
 }
 
 export function range(fields: string[]) {
@@ -39,17 +43,33 @@ export function display(metric: Metric, bp?: number | null) {
 }
 
 export function reading(metric: Metric, engine: string, supported: string[], samples: Samples) {
-  const sample = metric === "cpu.usage" || metric === "memory.usage" ? samples[metric] : undefined;
-  const status = metric.startsWith("battery.") ? "Preview only"
-    : engine === "connecting" ? "Connecting…"
+  const sample = samples[metric];
+  const status = engine === "connecting" ? "Connecting…"
     : engine === "incompatible" ? "Update the engine"
     : engine !== "connected" ? "Engine offline"
     : !supported.includes(metric) ? "Update the engine"
     : !sample || sample.health === "warming" ? "Measuring…"
     : sample.health === "disconnected" ? "Connection lost · retrying…"
     : sample.health === "stale" ? "Waiting for fresh data…"
+    : sample.reason === "no_battery" ? "No system battery detected"
+    : sample.reason === "incompatible_units" ? "Cannot combine battery capacities"
+    : sample.reason === "missing_field" ? (metric === "battery.charging" ? "Charging state unknown" : "Capacity unavailable")
+    : sample.reason === "read_failed" ? "Battery read failed · retrying…"
     : sample.health === "unavailable" ? "Unavailable · retrying…"
     : "Live · " + ((sample.age_ms ?? 0) / 1000).toFixed(1) + " s ago";
-  return { status, value: sample?.value_bp ?? null, sequence: sample?.sequence };
+  const value = (key: Metric) => engine === "connected" && supported.includes(key) ? samples[key]?.value_bp ?? null : null;
+  const battery = metric.startsWith("battery.") ? { level:value("battery.level"), charging:value("battery.charging") } : null;
+  return { status, value: value(metric), sequence: sample?.sequence, battery };
 }
 export type SourceReading = ReturnType<typeof reading>;
+
+export function idleBatteryLayers(draft: Draft, samples: Samples) {
+  return draft.layers.flatMap(layer => {
+    if (!layer.enabled || !layer.meter) return [];
+    const signal = draft.signals.find(s => s.id === layer.meter?.signal);
+    if (!signal?.metric.startsWith("battery.") || override(draft, signal.id) !== undefined) return [];
+    const sample = samples[signal.metric];
+    if (sample?.health !== "unavailable" && sample?.health !== "stale") return [];
+    return [{ name: layer.name, metric: signal.metric }];
+  });
+}

@@ -27,8 +27,8 @@ Going directly from v1 to v3 creates both. Later upgrades may create
 timestamped copies. A backup failure blocks the save. See the
 [setup version and rollback guide](setup-format.md#studio-storage-and-rollback).
 
-Use matching Studio and engine builds for live RAM. The CPU meter still
-works with older CPU-only engines. Battery signals remain unavailable.
+Use matching Studio and engine builds for live RAM and battery readings.
+The CPU meter still works with older CPU-only engines.
 
 ## Install on macOS
 
@@ -73,8 +73,8 @@ desktop user and leave system permissions unchanged during simulation.
 1. Open Studio. Confirm that the Engine tab is offline or shows the expected
    engine. **Start engine** starts the sibling binary paused. An incompatible
    engine must be stopped first. The companion is `"$BIN/underglow-gui"`.
-2. Create a new setup, choose **Sources → CPU usage → Add meter**, and target F1 through
-   F12. In Simulate, check 0%, 25%, 50%, 75%, 99.99% and 100% light
+2. Choose **New setup → Blank setup**, then **Sources → CPU usage → Add meter**.
+   Target F1 through F12. In Simulate, check 0%, 25%, 50%, 75%, 99.99% and 100% light
    0, 3, 6, 9, 11 and 12 keys. Check keyboard navigation and resize the window.
    Return CPU to Live. Choose **Sources → RAM usage → Add meter**. Simulate
    RAM at 75%. Check that seven number keys fill while F1–F12 follow CPU.
@@ -88,9 +88,20 @@ desktop user and leave system permissions unchanged during simulation.
 4. While paused, edit a draft and restart the engine. Check that the draft
    survives, a stale save is blocked and you can load active or save a copy.
    Check the companion can read the meter without dropping it.
-5. Only with explicit hardware opt-in, clear all simulations and choose **Resume lighting**.
-   Verify changing CPU load on F1–F12, RAM on 1–0, both gradients and
-   unaffected keys. Check a missing keyboard, retry, unplug and reconnect.
+5. Choose **New setup → System dashboard**. Confirm three meters and an
+   unsaved draft. Compare the live values with
+   `"$BIN/underglow" control studio-samples cpu.usage memory.usage battery.level battery.charging`.
+   Both battery fields should have the same sequence and age. Simulate
+   24.99%, 25%, 75% and 100% to light zero, one, three and four arrows.
+   CPU and RAM should stay live. Add **Sources → Charging** on a spare
+   key. Check the simulated switch, then return all signals to Live.
+   With no battery, confirm an idle-layer warning, continued CPU and RAM
+   output and a working Save action. Save and reopen the new dashboard.
+6. Only with explicit hardware opt-in, clear all simulations and choose **Resume lighting**.
+   Verify changing CPU load on F1–F12, RAM on 1–0, battery on the arrows
+   and unaffected keys. On a laptop compare the indicator with the OS
+   charging state, including when power is connected but charging has stopped.
+   Check a missing keyboard, retry, unplug and reconnect.
    Quit Studio and verify the lighting continues. Reopen Studio and pause,
    or use `"$BIN/underglow" control pause`. Verify Wootility regains control.
    Stop testing if release fails. Record OS, CPU architecture, SDK versions,

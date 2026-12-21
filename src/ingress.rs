@@ -32,6 +32,7 @@ pub(crate) struct SharedSources {
     external: Arc<Mutex<SourceState>>,
     pub(crate) cpu: Monitor,
     pub(crate) memory: Monitor,
+    pub(crate) battery: Monitor<2>,
 }
 
 pub(crate) struct Observation {
@@ -45,6 +46,7 @@ impl Default for SharedSources {
         Self {
             cpu: Monitor::new::<crate::cpu::Cpu>(),
             memory: Monitor::new::<crate::memory::Memory>(),
+            battery: Monitor::new::<crate::battery::Battery>(),
             external: Arc::new(Mutex::new(SourceState {
                 origin: Instant::now(),
                 registry: Registry::default(),
@@ -56,10 +58,20 @@ impl Default for SharedSources {
 impl SharedSources {
     /// Only renew demand for caches used by this frame. Workers own all OS reads.
     pub(crate) fn metrics(&self, required: MetricSet) -> MetricSnapshot {
+        let mut battery = None;
         MetricSnapshot::capture(required, |metric| match metric {
             Metric::CpuUsage => self.cpu.read(),
             Metric::MemoryUsage => self.memory.read(),
-            Metric::BatteryLevel | Metric::BatteryCharging => Default::default(),
+            Metric::BatteryLevel | Metric::BatteryCharging => {
+                // Both fields must come from one publication even if a poll
+                // finishes in the middle of building this frame.
+                let [level, charging] = *battery.get_or_insert_with(|| self.battery.read_all());
+                if metric == Metric::BatteryLevel {
+                    level
+                } else {
+                    charging
+                }
+            }
         })
     }
 

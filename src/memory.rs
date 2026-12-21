@@ -11,10 +11,12 @@ impl Provider for Memory {
     const METRIC: Metric = Metric::MemoryUsage;
     const THREAD: &'static str = "underglow-memory";
 
-    fn sample(&mut self, _: Option<Duration>) -> MetricSample {
-        counters().map_or(MetricSample::UNAVAILABLE, |(used, total)| {
-            usage(used, total)
-        })
+    fn sample(&mut self, _: Option<Duration>) -> [MetricSample; 1] {
+        [
+            counters().map_or(MetricSample::UNAVAILABLE, |(used, total)| {
+                usage(used, total)
+            }),
+        ]
     }
 }
 
@@ -122,6 +124,6 @@ mod tests {
         let _ = sources.metrics(required);
         assert!(sources.memory.started());
         assert!(!sources.cpu.started());
-        assert_eq!(Memory.sample(None).health(), Health::Ready);
+        assert_eq!(Memory.sample(None)[0].health(), Health::Ready);
     }
 }

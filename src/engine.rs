@@ -72,7 +72,7 @@ enum ControlCommand {
         #[arg(value_enum, default_value = "cpu.usage")]
         metric: control::StudioSampleMetric,
     },
-    /// Read a batch of live system metrics (cpu.usage, memory.usage).
+    /// Read a batch of live system metrics (cpu.usage, memory.usage, battery.level, battery.charging).
     StudioSamples {
         #[arg(required = true, num_args = 1..=4, value_parser = parse_metric)]
         metrics: Vec<Metric>,

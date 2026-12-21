@@ -15,6 +15,7 @@ pub type Stops = [[u8; 3]; 3];
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
     New,
+    Dashboard,
     Undo,
     Discard,
     Rename {
@@ -212,6 +213,27 @@ fn blank() -> SetupDocument {
     }
 }
 
+fn meter_template() -> Result<SetupDocument, String> {
+    serde_json::from_str(include_str!("../../../examples/system-dashboard.json"))
+        .map_err(|_| "Meter template is invalid.".into())
+}
+
+fn dashboard() -> Result<SetupDocument, String> {
+    let mut doc = meter_template()?;
+    doc.id = blank().id;
+    doc.revision = 0;
+    for signal in &mut doc.signals {
+        signal.id = format!("{}-{}", doc.id, signal.id);
+    }
+    for layer in &mut doc.layers {
+        layer.id = format!("{}-{}", doc.id, layer.id);
+        if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
+            *signal_id = format!("{}-{signal_id}", doc.id);
+        }
+    }
+    Ok(doc)
+}
+
 impl Draft {
     pub fn new() -> Self {
         let doc = blank();
@@ -390,6 +412,7 @@ impl Draft {
         let mut doc = self.doc.clone();
         match edit {
             Edit::New => return Ok(blank()),
+            Edit::Dashboard => return dashboard(),
             Edit::Undo => {
                 return self
                     .history
@@ -499,9 +522,7 @@ fn add_meter(doc: &mut SetupDocument, id: &str, keys: &[String]) -> Result<(), S
         .iter()
         .find(|signal| signal.id == id)
         .ok_or("Signal no longer exists.")?;
-    let template: SetupDocument =
-        serde_json::from_str(include_str!("../../../examples/system-dashboard.json"))
-            .map_err(|_| "Meter template is invalid.")?;
+    let template = meter_template()?;
     let metric = if signal.metric == Metric::BatteryCharging {
         if keys.len() != 1 {
             return Err("Choose one key for the charging indicator.".into());

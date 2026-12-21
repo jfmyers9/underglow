@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { advance, type Batch, type LiveMetric, type Samples } from "./liveSamples";
 
-export function useLiveSamples(generation: string | null, batch: boolean, cpu: boolean, memory: boolean) {
+export function useLiveSamples(generation: string | null, batch: boolean, requested: LiveMetric[]) {
+  // Depend only on membership so sample updates never restart the poll.
+  const demand = requested.join(",");
   const [last, setLast] = useState<Batch | null>(null);
   // Keep these across demand changes so a quick tab switch cannot start a
   // second concurrent request or exceed the two requests per second budget.
@@ -10,9 +12,7 @@ export function useLiveSamples(generation: string | null, batch: boolean, cpu: b
   const next = useRef(0);
   const cache = useRef<{ generation: string; samples: Samples; received: number; wall: number } | null>(null);
   useEffect(() => {
-    const metrics: LiveMetric[] = [];
-    if (cpu) metrics.push("cpu.usage");
-    if (memory) metrics.push("memory.usage");
+    const metrics = demand ? demand.split(",") as LiveMetric[] : [];
     if (!generation || !metrics.length) {
       cache.current = null;
       setLast(null);
@@ -102,6 +102,6 @@ export function useLiveSamples(generation: string | null, batch: boolean, cpu: b
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [generation, batch, cpu, memory]);
+  }, [generation, batch, demand]);
   return last?.generation === generation ? last.samples : {};
 }

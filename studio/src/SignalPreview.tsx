@@ -42,7 +42,15 @@ export function SignalPreview({ draft, signal, sample, edit, generation, childre
     <div className="measure">
       <div><output aria-label={signal.name}>{text}</output>
         <p>{live ? sample.status : "Simulated · preview only"}</p></div>
-      {live ? sample.value !== null ?
+      {live && sample.battery && sample.value !== null ?
+        <div className="power-reading">
+          {sample.battery.level !== null && <div className="power-gauge" aria-hidden="true">
+            <i style={{width: sample.battery.level / 100 + "%"}}/>
+          </div>}
+          <span>{charging ? sample.battery.level === null ? "Capacity unavailable" : display("battery.level", sample.battery.level) + " remaining"
+            : sample.battery.charging === null ? "Charging state unknown" : sample.battery.charging ? "Charging" : "Not charging"}</span>
+        </div>
+        : live ? sample.value !== null ?
         <History key={generation + ":" + signal.id + ":" + signal.metric} sequence={sample.sequence} value={value}/> :
         <p>Choose Simulate to test this signal.</p>
         : charging ? <div className="line">Charging

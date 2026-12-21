@@ -1,6 +1,6 @@
 //! Schema-1 control protocol shared by the CLI, engine and desktop host.
 use crate::connection_registry::ConnectionRegistry;
-use crate::meter::{Health, MetricSet, MetricSnapshot};
+use crate::meter::{Health, MetricSet, MetricSnapshot, UnavailableReason};
 use crate::setup::{Metric, SetupDocument};
 use crate::setup_edits::LayerEdit;
 use crate::setup_library::LibraryMutation;
@@ -46,6 +46,9 @@ pub enum StudioSampleMetric {
 }
 
 pub const SAMPLES_FEATURE: &str = "studio-samples-v1";
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub const LIVE_METRICS: &[Metric] = Metric::ALL;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub const LIVE_METRICS: &[Metric] = &[Metric::CpuUsage, Metric::MemoryUsage];
 
 /// Validate the entire request before renewing demand for any provider.
@@ -246,6 +249,8 @@ impl CpuObservation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Observation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<UnavailableReason>,
     pub sequence: String,
     pub age_ms: Option<u64>,
     pub health: Health,
@@ -269,6 +274,7 @@ impl SampleBatch {
                 (
                     metric,
                     Observation {
+                        reason: reading.sample.reason(),
                         sequence: reading.sequence.to_string(),
                         age_ms: reading.age.map(|age| age.as_millis() as u64),
                         health: reading.sample.health(),
@@ -289,6 +295,7 @@ impl SampleBatch {
             samples: BTreeMap::from([(
                 Metric::CpuUsage,
                 Observation {
+                    reason: None,
                     sequence: cpu.sequence,
                     age_ms: cpu.age_ms,
                     health: cpu.health,
@@ -302,9 +309,19 @@ impl SampleBatch {
         if self.generation.is_empty() || self.samples.len() != requested.len() {
             return Err(ControlError::Invalid);
         }
+        if let (Some(level), Some(charging)) = (
+            self.samples.get(&Metric::BatteryLevel),
+            self.samples.get(&Metric::BatteryCharging),
+        ) && (level.sequence != charging.sequence || level.age_ms != charging.age_ms)
+        {
+            return Err(ControlError::Invalid);
+        }
         for metric in requested {
             let sample = self.samples.get(metric).ok_or(ControlError::Invalid)?;
             if sample.sequence.parse::<u64>().is_err()
+                || (sample.reason.is_some() && sample.health != Health::Unavailable)
+                || (*metric == Metric::BatteryCharging
+                    && sample.value_bp.is_some_and(|v| !matches!(v, 0 | 10000)))
                 || match sample.health {
                     Health::Ready => {
                         sample.age_ms.is_none() || !matches!(sample.value_bp, Some(0..=10_000))
@@ -501,7 +518,11 @@ mod tests {
             }
         }))
         .unwrap();
-        assert!(batch.validate(LIVE_METRICS).is_ok());
+        assert!(
+            batch
+                .validate(&[Metric::CpuUsage, Metric::MemoryUsage])
+                .is_ok()
+        );
         assert!(batch.validate(&[Metric::CpuUsage]).is_err());
         batch.advance(Duration::from_millis(100));
         assert_eq!(batch.samples[&Metric::CpuUsage].health, Health::Stale);
@@ -514,7 +535,34 @@ mod tests {
             .get_mut(&Metric::MemoryUsage)
             .unwrap()
             .value_bp = Some(1);
-        assert!(batch.validate(LIVE_METRICS).is_err());
+        assert!(
+            batch
+                .validate(&[Metric::CpuUsage, Metric::MemoryUsage])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn battery_pair_requires_shared_epoch_and_boolean_charging() {
+        let requested = [Metric::BatteryLevel, Metric::BatteryCharging];
+        let mut batch: SampleBatch = serde_json::from_value(json!({
+            "generation":"g","samples":{
+                "battery.level":{"sequence":"5","age_ms":14999,"health":"ready","value_bp":0},
+                "battery.charging":{"sequence":"5","age_ms":14999,"health":"unavailable","value_bp":null,"reason":"missing_field"}
+            }
+        })).unwrap();
+        assert!(batch.validate(&requested).is_ok());
+        batch.advance(Duration::from_millis(1));
+        assert_eq!(batch.samples[&Metric::BatteryLevel].health, Health::Stale);
+        let charging = batch.samples.get_mut(&Metric::BatteryCharging).unwrap();
+        charging.health = Health::Ready;
+        charging.reason = None;
+        charging.value_bp = Some(5000);
+        assert!(batch.validate(&requested).is_err());
+        let charging = batch.samples.get_mut(&Metric::BatteryCharging).unwrap();
+        charging.value_bp = Some(10000);
+        charging.sequence = "6".into();
+        assert!(batch.validate(&requested).is_err());
     }
 
     #[test]
