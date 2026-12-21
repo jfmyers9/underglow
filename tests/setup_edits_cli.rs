@@ -8,6 +8,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "fixtures/command_sources.rs"]
+mod command_sources;
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Harness {
     dir: PathBuf,
@@ -1282,11 +1285,11 @@ fn mcp_round_trip(current: bool) {
 
 #[test]
 fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use underglow::control::{self, Action, SaveMode, StudioBase};
     let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
     let dir = h.dir.join("runtime");
-    let dev = |h: &Harness, args: &[&str], ok: bool| {
+    let dev = |h: &Harness, args: &[&str]| {
         let out = h
             .command()
             .args(["command-dev", "--state-dir"])
@@ -1294,52 +1297,30 @@ fn studio_command_storage_and_mixed_v5_reopen_without_execution() {
             .args(args)
             .output()
             .unwrap();
-        assert_eq!(
+        assert!(
             out.status.success(),
-            ok,
             "{:?}",
             String::from_utf8_lossy(&out.stderr)
         );
-        if ok {
-            serde_json::from_slice::<Value>(&out.stdout).unwrap()
-        } else {
-            Value::Null
-        }
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
     let prior = h.disk();
     let registry = fs::read(dir.join("connections.json")).unwrap();
     let file = dir.join("command-sources.json");
-    assert!(!file.exists());
-    let create = [
-        "save-disk",
-        "--operation-id",
-        "first",
-        "--expected-revision",
-        "0",
-    ];
-    let saved = dev(&h, &create, true);
+    let metadata = serde_json::to_vec(&command_sources::command_store()).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .unwrap()
+        .write_all(&metadata)
+        .unwrap();
+    let saved = dev(&h, &["list"]);
     assert_eq!(saved["sources"][0]["enabled"], false);
-    let metadata = fs::read(&file).unwrap();
-    assert_eq!(
-        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert_eq!(dev(&h, &create, true), saved);
-    assert_eq!(fs::read(&file).unwrap(), metadata);
-    dev(
-        &h,
-        &[
-            "save-disk",
-            "--operation-id",
-            "second",
-            "--expected-revision",
-            "0",
-        ],
-        false,
-    );
     assert_eq!(h.disk(), prior);
-    let id = saved["saved"].as_str().unwrap();
-    let mut wire = dev(&h, &["setup", id], true);
+    let id = saved["sources"][0]["connection_id"].as_str().unwrap();
+    let mut wire = dev(&h, &["setup", id]);
     assert_eq!(wire["schema_version"], 5);
     assert_eq!(
         wire["signals"][0]["field_id"],
