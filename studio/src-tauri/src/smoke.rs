@@ -10,6 +10,7 @@ pub enum SmokeTest {
     Api,
     Scale,
     Wash,
+    WashRgb(Mutex<Probe>),
     DashboardFlow,
     Command(Mutex<Probe>),
     Live,
@@ -33,6 +34,24 @@ const WEATHER: [([Option<i64>; 3], [usize; 3]); 6] = [
     ([Some(10000), None, Some(1000)], [6, 0, 2]),
 ];
 
+// Independent reference colors, including both clamps and all five stops.
+const WASH: [(i64, &str); 14] = [
+    (4800, "47,215,203"),
+    (-40000, "50,100,245"),
+    (-10000, "50,100,245"),
+    (-5000, "42,156,242"),
+    (0, "34,211,238"),
+    (5400, "48,215,198"),
+    (7500, "54,217,183"),
+    (15000, "74,222,128"),
+    (20000, "160,190,70"),
+    (25000, "245,158,11"),
+    (30000, "245,111,53"),
+    (32500, "244,87,73"),
+    (35000, "244,63,94"),
+    (50000, "244,63,94"),
+];
+
 // The last case restores the recorded disk value for interactive steps.
 const DISK: [(i64, usize); 10] = [
     (8333, 0),
@@ -48,6 +67,15 @@ const DISK: [(i64, usize); 10] = [
 ];
 
 impl SmokeTest {
+    pub fn wash_frame(&self, value: Option<i64>) -> bool {
+        let Self::WashRgb(probe) = self else {
+            return false;
+        };
+        probe.lock().is_ok_and(|probe| {
+            probe.received.is_some() && value == Some(WASH[probe.latencies.len() % WASH.len()].0)
+        })
+    }
+
     pub fn disk_frame(&self, value: Option<i64>) -> bool {
         let Self::Command(probe) = self else {
             return false;
@@ -59,6 +87,20 @@ impl SmokeTest {
     }
 
     pub fn sample(&self, batch: &mut SampleBatch) -> Result<(), ()> {
+        if let Self::WashRgb(probe) = self {
+            if let [field] = batch.fields.as_mut_slice()
+                && field.weather
+                && field.health == Health::Ready
+                && field.value_milli == Some(4800)
+            {
+                let mut probe = probe.lock().map_err(|_| ())?;
+                probe.received.get_or_insert_with(Instant::now);
+                let n = probe.latencies.len();
+                field.value_milli = Some(WASH[n % WASH.len()].0);
+                field.sequence = (n + 1).to_string();
+            }
+            return Ok(());
+        }
         if let Self::Command(probe) = self
             && let [field] = batch.fields.as_mut_slice()
             && field.provider == Some(underglow::meter::FieldProvider::Command)
@@ -147,9 +189,34 @@ pub fn smoke_presented(
     window: tauri::WebviewWindow,
     smoke: tauri::State<'_, SmokeTest>,
     mut keys: Vec<String>,
+    colors: Option<Vec<String>>,
     charging: Option<u16>,
     level: Option<u16>,
 ) -> Result<(), ()> {
+    if let SmokeTest::WashRgb(probe) = smoke.inner() {
+        let mut probe = probe.lock().map_err(|_| ())?;
+        let elapsed = probe.received.take().ok_or(())?.elapsed().as_micros();
+        let (value, expected) = WASH[probe.latencies.len() % WASH.len()];
+        keys.sort();
+        keys.dedup();
+        if keys.len() != 84
+            || !colors.is_some_and(|c| c.len() == 84 && c.iter().all(|rgb| rgb == expected))
+        {
+            eprintln!("Expected 84 keys at {expected} for {value} milli°C");
+            app.exit(1);
+            return Err(());
+        }
+        probe.latencies.push(elapsed);
+        let count = probe.latencies.len();
+        if count == WASH.len() * 2 {
+            probe.latencies.sort_unstable();
+            let p95 = probe.latencies[(count * 95).div_ceil(100) - 1];
+            let max = probe.latencies[count - 1];
+            println!("Studio smoke: {count} wash RGB frames passed, p95 {p95} us, max {max} us");
+            app.exit(if p95 < 250_000 { 0 } else { 1 });
+        }
+        return Ok(());
+    }
     if matches!(smoke.inner(), SmokeTest::DashboardFlow) && keys == ["before-resume"] {
         let log = std::env::var_os("UNDERGLOW_TEST_RGB_LOG").ok_or(())?;
         return match std::path::Path::new(&log).try_exists() {

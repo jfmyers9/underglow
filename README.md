@@ -53,6 +53,12 @@ output checks. Physical dashboard validation is ongoing.
 
 ## Add weather or another public API
 
+Choose **New setup → Temperature wash** for a whole-keyboard color scale.
+Try the offline Berlin recording or select a saved temperature field,
+edit the five colors and add a CPU meter above the wash. See the
+[installed trial](docs/studio-testing.md#test-a-temperature-wash-on-the-installed-pair)
+and [macOS and Linux test results](docs/studio-phase-10-testing.md).
+
 Choose **New setup → Weather dashboard** to map temperature, humidity and
 precipitation to keys. For a custom source, use **Sources → + Add web API** to
 test a public HTTPS endpoint and select numeric JSON fields. The demo offers

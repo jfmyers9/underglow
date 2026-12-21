@@ -25,8 +25,10 @@ def measure(home, sdk, profile, fps, seconds):
     env.update(HOME=str(home), WOOTING_STATE_DIR=str(state), UNDERGLOW_TEST_RGB_LOG=str(log),
                WOOTING_RGB_SDK_PATH=str(sdk), WOOTING_ANALOG_SDK_PATH=str(home / 'absent'))
     disk = profile in ('command', 'command-stalled')
-    api = disk or profile in ('healthy', 'stalled')
-    env.update(CI='1', UNDERGLOW_FIXTURE_BENCH=profile)
+    wash = profile in ('wash', 'wash-stalled')
+    api = disk or wash or profile in ('healthy', 'stalled')
+    transport = {'wash': 'healthy', 'wash-stalled': 'stalled'}.get(profile, profile)
+    env.update(CI='1', UNDERGLOW_FIXTURE_BENCH=transport)
     cli = ROOT / 'target/release/underglow'
 
     def control(*args, data=None):
@@ -42,7 +44,19 @@ def measure(home, sdk, profile, fps, seconds):
     def snapshot(final=False):
         preview = control('preview')
         samples = preview['samples']
-        if api:
+        if wash:
+            view = preview['preview']
+            layer = view['visualizations']['weather-base']
+            healthy = transport == 'healthy'
+            if (layer['active'] != healthy or view['meters']['meter']['health'] != 'ready'
+                    or (healthy and (layer['value_milli'] != 4800 or layer['resolved_rgb'] != [47, 215, 203]))):
+                raise RuntimeError('unexpected temperature or interrupted CPU meter')
+            background = bytes([47, 215, 203]) if healthy else bytes(3)
+            rgb = bytes(view['rgb'])
+            if len(rgb) != 378 or any(rgb[i*3:i*3+3] != (background if i % 21 < 17 else bytes(3))
+                                      for i in range(126) if not 1 <= i <= 12):
+                raise RuntimeError('wrong wash or padding outside CPU overlay')
+        elif api:
             meters = preview['preview']['meters']
             counts = [meters[k]['lit_count'] for k, _, _ in studio_weather.FIELDS]
             if counts != ([4, 9, 0] if profile != 'stalled' else [0, 0, 0]):
@@ -69,7 +83,7 @@ def measure(home, sdk, profile, fps, seconds):
                     raise RuntimeError('isolated engine did not start')
                 time.sleep(.05)
             if api:
-                expected, _ = studio_weather.prepare(state, mixed=True)
+                expected, _ = studio_weather.prepare(state, mixed=True, wash=wash)
                 if disk:
                     expected, _, _, _ = studio_commands.prepare(state, weather=expected)
             else:
@@ -143,11 +157,11 @@ def measure(home, sdk, profile, fps, seconds):
             raise RuntimeError('disk reader failed')
         if requests < math.ceil(seconds / 60):
             raise RuntimeError('weather polling stopped')
-    if peak != int(api) or (api and profile != 'stalled' and (not parse_us or timeouts or inflight)):
+    if peak != int(api) or (api and transport != 'stalled' and (not parse_us or timeouts or inflight)):
         raise RuntimeError('unexpected fixture scheduling')
-    if api and profile != 'stalled' and requests > 1 + (seconds + 3) // 60:
-        raise RuntimeError('shared fields exceeded one poll per interval')
-    if profile == 'stalled' and (parse_us or (seconds >= 12 and not timeouts)):
+    if api and transport != 'stalled' and not math.ceil(seconds / 60) <= requests <= 1 + (seconds + 3) // 60:
+        raise RuntimeError('unexpected shared weather poll count')
+    if transport == 'stalled' and (parse_us or (seconds >= 12 and not timeouts)):
         raise RuntimeError('expected stalled transport')
     if seconds >= 3 and any(after[k] <= before[k] for k in ('cpu.usage', 'memory.usage') if k in before):
         raise RuntimeError('system readings stopped')
@@ -168,7 +182,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seconds', type=int, default=600)
     parser.add_argument('--parallel', action='store_true', help='run all isolated engines together')
-    parser.add_argument('--profiles', nargs='+', choices=['cpu-meter', 'system-dashboard', 'healthy', 'stalled', 'command', 'command-stalled'],
+    parser.add_argument('--profiles', nargs='+', choices=['cpu-meter', 'system-dashboard', 'healthy', 'stalled',
+                                                         'command', 'command-stalled', 'wash', 'wash-stalled'],
                         default=['system-dashboard', 'healthy', 'stalled'])
     args = parser.parse_args()
     if args.seconds < 1:

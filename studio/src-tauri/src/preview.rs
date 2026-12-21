@@ -489,6 +489,16 @@ pub fn preview_frame(
     if live && frame.meters.len() == 1 && matches!(smoke.inner(), crate::SmokeTest::Command(_)) {
         frame.probe = smoke.disk_frame(frame.meters.values().next().and_then(|m| m.value_milli));
     }
+    if live && matches!(smoke.inner(), crate::SmokeTest::WashRgb(_)) {
+        frame.probe = frame.visualizations.len() == 1
+            && smoke.wash_frame(
+                frame
+                    .visualizations
+                    .values()
+                    .next()
+                    .and_then(|v| v.value_milli),
+            );
+    }
     let complete = matches!(smoke.inner(), crate::SmokeTest::Live)
         && live
         && required != Default::default()

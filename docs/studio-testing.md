@@ -37,6 +37,12 @@ The first v5 upgrade snapshots the entire prior library in
 It contains local paths and arguments. Back up `connections.json` too.
 No command permissions survive an engine restart.
 
+The first color scale upgrades the library to v6. Verify the private
+`state.before-color-scales.json` snapshot before continuing. Even an
+inactive v6 copy prevents a 9.6 engine from opening that library. Keep
+the matching app and engine together. For a downgrade, follow the
+[stopped-engine rollback procedure](setup-format.md#studio-storage-and-rollback).
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 
@@ -130,6 +136,44 @@ device output. Get explicit approval before any physical activation.
    keyboard layout, firmware, brightness, steps and any preview differences.
 7. With lighting paused, select the original setup again. Verify the pilot
    settings are intact. Leave lighting paused unless you intend to resume.
+
+## Test a temperature wash on the installed pair
+
+For an independent trial, give a first-time tester a copy of Weather
+dashboard and this goal. Make the keyboard follow outdoor temperature,
+try a hot day, keep CPU visible on top, then return to the dashboard.
+Record wrong turns, help needed and whether they can explain what reaches
+the keyboard. Keep the instructions below out of sight until they finish.
+
+1. Record the selected setup, brightness, update interval and lighting
+   state. Start paused. Choose **New setup → Temperature wash → Try example**.
+   At 4.8 °C expect teal on all 84 named keys. Simulate −10 °C, 0 °C and
+   35 °C and expect blue, cyan and red. Check intermediate values and both
+   ends of the range. Save and hardware activation require a saved field.
+2. Choose **Link weather to save** for an existing connection, or start
+   again with **Temperature wash → Set up weather**. Only test a public
+   location with permission. Check the host, units and interval, save
+   temperature alone and explicitly enable updates if desired. Reusing
+   Weather dashboard should offer its connection without another test.
+3. Save a new copy and reopen it. After switching every signal back to
+   Live, review the host, target and brightness before **Resume lighting**.
+   Only proceed with separate permission to use the keyboard. Compare
+   Escape, F1–F12, the number row, arrows, Space and modifiers with the
+   indicated color. The preview brightness slider affects only Studio.
+4. Quit Studio for at least one refresh interval. Compare the API field
+   sequence or the age of the reading before and after. A fresh observation
+   can have the same temperature. Allow any restart cooldown to finish.
+   Check unplug, reconnect, sleep, wake, fresh data and **Pause lighting**.
+   Verify that Wootility regains control. Stop if the keyboard is not released.
+5. While paused, add a CPU meter above the wash. Simulate 50% CPU and
+   check F1–F6 show the meter while F7–F12 retain the wash. Move the
+   wash above the meter, then undo. Save a copy. Confirm that simulation
+   blocks Resume. Return to Live and check the overlay on hardware with
+   permission. On an isolated test connection, disable updates and confirm
+   the CPU meter continues. Disabling a shared source affects other setups.
+6. Pause, reopen Weather dashboard in **Library**, select it and restore
+   its prior lighting state. Verify a fresh reading and correct rows if
+   previously active. Keep a record of any steps that needed help.
 
 ## Test a disk visualization on the installed pair
 
@@ -333,8 +377,8 @@ the paused development engine. Keep the window visible. This exercises
 the offline starter, Undo, a temperature-only source, relinking, update
 approval and saving. It uses the Berlin fixture and leaves lighting paused.
 
-For an opt-in hardware check, follow
-[Light the whole keyboard with weather](../studio/README.md#light-the-whole-keyboard-with-weather).
+For an opt-in hardware check, follow the
+[installed wash trial](#test-a-temperature-wash-on-the-installed-pair).
 Record the original setup and brightness first. With Studio closed, verify
 that the reading sequence advances after the scheduled interval. The color
 can stay the same when the temperature is unchanged. Check Escape, the
@@ -343,7 +387,7 @@ and restore the original setup and lighting state.
 
 ### Test custom color stops and a meter overlay
 
-Follow [Create a color scale](../studio/README.md#create-a-color-scale).
+Follow [Color scales in v6](setup-format.md#color-scales-in-v6).
 Use a blank draft and simulated CPU. At 600 × 525 the keyboard should stay
 visible while you scroll the inspector. Check the following before saving.
 

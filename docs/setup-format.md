@@ -174,7 +174,13 @@ local IDs. To replay the recorded Berlin reading without a connection, run
   The companion lists scales under `read_only_color_scales` in MCP inspection
   and accepts edits only to system meters.
 
-In Studio, choose **Add layer**, select a signal and choose **Color scale**.
+For weather, **New setup → Temperature wash** binds the saved Open-Meteo
+temperature field. The Berlin example must be linked before saving.
+Only the field identity, unit, range and layer settings belong in the
+setup. The recorded value and simulations remain local to the editor.
+See the [installed wash trial](studio-testing.md#test-a-temperature-wash-on-the-installed-pair).
+
+For other signals, choose **Add layer**, select a signal and choose **Color scale**.
 New scales start below existing layers. You can also select a meter and
 choose **Convert to color scale** to keep its palette and target. Choose **Entire keyboard** to cover the matrix, or
 **Edit named keys** to restrict the layer to named positions. When changing a linked
@@ -295,7 +301,8 @@ A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
 
-For v6 → v5 restore `state.before-color-scales.json`. It covers the active
+For v6 → v5 use the corresponding `state.before-color-scales.json` or
+timestamped snapshot from immediately before that upgrade. It covers the active
 setup and the entire library, including inactive copies. A v5 engine cannot
 read a library containing even a disabled color scale.
 

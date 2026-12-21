@@ -486,6 +486,147 @@ def check_command_output(folder, home, env, *, live=False, previous=None):
     print('Weather restored with', previous or folder, 'and v5 reopened paused without approvals.')
 
 
+def check_scale_editors(folder, home, env):
+    """Keep the two starter paths separate from the rollback library."""
+    for mode, marker in [('scale', 'Studio color scale editor passed'), ('wash', 'Studio temperature wash passed')]:
+        state = home / (mode + '-ui')
+        state.mkdir(mode=0o700)
+        simulation = dict(env, WOOTING_STATE_DIR=str(state), WOOTING_DEV_SIMULATION='1',
+                          WOOTING_ANALOG_SDK_PATH=str(home / 'absent'), WOOTING_RGB_SDK_PATH=str(home / 'absent'))
+
+        def probe(name, success):
+            result = subprocess.run([folder / 'underglow-studio', '--smoke-test', name], cwd=home,
+                                    env=simulation, capture_output=True, text=True, timeout=60)
+            check(result.returncode == 0 and success in result.stdout,
+                  name + ' WebView failed: ' + result.stderr + result.stdout)
+            print(result.stdout.strip(), flush=True)
+
+        with paused_engine(folder, home, simulation):
+            probe(mode, marker)
+            saved = studio_weather.request(state, 'setup-show')['setup']['document']
+            check(saved['schema_version'] == 6 and any(layer['renderer']['kind'] == 'color-scale'
+                                                       for layer in saved['layers']), 'missing saved scale')
+        if mode == 'wash':
+            with paused_engine(folder, home, simulation):
+                before = (state / 'state.json').read_bytes()
+                probe('wash-rgb', '28 wash RGB frames passed')
+                check((state / 'state.json').read_bytes() == before, 'paint probe changed the library')
+        check(not (state / 'api-cooldowns.json').exists(), 'unexpected network activity in editor')
+
+
+def check_scale_rollback(folder, examples, home, env, previous):
+    state = home / 'runtime'
+    current = state / 'state.json'
+    backup = state / 'state.before-color-scales.json'
+    env = dict(env, CI='1', WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(home / 'absent'),
+               WOOTING_ANALOG_SDK_PATH=str(home / 'absent'))
+    v5 = current.read_bytes()
+    stores = {name: (state / name).read_bytes() for name in
+              ('api-sources.json', 'command-sources.json', 'connections.json')}
+
+    def active():
+        return studio_weather.request(state, 'setup-show')['setup']['document']
+
+    with paused_engine(folder, home, env) as info:
+        disk = active()
+        check(disk['schema_version'] == 5 and 'studio-color-scale-v1' in info['features'],
+              'expected disk setup and v6 engine')
+        listing = studio_weather.request(state, 'api', generation=info['generation'], command=dict(kind='list'))['api']
+        source, = listing['sources']
+        details = studio_weather.request(state, 'api', generation=info['generation'],
+                                         command=dict(kind='details', id=source['id']))['api']
+        mixed = studio_weather.wash_document(source['id'], details['fields'], examples=examples)
+        mixed['signals'].extend(disk['signals'])
+        mixed['layers'].extend(disk['layers'])
+        mixed.update(id='mixed-wash', name='Weather and disk')
+        revision = int(listing['store_revision'])
+        studio_weather.request(state, 'studio-save', expected=studio_commands.base(state, revision),
+                               mode='create', document=mixed)
+        saved = active()
+        check(saved['schema_version'] == 6 and saved['layers'] == mixed['layers'], 'wrong mixed setup')
+    v6 = current.read_bytes()
+    check(backup.read_bytes() == v5 and all(p.stat().st_mode & 0o777 == 0o600 for p in (backup, current)),
+          'wrong v6 snapshot contents or permissions')
+    shutil.copy2(backup, current)
+    with paused_engine(previous or folder, home, env) as old:
+        if previous:
+            check(5 in old['setup_versions'] and 6 not in old['setup_versions'], 'expected 9.6 engine')
+        check(active() == disk, 'v5 rollback failed')
+    current.write_bytes(v6)
+    with paused_engine(folder, home, env):
+        check(active() == saved, 'mixed setup changed on restart')
+        studio_commands.expect_blocked(state, studio_commands.base(state, revision))
+    check(current.read_bytes() == v6 and backup.read_bytes() == v5 and
+          all((state / name).read_bytes() == data for name, data in stores.items()),
+          'rollback changed state or provider stores')
+    print('v5 restored with', previous or folder, 'and mixed v6 reopened without command approval.', flush=True)
+
+
+def check_wash_output(folder, examples, home, env, *, live=False):
+    """A fresh install with only temperature. No Studio lease spans the live refresh."""
+    state = home / ('live-wash' if live else 'fixture-wash')
+    state.mkdir(mode=0o700)
+    log = home / (state.name + '.rgb')
+    env = dict(env, WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(capture_sdk(home)),
+               WOOTING_ANALOG_SDK_PATH=str(home / 'absent'), UNDERGLOW_TEST_RGB_LOG=str(log))
+    if live:
+        check('CI' not in env, 'live wash disabled in CI')
+    else:
+        env['CI'] = '1'
+
+    def call(action, **kwargs):
+        return studio_weather.request(state, action, **kwargs)
+
+    def await_frame(rgb, offset):
+        deadline = time.monotonic() + 3
+        while True:
+            with log.open() as stream:
+                stream.seek(offset)
+                if 'frame ' + rgb.hex() in stream.read().splitlines():
+                    return
+            check(time.monotonic() < deadline, 'wash did not reach capture SDK')
+            time.sleep(.025)
+
+    with paused_engine(folder, home, env) as info:
+        call('settings', brightness=180)
+        expected, elapsed = studio_weather.prepare(state, live=live, wash=True, examples=examples)
+        generation = info['generation']
+        listing = call('api', generation=generation, command=dict(kind='list'))['api']
+        source, = listing['sources']
+        field, = source['field_ids']
+        key = dict(connection_id=source['id'], field_id=field)
+        check(not log.exists(), 'wash accessed RGB before Resume')
+        start = time.monotonic()
+        status = call('studio-resume', expected=expected)['status']
+        check(status['state'] == 'active' and status['brightness'] == 180, 'wash activation failed')
+        for sequence in range(1, 3 if live else 2):
+            if sequence == 2:
+                time.sleep(max(0, start + 61 - time.monotonic()))
+            deadline = time.monotonic() + 13
+            while True:
+                field, = call('studio-readings', generation=generation, metrics=[], fields=[key])['fields']
+                if field['health'] == 'ready' and field['sequence'] == str(sequence):
+                    break
+                check(not field.get('reason') and time.monotonic() < deadline, 'weather did not refresh')
+                time.sleep(.1)
+            view = call('preview')['preview']
+            layer = view['visualizations']['weather-base']
+            value = field['value_milli']
+            color, rgb = studio_weather.wash_frame(value)
+            check((live or value == 4800) and layer['active'] and layer['value_milli'] == value
+                  and layer['resolved_rgb'] == color and bytes(view['rgb']) == rgb, 'wrong wash frame')
+            await_frame(rgb, log.stat().st_size)
+            print(state.name, 'test ms', elapsed, 'sequence', sequence, 'milli°C', value, 'RGB', list(rgb[:3]),
+                  'ms since Resume', round((time.monotonic() - start) * 1000), flush=True)
+        guard = dict(id=source['id'], revision=source['revision'], library_revision=listing['library_revision'])
+        disabled = call('api', generation=generation, command=dict(kind='disable', guard=guard))['api']
+        await_frame(bytes(378), log.stat().st_size)
+        check(not any(call('preview')['preview']['rgb']), 'revoked wash still visible')
+        call('studio-pause', expected=studio_weather.base(state, disabled['store_revision']))
+        check(log.read_text().splitlines()[-1] == 'close', 'wash retained RGB')
+    check((state / 'api-cooldowns.json').exists() == live, 'unexpected HTTP admission state')
+
+
 def exercise(folder, examples, home, env, previous_bin, previous_v3_bin, engine_only):
     for name in ('underglow', 'underglow-gui', 'underglow-service', 'underglow-studio'):
         check(os.access(folder / name, os.X_OK), 'missing executable: ' + name)
@@ -664,7 +805,12 @@ def smoke(package, home, args):
         check_weather_output(folder, home, env, live=False)
         if not args.engine_only:
             check_command_editor(folder, home, env)
+            check_scale_editors(folder, home, env)
         check_command_output(folder, home, env, previous=args.previous_v4_bin)
+        check_scale_rollback(folder, examples, home, env, args.previous_v5_bin)
+        check_wash_output(folder, examples, home, env)
+        if args.live_wash:
+            check_wash_output(folder, examples, home, env, live=True)
         if args.live_weather:
             check_weather_output(folder, home, env, live=True)
         if args.live_disk:
@@ -710,15 +856,18 @@ if __name__ == '__main__':
     parser.add_argument('--previous-bin', type=Path, help='trusted previous v2 package binary directory')
     parser.add_argument('--previous-v3-bin', type=Path, help='trusted pre-API dashboard binary directory')
     parser.add_argument('--previous-v4-bin', type=Path, help='trusted pre-command weather binary directory')
+    parser.add_argument('--previous-v5-bin', type=Path, help='trusted pre-scale 9.6 binary directory')
+    parser.add_argument('--live-wash', action='store_true',
+                        help='send one Berlin test and two scheduled readings one minute apart outside CI')
     parser.add_argument('--engine-only', action='store_true', help='omit WebView probes on headless hosts')
     parser.add_argument('--live-disk', action='store_true',
                         help='run one reviewed default system df test and one scheduled reading outside CI')
     parser.add_argument('--live-weather', action='store_true',
                         help='send one Berlin test and one scheduled refresh to Open-Meteo outside CI')
     args = parser.parse_args()
-    if (args.live_weather or args.live_disk) and 'CI' in os.environ:
+    if (args.live_weather or args.live_disk or args.live_wash) and 'CI' in os.environ:
         parser.error('live probes disabled in CI')
-    for name in ('previous_bin', 'previous_v3_bin', 'previous_v4_bin'):
+    for name in ('previous_bin', 'previous_v3_bin', 'previous_v4_bin', 'previous_v5_bin'):
         if path := getattr(args, name):
             setattr(args, name, path.resolve())
     with tempfile.TemporaryDirectory(prefix='ugs-', dir='/tmp') as tmp:

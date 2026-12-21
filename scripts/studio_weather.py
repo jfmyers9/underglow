@@ -29,8 +29,22 @@ def base(state, revision):
                 library_revision=info['library_revision'], source_revision=int(revision))
 
 
-def prepare(state, *, live=False, mixed=False):
-    """One builder test, one source, three fields. Never send a user-supplied URL."""
+def wash_document(connection, fields, *, cpu=False, examples=ROOT / 'examples'):
+    """Bind the packaged starter by typed path, never by a display label."""
+    field, = [f for f in fields if f['path'] == [{'key': 'current'}, {'key': 'temperature_2m'}]]
+    if field['unit'] != '°C':
+        raise RuntimeError('expected the reviewed Celsius preset')
+    doc = json.loads((examples / 'temperature-wash.json').read_text())
+    doc['signals'][0].update(connection_id=connection, field_id=field['id'])
+    if cpu:
+        meter = json.loads((examples / 'cpu-meter.json').read_text())
+        doc['signals'].extend(meter['signals'])
+        doc['layers'].extend(meter['layers'])
+    return doc
+
+
+def prepare(state, *, live=False, mixed=False, wash=False, examples=ROOT / 'examples'):
+    """One builder test with a fixed public preset. A wash saves only temperature."""
     reply = request(state, 'studio-info')
     info = reply['studio']
     offline = 'api-source-fixtures-v1' in info['features']
@@ -43,7 +57,7 @@ def prepare(state, *, live=False, mixed=False):
     listing = api('list')
     if listing['sources']:
         raise RuntimeError('expected empty test library')
-    form = dict(name='Berlin weather', interval_seconds=900 if live else 60,
+    form = dict(name='Berlin weather', interval_seconds=900 if live and not wash else 60,
                 endpoint=f'https://{HOST}/v1/forecast', weather=True,
                 query=[['latitude', '52.52'], ['longitude', '13.41'],
                        ['current', ','.join(k for k, _, _ in FIELDS)], ['timezone', 'UTC'],
@@ -57,18 +71,30 @@ def prepare(state, *, live=False, mixed=False):
         if time.monotonic() >= deadline:
             raise RuntimeError('weather test timed out')
         time.sleep(.05)
-    selected = [i for i, node in enumerate(page['nodes']) if node['selectable']]
-    if len(selected) != 3:
-        raise RuntimeError('expected three weather fields')
+    selected = [i for i, node in enumerate(page['nodes']) if node['selectable'] and
+                (not wash or (node['path'] == [{'key': 'current'}, {'key': 'temperature_2m'}]
+                              and node['unit'] == '°C'))]
+    if len(selected) != (1 if wash else 3):
+        raise RuntimeError('missing expected weather fields')
     saved = api('save', ticket=ticket, selected=selected, store_revision=listing['store_revision'])
     api('test-cancel', ticket=ticket)
     source, = saved['sources']
-    if source['enabled']:
-        raise RuntimeError('unexpected automatic approval')
+    if (source['enabled'] or not source['weather'] or source['host'] != HOST
+            or source['interval_seconds'] != form['interval_seconds'] or source['field_count'] != len(selected)):
+        raise RuntimeError('unexpected weather configuration or approval')
     identity = source['id']
-    fields = {f['path'][-1]['key']: f for f in api('details', id=identity)['fields']}
+    fields = api('details', id=identity)['fields']
+    doc = (wash_document(identity, fields, cpu=mixed, examples=examples) if wash
+           else dashboard_document(identity, fields, mixed))
     guard = dict(id=identity, revision=source['revision'], library_revision=saved['library_revision'])
     enabled = api('enable', guard=guard, host=HOST)
+    revision = enabled['store_revision']
+    request(state, 'studio-save', expected=base(state, revision), mode='create', document=doc)
+    return base(state, revision), page['elapsed_ms']
+
+
+def dashboard_document(identity, fields, mixed):
+    fields = {f['path'][-1]['key']: f for f in fields}
     doc = json.loads((ROOT / 'examples/system-dashboard.json').read_text())
     doc.update(schema_version=4, id='weather', name='Berlin weather')
     doc['signals'] = []
@@ -85,6 +111,17 @@ def prepare(state, *, live=False, mixed=False):
             layer['target']['keys'] = list(keys)
             doc['signals'].append(signal)
             doc['layers'].append(layer)
-    revision = enabled['store_revision']
-    request(state, 'studio-save', expected=base(state, revision), mode='create', document=doc)
-    return base(state, revision), page['elapsed_ms']
+    return doc
+
+
+def wash_frame(value, brightness=180):
+    """Independent Celsius reference. The SDK has four padding cells per row."""
+    stops = [(-10000, (50, 100, 245)), (0, (34, 211, 238)), (15000, (74, 222, 128)),
+             (25000, (245, 158, 11)), (35000, (244, 63, 94))]
+    x = min(max(value, stops[0][0]), stops[-1][0])
+    for (a, left), (b, right) in zip(stops, stops[1:]):
+        if x <= b:
+            color = [(l * (b - x) + r * (x - a) + (b - a) // 2) // (b - a)
+                     for l, r in zip(left, right)]
+            pixel = bytes(channel * brightness // 255 for channel in color)
+            return color, (pixel * 17 + bytes(12)) * 6

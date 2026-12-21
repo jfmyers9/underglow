@@ -295,8 +295,14 @@ a sibling SHA-256 receipt. Run the test from a graphical session or use Xvfb.
 ```sh
 make package-studio RGB_SDK=external/wooting-rgb-sdk/linux/libwooting-rgb-sdk.so \
   ANALOG_SDK=/path/to/release/libwooting_analog_sdk_dist.so OUTPUT=target/studio-linux.tar.gz
-dbus-run-session -- xvfb-run -a python3 packaging/smoke_studio.py target/studio-linux.tar.gz
+WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+  dbus-run-session -- xvfb-run -a python3 packaging/smoke_studio.py target/studio-linux.tar.gz
 ```
+
+The WebKit overrides apply only to the headless Xvfb test. Leave them
+unset for testing on a real desktop. When reusing the SDKs from a previous
+Linux build, stage just the two SDK files in their own directory so the
+packager resolves system libraries from the current distribution.
 
 Both paths install locked npm dependencies in the checkout, embed the frontend,
 build the locked Rust packages, and collect notices. They leave the installed
@@ -335,6 +341,21 @@ library without grants. Use `--previous-v4-bin /path/to/8.6/bin` for an
 actual downgrade. Keep `--engine-only` for a sleeping display or headless
 session. It skips all WebView checks, including timing. CI runs the full UI.
 
+The v6 checks exercise **Color scale** from a blank setup, then
+**Temperature wash** from an example and a single saved field. After
+restart, `--smoke-test wash-rgb` compares all 84 named keys across two
+passes of 14 temperatures, with a p95 target below 250 ms. The installed
+engine separately compares all 378 RGB bytes at brightness 180 and clears
+them on revocation. Supply `--previous-v5-bin /path/to/9.6/bin` for an
+actual rollback from a mixed weather and command library.
+
+Outside CI, add **`--live-wash` only with permission** for one public
+Berlin connection test and two scheduled readings one minute apart
+using the capture SDK. Studio stays closed through the refresh. This
+is independent of `--live-weather`, which tests the three-meter dashboard.
+Use the [hardware trial](../docs/studio-testing.md#test-a-temperature-wash-on-the-installed-pair)
+for physical testing.
+
 Outside CI, add **`--live-disk` only with permission** for one test and one
 scheduled run of `/bin/df -Pk /System/Volumes/Data` on macOS or
 `/usr/bin/df -Pk /` on Ubuntu. This separate temporary engine uses the
@@ -361,6 +382,7 @@ For timing, build the release engine and run these from the repository root.
 cargo build --release --locked --features gui --bins
 python3 scripts/studio_benchmark.py
 python3 scripts/studio_benchmark.py --parallel --profiles system-dashboard command command-stalled
+python3 scripts/studio_benchmark.py --parallel --profiles cpu-meter wash wash-stalled
 ```
 
 The default runs six isolated engines in sequence at 30 and 60 fps.
@@ -380,6 +402,11 @@ cover fixture workers and reading recorded data. No native child or actual
 disk I/O is measured by those timings. Command profiles count from Resume
 to exclude a possible eleventh interval. The first two seconds precede
 the initial RSS and provider samples.
+
+The last command compares a CPU meter alone with that same meter over
+healthy and stalled temperature washes. Each profile runs for ten minutes
+at each frame rate. Check the [color scale report](../docs/studio-phase-10-testing.md)
+for results and outstanding trials.
 
 Other profiles start frame capture after a two-second warmup. Scheduled request counts
 include warmup and exclude the builder test. The benchmark records peak

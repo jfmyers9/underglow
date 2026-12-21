@@ -464,3 +464,91 @@ fn weather_status_counts_down_without_extending_hardware_demand() {
     }
     assert_eq!(f.calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn wash_and_meter_clients_share_one_schedule_during_palette_edits() {
+    use underglow::{
+        layer_runtime::CompiledSetup,
+        setup::{Renderer, SetupDocument},
+    };
+    struct Recorded(AtomicUsize);
+    impl ApiTransport for Recorded {
+        fn fetch(&self, request: &Request, _: &AtomicBool) -> Result<Document> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            studio::fixture(request)
+        }
+        fn publication(
+            &self,
+            source: &store::Source,
+            cancel: &AtomicBool,
+        ) -> Result<fields::Publication> {
+            let mut doc = self.fetch(&source.request, cancel)?;
+            if let Document::Object(root) = &mut doc {
+                root.insert("utc_offset_seconds".into(), Document::parse(b"0")?);
+                if let Some(Document::Object(current)) = root.get_mut("current") {
+                    current.insert("time".into(), Document::Text("1970-01-01T00:00".into()));
+                }
+            }
+            doc.extract(source, SystemTime::UNIX_EPOCH)
+        }
+    }
+
+    let _serial = SCHEDULER_TEST.lock().unwrap();
+    let mut source =
+        source_for(serde_json::from_str(include_str!("../../examples/api-weather.json")).unwrap());
+    source.request.interval_seconds = 60;
+    let mut doc: SetupDocument =
+        serde_json::from_str(include_str!("../../examples/temperature-wash.json")).unwrap();
+    doc.field_signals[0].connection_id = source.connection_id.clone();
+    doc.field_signals[0].field_id = "0".into();
+    let mut cpu: SetupDocument =
+        serde_json::from_str(include_str!("../../examples/cpu-meter.json")).unwrap();
+    let mut meter = cpu.layers.remove(0);
+    let Renderer::GradientMeter { signal_id, .. } = &mut meter.renderer else {
+        unreachable!()
+    };
+    *signal_id = "temperature".into();
+    doc.layers.push(meter);
+
+    for fps in [30, 60] {
+        let transport = Arc::new(Recorded(AtomicUsize::new(0)));
+        let start = Instant::now();
+        let mut scheduler = Scheduler::new(transport.clone(), start);
+        let mut runtime = CompiledSetup::compile(&doc).unwrap();
+        for frame in 0..600 * fps {
+            let now = start + Duration::from_millis(frame * 1000 / fps);
+            if frame % (5 * fps) == 0 {
+                let Renderer::GradientMeter { colors, .. } = &mut doc.layers[1].renderer else {
+                    unreachable!()
+                };
+                colors.reverse();
+                runtime = CompiledSetup::compile(&doc).unwrap();
+            }
+            scheduler.configure(&source, now);
+            for _ in 0..2 {
+                scheduler.read("demo", now);
+            }
+            scheduler.tick(now);
+            if frame % (60 * fps) == 0 {
+                until(|| {
+                    scheduler.tick(now);
+                    scheduler.sequence("demo") == 1 + frame / (60 * fps)
+                });
+            }
+            let mut reads = 0;
+            runtime.set_readings(Default::default(), |_, id| {
+                reads += 1;
+                let batch = scheduler.peek(id, now)?;
+                assert_eq!(batch.fields.len(), 3);
+                Some(batch)
+            });
+            assert_eq!(reads, 1);
+            assert_eq!(
+                runtime.meter_reading("meter").unwrap().value_milli,
+                Some(4800)
+            );
+            assert!(runtime.selected_appearance("weather-base").is_some());
+        }
+        assert_eq!(transport.0.load(Ordering::Relaxed), 10);
+    }
+}

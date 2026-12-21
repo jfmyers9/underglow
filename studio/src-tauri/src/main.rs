@@ -211,20 +211,20 @@ fn main() {
             {
                 return;
             }
+            if smoke {
+                let _ = view.window().show();
+                let _ = view.window().set_focus();
+                // Hidden WebKit windows can suspend JS timers entirely.
+                // Diagnose that condition without bypassing visibility checks.
+                let probe = view.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    let _ = probe.eval(r#"if (document.hidden) {
+                        window.__TAURI_INTERNALS__.invoke("smoke_presented",{keys:["simulator window hidden"]});
+                    }"#);
+                });
+            }
             if api_smoke || command_smoke || scale_smoke || wash_smoke {
-                if command_smoke || wash_smoke || api_smoke {
-                    let _ = view.window().show();
-                    let _ = view.window().set_focus();
-                    // Hidden WebKit windows can suspend JS timers entirely.
-                    // Diagnose that condition without bypassing visibility checks.
-                    let probe = view.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(8));
-                        let _ = probe.eval(r#"if (document.hidden) {
-                            window.__TAURI_INTERNALS__.invoke("smoke_presented",{keys:["simulator window hidden"]});
-                        }"#);
-                    });
-                }
                 view.window()
                     .set_size(tauri::LogicalSize::new(600., 525.))
                     .expect("test compact layout");
@@ -255,6 +255,8 @@ fn main() {
             SmokeTest::Scale
         } else if wash_smoke {
             SmokeTest::Wash
+        } else if is_mode("wash-rgb") {
+            SmokeTest::WashRgb(Default::default())
         } else if dashboard_flow {
             SmokeTest::DashboardFlow
         } else if is_mode("weather") {
