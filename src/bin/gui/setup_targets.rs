@@ -925,7 +925,7 @@ mod tests {
                 .find(|c| c.name.as_deref() == Some("F1"))
                 .unwrap()
                 .coord,
-            MatrixCoord { row: 0, column: 2 }
+            MatrixCoord { row: 0, column: 1 }
         );
         assert_eq!(
             caps.iter()

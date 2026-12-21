@@ -105,7 +105,7 @@ fn golden_frames_are_fixed_in_physical_order_and_transparent_elsewhere() {
                 }
                 // Hard-code the SDK cells so the test cannot inherit a mapping bug.
                 for (index, &[r, g, b]) in RAMP.iter().take(lit).enumerate() {
-                    expected.set(0, index + 2, Color::new(r, g, b).scale(brightness));
+                    expected.set(0, index + 1, Color::new(r, g, b).scale(brightness));
                 }
                 let frame = runtime.render(ctx, Duration::ZERO);
                 assert_eq!(
@@ -242,14 +242,14 @@ fn brightness_opacity_add_and_cap_run_once() {
         let mut runtime = CompiledSetup::compile(&doc).unwrap();
         runtime.set_metric_snapshot(cpu(MetricSample::ready(2500).unwrap()));
         let frame = runtime.render(ctx, Duration::ZERO);
-        assert_eq!(frame.get(0, 2), Color::new(24, 51, 59));
-        assert_eq!(frame.get(0, 5), Color::new(18, 24, 35));
+        assert_eq!(frame.get(0, 1), Color::new(24, 51, 59));
+        assert_eq!(frame.get(0, 4), Color::new(18, 24, 35));
         doc.layers[1].brightness = 255;
         doc.layers[1].opacity = 255;
         let mut runtime = CompiledSetup::compile(&doc).unwrap();
         runtime.set_metric_snapshot(cpu(MetricSample::ready(10000).unwrap()));
         assert_eq!(
-            runtime.render(ctx, Duration::ZERO).get(0, 13),
+            runtime.render(ctx, Duration::ZERO).get(0, 12),
             Color::new(128, 63, 83)
         );
     });
@@ -388,7 +388,7 @@ fn custom_targets_fill_in_physical_order_across_rows_and_matrix_gaps() {
                         expected.set(5, 6, Color::new(246, 79, 97));
                     }
                 } else {
-                    for (i, (row, col)) in [(0, 13), (2, 2), (3, 1), (5, 16)]
+                    for (i, (row, col)) in [(0, 12), (2, 2), (3, 1), (5, 16)]
                         .into_iter()
                         .take(n)
                         .enumerate()

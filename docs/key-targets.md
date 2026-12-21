@@ -147,10 +147,10 @@ These identify physical ANSI positions, not characters produced by your OS
 layout or a Wootility remap. Fn/custom namespaces, right Meta, numpad keys, and
 the light bar are deliberately unsupported. The SDK's column-16 `SCR MODE`
 cell has a model-dependent legend (Mode on 80HE), so neither `ScrollLock` nor
-`Mode` is exposed as a named selector. Positions share the typing map
-with reactive input and follow the upstream RGB matrix diagram (F1 is at
-row 0, column 2; matrix gaps are not compressed). No hardware verification is
-implied by offline rendering tests.
+`Mode` is exposed as a named selector. Typing positions share the reactive input
+map. On the 80HE ANSI, Escape is row 0, column 0 and F1 through F12 occupy
+columns 1 through 12. The visual gaps between groups take no RGB cells.
+Saved setups use key names, so they pick up this mapping automatically.
 
 For library callers, validate `AutomationConfig`, call `validate_layout` before
 rendering to a device, and use `scene_mask` to resolve groups. Standalone

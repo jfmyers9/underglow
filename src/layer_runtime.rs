@@ -1189,8 +1189,8 @@ mod tests {
         runtime.set_metric_snapshot(snapshot);
         runtime.prepare_render(&ctx, Duration::ZERO);
         let frame = runtime.render(&ctx, Duration::ZERO);
-        assert_eq!(frame.get(0, 4), Color::new(118, 203, 144));
-        assert_eq!(frame.get(0, 5), Color::new(0, 0, 0));
+        assert_eq!(frame.get(0, 3), Color::new(118, 203, 144));
+        assert_eq!(frame.get(0, 4), Color::new(0, 0, 0));
         assert_eq!(frame.get(1, 6), Color::new(10, 20, 30));
         assert_eq!(frame.get(1, 7), Color::new(0, 0, 0));
         let inspected = runtime.inspect_key(&ctx, canonical_coord("6").unwrap());
@@ -1214,7 +1214,7 @@ mod tests {
         );
         assert_eq!(runtime.meter_reading("numbers").unwrap().lit_count, 10);
         assert_eq!(
-            runtime.render(&ctx, Duration::ZERO).get(0, 2),
+            runtime.render(&ctx, Duration::ZERO).get(0, 1),
             Color::new(0, 0, 0)
         );
     }
@@ -2278,7 +2278,8 @@ mod tests {
             compositor::winning_layer(&contributions, f1, Duration::ZERO),
             Some(1)
         );
-        assert_eq!(result.get(0, 1), Color::BLACK); // gap before F1, never compressed
+        assert_eq!(result.get(0, 2), Color::BLACK); // F2 sits between the selected F1 and F3
+        assert_eq!(result.get(0, 13), Color::BLACK); // unassigned cell after F12
         assert_eq!(
             result.get_coord(canonical_coord("s").unwrap()),
             Color::BLACK

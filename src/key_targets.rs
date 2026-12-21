@@ -1,9 +1,9 @@
 //! Physical ANSI key names in the Wooting RGB matrix, not OS text/remap names.
 //!
-//! Typing positions share the reactive-input map. Function/navigation positions
-//! follow external/wooting-rgb-sdk/resources/keyboard-matrix-rows-columns.png;
-//! in particular F1 is column 2, not column 1. Fn, custom remaps, and the light
-//! bar have no named selector. Other models/layouts must not reuse this map.
+//! Typing positions share the reactive-input map. On the 80HE the visual
+//! gap after Escape occupies no RGB cell. F1–F12 use row 0, columns 1–12.
+//! Fn, custom remaps, and the light bar have no named selector.
+//! Other models/layouts must not reuse this map.
 use crate::device::{DeviceInfo, DeviceType, Layout};
 use crate::layout::MatrixCoord;
 
@@ -42,7 +42,7 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
     {
         return Some(MatrixCoord {
             row: 0,
-            column: column as u8 + 2,
+            column: column as u8 + 1,
         });
     }
     let hid = match name.as_str() {
@@ -159,9 +159,9 @@ mod tests {
     fn physical_map_keeps_matrix_gaps_and_typing_map() {
         for (name, row, column) in [
             ("Escape", 0, 0),
-            ("F1", 0, 2),
-            ("F4", 0, 5),
-            ("f12", 0, 13),
+            ("F1", 0, 1),
+            ("F4", 0, 4),
+            ("f12", 0, 12),
             ("W", 2, 2),
             ("A", 3, 1),
             ("S", 3, 2),

@@ -84,7 +84,7 @@ pub fn cases(brightness: u8) -> impl Iterator<Item = Case> {
             (5, 16, [34, 197, 94]),
         ];
         for (i, &[r, g, b]) in RAMP.iter().take(counts[0]).enumerate() {
-            expected.set(0, i + 2, Color::new(r, g, b).scale(brightness));
+            expected.set(0, i + 1, Color::new(r, g, b).scale(brightness));
         }
         for (i, &[r, g, b]) in ram.iter().take(counts[1]).enumerate() {
             expected.set(1, i + 1, Color::new(r, g, b).scale(brightness));

@@ -107,7 +107,10 @@ device output. Get explicit approval before any physical activation.
    output and a working Save action. Save and reopen the new dashboard.
 6. Only with explicit hardware opt-in, clear all simulations and choose **Resume lighting**.
    Verify changing CPU load on F1–F12, RAM on 1–0, battery on the arrows
-   and unaffected keys. On a laptop compare the indicator with the OS
+   and unaffected keys. Check the physical legends as well as the count.
+   At 8.34–16.66% CPU, only F1 should light on the top row. At 50%,
+   F1 through F6 should light. Escape and the key after F12 should stay
+   dark throughout. On a laptop compare the indicator with the OS
    charging state, including when power is connected but charging has stopped.
    Check a missing keyboard, retry, unplug and reconnect. Sleep and wake
    the computer. Confirm old values clear until fresh readings arrive.

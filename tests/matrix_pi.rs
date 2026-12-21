@@ -664,7 +664,18 @@ fn studio_live_dashboard_matches_the_fake_keyboard_without_a_studio_client() {
             );
             let expected: Vec<u8> =
                 serde_json::from_value(result["preview"]["rgb"].clone()).unwrap();
-            h.wait_frame(0, |frame| frame == expected);
+            let written = h.wait_frame(0, |frame| frame == expected);
+            // Preview and output share a key map. Check the SDK columns
+            // independently so a shared offset error cannot pass unnoticed.
+            let cpu = samples["cpu.usage"]["value_bp"].as_u64().unwrap();
+            let lit = (cpu * 12 / 10000) as usize;
+            for (column, rgb) in written.chunks_exact(3).take(17).enumerate() {
+                assert_eq!(
+                    rgb != [0; 3],
+                    (1..=lit).contains(&column),
+                    "column {column}"
+                );
+            }
             break;
         }
         assert!(Instant::now() < deadline, "no live frame: {samples}");

@@ -567,7 +567,7 @@ fn studio_v2_setup_in_simulation_round_trips_without_persisting_a_sample() {
         assert_eq!(frame["preview"]["meters"]["meter"]["lit_count"], lit);
         let rgb = frame["preview"]["rgb"].as_array().unwrap();
         for (i, pixel) in rgb.chunks_exact(3).enumerate() {
-            assert_eq!(pixel.iter().any(|c| c != 0), (2..2 + lit).contains(&i));
+            assert_eq!(pixel.iter().any(|c| c != 0), (1..1 + lit).contains(&i));
         }
         let cli = engine.call(&["studio-sample", "cpu.usage"], None, true);
         assert_eq!(cli["sample"]["health"], "ready");
@@ -856,7 +856,7 @@ fn studio_batches_live_dashboard_in_the_same_frame_without_persisting_samples() 
             );
         }
         for (metric, id, start, count) in [
-            (CpuUsage, "cpu-row", 2, 12),
+            (CpuUsage, "cpu-row", 1, 12),
             (MemoryUsage, "ram-row", 22, 10),
         ] {
             let reading = &batch.samples[&metric];
