@@ -315,6 +315,22 @@ impl Session {
         if !indicators.is_empty() {
             result["read_only_threshold_indicators"] = json!(indicators);
         }
+        let pulses: Vec<_> = document
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let Renderer::SignalPulse { signal_id, pulse } = &layer.renderer else {
+                    return None;
+                };
+                Some(
+                    json!({"layer_id":layer.id,"name":layer.name,"enabled":layer.enabled,
+                "signal_id":signal_id,"pulse":pulse,"target":layer.target}),
+                )
+            })
+            .collect();
+        if !pulses.is_empty() {
+            result["read_only_signal_pulses"] = json!(pulses);
+        }
         Ok(result)
     }
 

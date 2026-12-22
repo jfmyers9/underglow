@@ -70,6 +70,9 @@ pub fn lighting(dir: &Path, action: Action) -> Result<(), String> {
 }
 
 fn check_visualization_support(info: &control::StudioInfo, version: u32) -> Result<(), String> {
+    if version == underglow::setup::SIGNAL_PULSE_SCHEMA_VERSION && !info.supports_signal_pulse() {
+        return Err("Update the engine to use signal pulses. Lighting is unchanged.".into());
+    }
     if version == underglow::setup::THRESHOLD_SCHEMA_VERSION && !info.supports_threshold() {
         return Err("Update the engine to use threshold indicators. Lighting is unchanged.".into());
     }
@@ -329,7 +332,14 @@ mod tests {
         assert!(check_visualization_support(&info, 7).is_err());
         info.setup_versions.push(7);
         assert!(check_visualization_support(&info, 7).is_ok());
-        info.features.pop();
+        assert!(check_visualization_support(&info, 8).is_err());
+        info.setup_versions.push(8);
+        assert!(check_visualization_support(&info, 8).is_err());
+        info.features.push(control::SIGNAL_PULSE_FEATURE.into());
+        assert!(check_visualization_support(&info, 8).is_ok());
+        info.setup_versions.pop();
+        assert!(check_visualization_support(&info, 8).is_err());
+        info.features.truncate(1);
         assert!(check_visualization_support(&info, 7).is_err());
     }
 

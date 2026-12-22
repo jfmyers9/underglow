@@ -13,6 +13,7 @@ use underglow::setup::{
 
 mod visualization;
 use underglow::color_scale::ColorScale;
+use underglow::signal_pulse::SignalPulse;
 use underglow::threshold::Threshold;
 use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
 
@@ -28,6 +29,10 @@ pub enum Edit {
     TemperatureWash {
         connection_id: String,
         field: WeatherField,
+    },
+    AddPulse {
+        signal: String,
+        target: LayerTarget,
     },
     AddThreshold {
         signal: String,
@@ -123,6 +128,9 @@ pub enum Edit {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Destination {
     Standalone,
+    SignalPulse {
+        target: LayerTarget,
+    },
     ThresholdIndicator {
         target: LayerTarget,
     },
@@ -144,6 +152,9 @@ pub enum Destination {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
+    SetPulse {
+        pulse: SignalPulse,
+    },
     SetThreshold {
         threshold: Threshold,
     },
@@ -480,11 +491,13 @@ impl Draft {
                 })
                 .collect(),
             layers,
+            // Pulse scheduling depends on the current frame and preview preference.
             animated: self.doc.layers.iter().any(|l| {
                 l.enabled
                     && !matches!(
                         l.renderer,
                         Renderer::GradientMeter { .. }
+                            | Renderer::SignalPulse { .. }
                             | Renderer::ThresholdIndicator { .. }
                             | Renderer::ColorScale { .. }
                             | Renderer::Solid { .. }
@@ -658,6 +671,9 @@ impl Draft {
                 connection_id,
                 field,
             } => return visualization::temperature_wash(connection_id, field),
+            Edit::AddPulse { signal, target } => {
+                visualization::add_pulse(&mut doc, signal, target)?
+            }
             Edit::AddThreshold { signal, target } => {
                 visualization::add_threshold(&mut doc, signal, target)?
             }
@@ -947,6 +963,7 @@ fn fresh_signal(doc: &SetupDocument) -> String {
 
 fn connect(doc: &mut SetupDocument, id: String, destination: &Destination) -> Result<(), String> {
     match destination {
+        Destination::SignalPulse { target } => visualization::add_pulse(doc, &id, target),
         Destination::ThresholdIndicator { target } => {
             visualization::add_threshold(doc, &id, target)
         }
@@ -1058,6 +1075,12 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
             doc.layers.insert(0, layer);
         }
         Change::InsertStop { after } => visualization::insert_stop(&mut doc.layers[i], *after)?,
+        Change::SetPulse { pulse } => {
+            let Renderer::SignalPulse { pulse: current, .. } = &mut doc.layers[i].renderer else {
+                return Err("Choose a signal pulse.".into());
+            };
+            *current = *pulse;
+        }
         Change::SetThreshold { threshold } => {
             let Renderer::ThresholdIndicator {
                 threshold: current, ..

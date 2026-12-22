@@ -348,11 +348,21 @@ def check_command_editor(folder, home, env):
               and '20 disk masks passed' in app.stdout, 'command editor failed: ' + app.stderr + app.stdout)
         print(app.stdout.strip())
         doc = studio_weather.request(state, 'setup-show')['setup']['document']
-        alert = doc['layers'][-1]
-        check(doc['schema_version'] == 7 and 'studio-threshold-indicator-v1' in info['features']
+        alert, pulse = doc['layers'][-2:]
+        check(doc['schema_version'] == 8 and 'studio-signal-pulse-v1' in info['features']
+              and pulse['renderer']['kind'] == 'signal-pulse'
+              and pulse['renderer']['pulse']['period_at_max_ms'] == 6000
+              and pulse['target']['keys'] == ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']
+              and any(s['id'] == pulse['renderer']['signal_id'] and s.get('metric') == 'battery.level'
+                      for s in doc['signals']), 'editor failed to save battery pulse')
+        before = state / 'state.before-signal-pulses.json'
+        check(before.stat().st_mode & 0o777 == 0o600 and b'threshold-indicator' in before.read_bytes()
+              and b'signal-pulse' not in before.read_bytes(), 'missing private pre-pulse snapshot')
+        check('studio-threshold-indicator-v1' in info['features']
               and alert['renderer']['kind'] == 'threshold-indicator' and alert['target']['keys'] == ['Escape']
               and alert['renderer']['signal_id'] == doc['layers'][0]['renderer']['signal_id']
-              and doc['signals'][0]['source'] == 'command', 'editor failed to save disk indicator')
+              and any(s['id'] == alert['renderer']['signal_id'] and s['source'] == 'command'
+                      for s in doc['signals']), 'editor failed to save disk indicator')
         backup = state / 'state.before-thresholds.json'
         check(backup.stat().st_mode & 0o777 == 0o600 and
               backup.read_bytes() == (state / 'state.before-color-scales.json').read_bytes(),
@@ -362,7 +372,7 @@ def check_command_editor(folder, home, env):
               not any(s['approved'] for s in listing['sources']), 'unexpected command grants')
     with paused_engine(folder, home, env) as restarted:
         check(studio_weather.request(state, 'setup-show')['setup']['document'] == doc,
-              'reopening changed the indicator')
+              'reopening changed the indicator or pulse')
         check(not any(s['approved'] for s in studio_commands.command(state, restarted['generation'], 'list')['sources']),
               'reopening granted command approval')
 

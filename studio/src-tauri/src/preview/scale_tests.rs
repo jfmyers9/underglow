@@ -480,3 +480,110 @@ fn disk_alert_on_escape_over_weather_and_cpu_supports_simulation_undo_and_relink
         view["layers"][0]["visualization"]
     );
 }
+
+#[test]
+fn pulse_uses_live_then_simulated_battery_with_preview_only_steady_output() {
+    let mut editor = Editor::new().unwrap();
+    let target =
+        json!({"kind":"selection","keys":["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]});
+    let view = edit(
+        &mut editor,
+        json!({"kind":"create-signal","metric":"battery.level","name":"Battery",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"signal-pulse","target":target}}),
+    )
+    .unwrap();
+    let id = &view["signals"][0]["id"];
+    assert_eq!(view["schema_version"], 8);
+    assert_eq!(view["layers"][0]["target"], target);
+    let doc = editor.draft.doc.clone();
+    let steady = |editor: &mut Editor| {
+        json!(
+            editor
+                .frame(
+                    editor.draft.view().generation,
+                    Values {
+                        level: Some(5000),
+                        steady_pulses: true,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .unwrap()
+        )
+    };
+    let peak = steady(&mut editor);
+    assert_eq!(peak["visualizations"]["pulse-1"]["period_ms"], 3750);
+    assert_eq!(peak["visualizations"]["pulse-1"]["brightness"], 255);
+    assert_eq!(
+        peak["rgb"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| **p == json!([52, 211, 153]))
+            .count(),
+        4
+    );
+    edit(&mut editor, json!({"kind":"simulate","id":id,"value_bp":0})).unwrap();
+    assert_eq!(
+        steady(&mut editor)["visualizations"]["pulse-1"]["period_ms"],
+        1500
+    );
+    assert!(!editor.draft.live());
+    edit(&mut editor, json!({"kind":"all-live"})).unwrap();
+    assert_eq!(editor.draft.doc, doc);
+    assert_eq!(
+        frame(&mut editor, 255)["visualizations"]["pulse-1"]["active"],
+        false
+    );
+
+    let change = |change: Value| json!({"kind":"layer","id":"pulse-1","change":change});
+    let mut pulse = view["layers"][0]["visualization"]["pulse"].clone();
+    pulse["high_brightness"] = json!(38);
+    assert!(
+        edit(
+            &mut editor,
+            change(json!({"kind":"set-pulse","pulse":pulse}))
+        )
+        .is_err()
+    );
+    assert_eq!(editor.draft.doc, doc);
+    pulse["high_brightness"] = json!(210);
+    pulse["period_at_min_ms"] = json!(2000);
+    pulse["color"] = json!([255, 0, 0]);
+    edit(
+        &mut editor,
+        change(json!({"kind":"set-pulse","pulse":pulse})),
+    )
+    .unwrap();
+    let custom = steady(&mut editor);
+    assert_eq!(custom["visualizations"]["pulse-1"]["period_ms"], 4000);
+    assert!(
+        custom["rgb"]
+            .as_array()
+            .unwrap()
+            .contains(&json!([210, 0, 0]))
+    );
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, doc);
+    for kind in ["gradient-meter", "color-scale", "threshold-indicator"] {
+        let converted = edit(
+            &mut editor,
+            change(json!({"kind":"convert","visualization":kind})),
+        )
+        .unwrap();
+        assert!(converted["schema_version"].as_u64().unwrap() < 8);
+        let restored = edit(
+            &mut editor,
+            change(json!({"kind":"convert","visualization":"signal-pulse"})),
+        )
+        .unwrap();
+        assert_eq!(restored["layers"][0], view["layers"][0]);
+    }
+    let added = edit(
+        &mut editor,
+        json!({"kind":"add-pulse","signal":id,"target":{"kind":"whole"}}),
+    )
+    .unwrap();
+    assert_eq!(added["signals"].as_array().unwrap().len(), 1);
+    assert_eq!(added["layers"][0]["target"]["kind"], "whole");
+}

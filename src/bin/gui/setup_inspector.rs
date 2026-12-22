@@ -14,6 +14,7 @@ const PRIMITIVES: [(&str, &str); 3] = [("solid", "Solid"), ("pulse", "Pulse"), (
 fn renderer_id(renderer: &Renderer) -> &'static str {
     renderer.catalog_id().unwrap_or(match renderer {
         Renderer::GradientMeter { .. } => "gradient-meter",
+        Renderer::SignalPulse { .. } => "signal-pulse",
         Renderer::ThresholdIndicator { .. } => "threshold-indicator",
         Renderer::ColorScale { .. } => "color-scale",
         Renderer::Solid { .. } => "solid",
@@ -326,6 +327,13 @@ pub fn show_renderer_compact(ui: &mut Ui, renderer: &mut Renderer) -> bool {
 }
 
 fn renderer_controls(ui: &mut Ui, renderer: &mut Renderer, compact: bool) -> bool {
+    if let Renderer::SignalPulse { signal_id, .. } = renderer {
+        ui.label("Signal pulse");
+        ui.small(format!(
+            "Signal {signal_id} · Read-only. Edit the pulse in Studio."
+        ));
+        return false;
+    }
     if let Renderer::ThresholdIndicator {
         signal_id,
         threshold,
@@ -429,7 +437,7 @@ fn renderer_controls(ui: &mut Ui, renderer: &mut Renderer, compact: bool) -> boo
                 }
                 if !compact { ui.small("Input: key presses. Preview uses synthetic input; live input requires separate explicit activation. No SDK paths or permission toggles belong to this layer."); }
             }
-            Renderer::ThresholdIndicator { .. } | Renderer::GradientMeter { .. } | Renderer::ColorScale { .. } => unreachable!("read-only signal renderer"),
+            Renderer::SignalPulse { .. } | Renderer::ThresholdIndicator { .. } | Renderer::GradientMeter { .. } | Renderer::ColorScale { .. } => unreachable!("read-only signal renderer"),
             Renderer::Solid { color } => { if !inline_color { color_control(ui, "Color", color); } }
             Renderer::Pulse { color, period_ms } => {
                 if !inline_color { color_control(ui, "Color", color); }

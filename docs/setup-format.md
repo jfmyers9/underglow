@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v7)
+# Canonical lighting setup format (v1–v8)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -238,6 +238,41 @@ deadband_milli = 0
   layers and signals. MCP exposes `read_only_threshold_indicators`.
   Existing command approvals, polling and sharing restrictions still apply.
 
+### Signal pulses in v8
+
+The [battery pulse example](../examples/battery-pulse.json) binds the
+four arrows to the system battery level. Its renderer in TOML is
+
+```toml
+[setup.layers.renderer]
+kind = "signal-pulse"
+signal_id = "charge"
+[setup.layers.renderer.pulse]
+color = [52, 211, 153]
+period_at_min_ms = 1500
+period_at_max_ms = 6000
+low_brightness = 38
+high_brightness = 255
+```
+
+- Any numeric signal can drive the pulse. Clamp the reading to its range
+  and interpolate the full cycle duration linearly between the endpoints,
+  rounding to the nearest millisecond. Each endpoint must be 1,000–30,000 ms.
+  Either order is valid, including equal endpoints.
+- All target keys share one smooth cosine cycle. Brightness moves from
+  low to high and back before layer and global brightness are applied.
+  Both limits are integers from 0 to 255 and low must be less than high.
+  The target may be the whole keyboard or a selection of named keys.
+- Playback starts at the low limit. A changed reading preserves phase.
+  Missing, warming or stale data clears phase and reveals lower layers.
+  When the signal returns the pulse starts at the low limit again.
+- The frame's `visualizations` entry includes `period_ms` and `brightness`.
+  No phase, reading, simulation or steady preview setting is persisted.
+  The older fixed-period `pulse` renderer is unchanged.
+- Even a disabled signal pulse requires v8 and `studio-signal-pulse-v1`.
+  Removing the last pulse allows Studio to save the lowest version required
+  by the remaining layers and signals. MCP exposes `read_only_signal_pulses`.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -285,7 +320,7 @@ seconds for battery, even when lighting is paused. Only enabled signal layers
 renew demand from active lighting.
 
 `control preview` returns readings and per-layer `preview.meters` from the
-same snapshot used to render the pixels. The meter map excludes color scales. For CPU consumers it retains the
+same snapshot used to render the pixels. The meter map excludes color scales, indicators and signal pulses. For CPU consumers it retains the
 scalar `sample` also returned by `control studio-sample cpu.usage`.
 Simulation stays private to Studio. A setup stores only definitions.
 Public sharing remains v1-only.
@@ -336,11 +371,15 @@ snapshots next to `state.json`, including when running in simulation.
 | v4 → v5 | `state.before-command-signals.json` |
 | v5 → v6 | `state.before-color-scales.json` |
 | v6 → v7 | `state.before-thresholds.json` |
+| v7 → v8 | `state.before-signal-pulses.json` |
 | Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
+
+For v8 → v7 restore the matching `state.before-signal-pulses.json` or
+timestamped snapshot. A v7 engine cannot open a library containing a pulse.
 
 For v7 → v6 restore the matching `state.before-thresholds.json` or
 timestamped snapshot. Saving even an inactive indicator upgrades the library.

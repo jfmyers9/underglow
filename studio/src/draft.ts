@@ -16,7 +16,16 @@ export type ApiSignal = FieldSettings & {offline?:boolean; example:boolean; id:s
 export type ColorStop = { value_milli: number; color: RGB };
 export type Target = { kind: "whole" } | { kind: "selection"; keys: string[] };
 export type Threshold = { bands: ColorStop[]; idle_color?: RGB; deadband_milli: number };
+export type SignalPulse = {
+  color: RGB; period_at_min_ms: number; period_at_max_ms: number;
+  low_brightness: number; high_brightness: number;
+};
+export const visualizationNames = {
+  "signal-pulse":"Signal pulse", "threshold-indicator":"Threshold indicator",
+  "gradient-meter":"Gradient meter", "color-scale":"Color scale",
+};
 export type Visualization =
+  | { kind: "signal-pulse"; signal: string; pulse: SignalPulse }
   | { kind: "threshold-indicator"; signal: string; threshold: Threshold }
   | { kind: "gradient-meter"; signal: string; colors: Stops }
   | { kind: "color-scale"; signal: string; stops: ColorStop[] };
@@ -28,6 +37,7 @@ export type VisualizationReading = {
   value_bp: number | null; value_milli: number | null; unit: string | null;
 } & (
   | { kind: "gradient-meter"; normalized_bp: number | null; lit_count: number }
+  | { kind: "signal-pulse"; period_ms: number | null; brightness: number | null }
   | { kind: "threshold-indicator"; band: number | null; resolved_rgb: RGB | null }
   | { kind: "color-scale"; resolved_rgb: RGB | null; clamped: boolean }
 );
@@ -40,6 +50,7 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
+  | { kind: "set-pulse"; pulse: SignalPulse }
   | { kind: "set-threshold"; threshold: Threshold }
   | { kind: "set-target"; target: Target }
   | { kind: "set-stops"; stops: ColorStop[] }
@@ -55,8 +66,10 @@ export type Change =
   | { kind: "move"; up: boolean }
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
-export type Destination = {kind:"threshold-indicator"; target:Target} | {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
+export type Destination = {kind:"signal-pulse"; target:Target} | {kind:"threshold-indicator"; target:Target} | {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
 export type Edit =
+  | { kind:"add-pulse"; signal:string; target:Target }
+  | { kind:"edit-pulse"; id:string; update:Partial<SignalPulse> }
   | { kind:"edit-threshold"; id:string; update:(current:Threshold)=>Threshold }
   | { kind:"add-threshold"; signal:string; target:Target }
   | { kind:"edit-stops"; id:string; update:(stops:ColorStop[])=>ColorStop[] }
@@ -149,6 +162,14 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             setLoading(true);
             next = await invoke<Draft>("save_setup", { generation, expected: edit.expected, pause: edit.pause, copy: edit.copy, commandRevision:edit.commandRevision??null, sourceRevision:edit.sourceRevision??null });
             break;
+          case "edit-pulse": {
+            const view = current.current?.layers.find(l => l.id === edit.id)?.visualization;
+            if (view?.kind !== "signal-pulse") throw new Error("Select a signal pulse.");
+            const pulse = {...view.pulse, ...edit.update};
+            next = await invoke<Draft>("edit_draft", {generation, group:group ?? null,
+              edit:{kind:"layer", id:edit.id, change:{kind:"set-pulse",pulse}}});
+            break;
+          }
           case "edit-threshold": {
             const view = current.current?.layers.find(l => l.id === edit.id)?.visualization;
             if (view?.kind !== "threshold-indicator") throw new Error("Select a threshold indicator.");
@@ -179,14 +200,15 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        const added = edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
+        const added = edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
-            ["meter","color-scale","threshold-indicator"].includes(edit.destination.kind));
+            ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
         accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash"].includes(edit.kind));
         if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
-        if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live") setDocumentRevision(next.generation);
+        if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
+          setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
         if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
@@ -223,7 +245,7 @@ type Frame = {
   visualizations: Record<string, VisualizationReading>;
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };
-type Values = { fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
+type Values = { steady_pulses:boolean; fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
 type Request = { generation: string; values: Values; brightness: number; source: string; animated: boolean };
 
 function receiveFrame({ generation, brightness, values }: Request) {
@@ -236,12 +258,12 @@ function receiveFrame({ generation, brightness, values }: Request) {
 // Pull the next frame only after delivery. Changes during a render replace
 // the pending input, never queue up obsolete frames or request engine samples.
 export function useFrame(visible: boolean, generation: string | undefined, animated: boolean,
-  samples: Samples, brightness: number, identity: string, fields:string[]) {
+  samples: Samples, brightness: number, identity: string, fields:string[], steadyPulses:boolean) {
   const cpu = samples["cpu.usage"]?.value_bp ?? null;
   const memory = samples["memory.usage"]?.value_bp ?? null;
   const level = samples["battery.level"]?.value_bp ?? null;
   const charging = samples["battery.charging"]?.value_bp ?? null;
-  const source = identity + JSON.stringify(fields) + [cpu, memory, level, charging].map(v => v !== null).join(",");
+  const source = identity + JSON.stringify([fields, steadyPulses]) + [cpu, memory, level, charging].map(v => v !== null).join(",");
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const nextFrame = useRef(0);
@@ -251,7 +273,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, values: {cpu, memory, level, charging, fields}, brightness, source };
+    const request = { generation, animated, values: {steady_pulses:steadyPulses, cpu, memory, level, charging, fields}, brightness, source };
 
     async function render() {
       const input = latest.current;
@@ -263,8 +285,11 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
       }
       running.current = true;
       nextFrame.current = performance.now() + 1000 / 30;
+      let moving = input.animated;
       try {
         const frame = await receiveFrame(input);
+        moving ||= !input.values.steady_pulses && Object.values(frame.visualizations)
+          .some(v=>v.kind==="signal-pulse" && v.active);
         if (input === latest.current && frame.generation === input.generation && BigInt(frame.sequence) > sequence.current) {
           sequence.current = BigInt(frame.sequence);
           setLast({ frame, source: input.source });
@@ -274,7 +299,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
         if (input === latest.current) setFailed(true);
       } finally {
         running.current = false;
-        if (latest.current && (input !== latest.current || latest.current.animated)) void render();
+        if (latest.current && (input !== latest.current || moving)) void render();
       }
     }
     function update() {
@@ -289,7 +314,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
       window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [visible, generation, animated, cpu, memory, level, charging, brightness, source]);
+  }, [visible, generation, animated, cpu, memory, level, charging, brightness, source, steadyPulses]);
 
   // Retain the last delivered pixels during a drag. The source identity
   // changes on document edits, engine changes and Live/Simulate switches.

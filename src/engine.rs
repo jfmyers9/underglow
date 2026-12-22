@@ -433,6 +433,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
             underglow::setup::THRESHOLD_SCHEMA_VERSION,
             "before-thresholds",
         ),
+        (
+            underglow::setup::SIGNAL_PULSE_SCHEMA_VERSION,
+            "before-signal-pulses",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -792,6 +796,7 @@ impl Runtime {
             "gradient-meter".into(),
             control::COLOR_SCALE_FEATURE.into(),
             control::THRESHOLD_FEATURE.into(),
+            control::SIGNAL_PULSE_FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),

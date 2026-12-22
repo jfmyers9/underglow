@@ -1,3 +1,4 @@
+import { usesAbsoluteValues } from "./scale";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CommandBuilder } from "./CommandBuilder";
@@ -343,7 +344,7 @@ function Repair({signal,linked,available,generation,edit}:{
         <option value="">Choose a field…</option>
         {fields.map(f=><option key={f.id} value={f.id} disabled={id===signal.key.connection_id && f.id===signal.key.field_id}>
           {pathName(f.path)} {f.unit}</option>)}</select></label>}
-      {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>l.visualization && l.visualization.kind!=="gradient-meter") ?
+      {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>usesAbsoluteValues(l.visualization)) ?
         <UnitReview from={signal.unit} to={choice.unit} layers={linked} disabled={pending} choose={async policy=>{
           wait(true);
           if(await edit({kind:"relink-field",id:signal.id,key:{connection_id:id,field_id:field},unit:choice.unit!,policy}))setOpen(false);
@@ -414,7 +415,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
         {choices.map(f=><option key={JSON.stringify(f.key)} value={JSON.stringify(f.key)}
           disabled={f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id}>{f.label}</option>)}
       </select></label>
-      {next && next.unit!==signal.unit && linked.some(l=>l.visualization && l.visualization.kind!=="gradient-meter") ?
+      {next && next.unit!==signal.unit && linked.some(l=>usesAbsoluteValues(l.visualization)) ?
         <UnitReview from={signal.unit} to={next.unit} layers={linked} disabled={pending}
           choose={policy=>submit({kind:"relink-command-field",id:signal.id,key:next.key,unit:next.unit,policy},()=>choose(""))}/> :
         next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>

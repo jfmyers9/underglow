@@ -492,7 +492,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
     assert!(info.supports_color_scale());
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
@@ -2064,4 +2064,42 @@ fn studio_v7_preserves_a_private_v6_snapshot_and_reopens() {
         doc["layers"][1]["renderer"]["threshold"]["bands"][0]["value_milli"],
         -5000
     );
+}
+
+#[test]
+fn studio_v8_reopens_pulse_and_preserves_private_v7_library() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let pulse: Value =
+        serde_json::from_str(include_str!("../examples/battery-pulse.json")).unwrap();
+    let mut old = pulse.clone();
+    old["id"] = json!("old");
+    old["schema_version"] = json!(7);
+    old["layers"][0]["renderer"] = json!({"kind":"threshold-indicator","signal_id":"charge",
+        "threshold":{"bands":[{"value_milli":80000,"color":[10,20,30]}]}});
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(&old.to_string()),
+        true,
+    );
+    let before = h.disk();
+    let update = json!({"op":"store","document":pulse}).to_string();
+    h.call(
+        &["library", "update", "--expected-revision", "1"],
+        Some(&update),
+        true,
+    );
+    let backup = dir.join("state.before-signal-pulses.json");
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    h.stop();
+    h.start();
+    let doc = &h.call(&["library", "get", "battery-pulse"], None, true)["library"]["document"];
+    assert_eq!(doc["schema_version"], 8);
+    assert_eq!(doc["layers"][0]["renderer"], pulse["layers"][0]["renderer"]);
+    assert_eq!(h.show()["document"]["schema_version"], 7);
 }

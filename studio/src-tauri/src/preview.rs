@@ -141,7 +141,26 @@ impl Editor {
         if next != self.draft.doc || matches!(edit, Edit::Undo | Edit::Discard) {
             let runtime = compile(&next, &self.info)?;
             self.draft.commit(next, &edit, group);
-            self.install(runtime);
+            if matches!(
+                edit,
+                Edit::Layer {
+                    change: draft::Change::SetPulse { .. },
+                    ..
+                }
+            ) {
+                // Dragging a period slider updates the current breath. Keep
+                // the preview clock and use the same empty registry as compile.
+                let registry = Registry::default();
+                self.runtime.reconfigure(
+                    runtime,
+                    &registry.snapshot(),
+                    &registry.events_since(0),
+                    Duration::ZERO,
+                );
+                self.sync_preview();
+            } else {
+                self.install(runtime);
+            }
         }
         Ok(self.draft.view())
     }
@@ -256,7 +275,8 @@ impl Editor {
             animation_seconds: elapsed.as_secs_f64(),
         };
         self.runtime.preview_tick_at(self.tick, dt);
-        self.runtime.prepare_render(&ctx, elapsed);
+        self.runtime
+            .prepare_preview(&ctx, elapsed, values.steady_pulses);
         let frame = self.runtime.render(&ctx, elapsed);
         self.tick = self.tick.wrapping_add(1);
         self.sequence += 1;
@@ -436,6 +456,8 @@ pub fn edit_draft(
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Values {
+    #[serde(default)]
+    steady_pulses: bool,
     #[serde(default)]
     fields: Vec<String>,
     cpu: Option<u16>,
@@ -932,6 +954,7 @@ mod tests {
                 .frame(
                     editor.draft.view().generation,
                     Values {
+                        steady_pulses: false,
                         cpu: value(Metric::CpuUsage),
                         memory: value(Metric::MemoryUsage),
                         level: value(Metric::BatteryLevel),
@@ -974,6 +997,7 @@ mod tests {
             (Some(5000), Some(6000), None, [6, 6, 0]),
         ] {
             let values = Values {
+                steady_pulses: false,
                 cpu,
                 memory,
                 level,

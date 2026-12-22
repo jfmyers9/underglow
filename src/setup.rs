@@ -28,7 +28,8 @@ pub const API_SCHEMA_VERSION: u32 = 4;
 pub const COMMAND_SCHEMA_VERSION: u32 = 5;
 pub const COLOR_SCALE_SCHEMA_VERSION: u32 = 6;
 pub const THRESHOLD_SCHEMA_VERSION: u32 = 7;
-pub const SUPPORTED_VERSIONS: [u32; 7] = [
+pub const SIGNAL_PULSE_SCHEMA_VERSION: u32 = 8;
+pub const SUPPORTED_VERSIONS: [u32; 8] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
@@ -36,6 +37,7 @@ pub const SUPPORTED_VERSIONS: [u32; 7] = [
     COMMAND_SCHEMA_VERSION,
     COLOR_SCALE_SCHEMA_VERSION,
     THRESHOLD_SCHEMA_VERSION,
+    SIGNAL_PULSE_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -357,6 +359,10 @@ impl SweepBackground {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Renderer {
+    SignalPulse {
+        signal_id: String,
+        pulse: crate::signal_pulse::SignalPulse,
+    },
     ThresholdIndicator {
         signal_id: String,
         threshold: crate::threshold::Threshold,
@@ -547,6 +553,13 @@ impl SetupDocument {
         if self
             .layers
             .iter()
+            .any(|l| matches!(l.renderer, Renderer::SignalPulse { .. }))
+        {
+            return SIGNAL_PULSE_SCHEMA_VERSION;
+        }
+        if self
+            .layers
+            .iter()
             .any(|l| matches!(l.renderer, Renderer::ThresholdIndicator { .. }))
         {
             return THRESHOLD_SCHEMA_VERSION;
@@ -583,7 +596,7 @@ impl SetupDocument {
     pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6 or 7",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6, 7 or 8",
                 self.schema_version
             ));
         }
@@ -665,6 +678,7 @@ impl SetupDocument {
                 layer.activation.validate()?;
                 if let Some(signal_id) = layer.renderer.signal_id() {
                     let kind = match layer.renderer {
+                        Renderer::SignalPulse { .. } => "signal-pulse",
                         Renderer::ThresholdIndicator { .. } => "threshold-indicator",
                         Renderer::ColorScale { .. } => "color-scale",
                         _ => "gradient-meter",
@@ -784,7 +798,8 @@ impl SetupDocument {
 impl Renderer {
     pub fn signal_id(&self) -> Option<&str> {
         match self {
-            Self::ThresholdIndicator { signal_id, .. }
+            Self::SignalPulse { signal_id, .. }
+            | Self::ThresholdIndicator { signal_id, .. }
             | Self::GradientMeter { signal_id, .. }
             | Self::ColorScale { signal_id, .. } => Some(signal_id),
             _ => None,
@@ -857,9 +872,13 @@ impl Renderer {
                     return Err("focus requires 1..1440 focus minutes, 0..1440 break minutes, and 1..100 cycles".into());
                 }
             }
-            Self::ThresholdIndicator { signal_id, .. }
+            Self::SignalPulse { signal_id, .. }
+            | Self::ThresholdIndicator { signal_id, .. }
             | Self::GradientMeter { signal_id, .. }
             | Self::ColorScale { signal_id, .. } => {
+                if let Self::SignalPulse { pulse, .. } = self {
+                    pulse.validate()?;
+                }
                 if let Self::ThresholdIndicator { threshold, .. } = self {
                     threshold.validate()?;
                 }

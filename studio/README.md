@@ -145,6 +145,29 @@ Saving requires a [v7 engine](../docs/setup-format.md#threshold-indicators-in-v7
 You can simulate the alert without approving any command. The same editor
 works with numeric API and system signals.
 
+## Make the arrows breathe with battery level
+
+1. Choose **Add layer → Battery level → Signal pulse**. Leave **Pulse keys**
+   on **Arrows** and choose **Add pulse**. If the System dashboard already
+   has a battery meter, select it and choose **Convert to signal pulse**
+   to reuse its signal and keys.
+2. The four arrows breathe green together. Choose **Simulate** and try
+   **0%**, **50%** and **100%**. Each breath takes 1.5, 3.75 and 6 seconds
+   respectively. Lower charge makes the pulse faster. With no battery
+   reading the layer lets the background show through.
+3. Choose a color, set the seconds per breath at each end of the signal
+   range, and adjust low and high brightness. Reverse the two periods
+   to make higher readings pulse faster. **Steady preview** holds pulses
+   at peak brightness in Studio only. It starts on if your system requests
+   reduced motion.
+4. Choose **Return all to Live** to use your computer’s battery again.
+   To keep an existing setup intact, save the result as a new copy.
+   Saving a pulse requires a [v8 engine](../docs/setup-format.md#signal-pulses-in-v8)
+   and upgrades the library. Playback always uses the live animation.
+
+The [battery example](../examples/battery-pulse.json) contains just this
+layer. You can also link a pulse to another numeric signal.
+
 ## Make a CPU and RAM dashboard
 
 Open **New setup → Blank setup** and edit its name in the toolbar. The
@@ -197,7 +220,7 @@ above or below its neighbors. New scales start at the bottom and meters and indi
 **Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
 **Discard** returns to the last loaded setup or initial blank draft. **Load
 active** takes a new copy from the engine. Reconnecting leaves edits intact.
-Layers other than gradient meters, color scales and threshold indicators are preserved and read-only. Their preview uses
+Layers other than gradient meters, color scales, threshold indicators and signal pulses are preserved and read-only. Their preview uses
 synthetic key travel without external events.
 
 The Rust host validates and compiles each accepted draft. The window receives
@@ -282,7 +305,7 @@ npm --prefix studio run build
 cargo build --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow -- cpu::tests memory::tests battery:: monitor::tests
-cargo test --locked --test gradient_meter --test color_scale --test threshold_indicator
+cargo test --locked --test gradient_meter --test color_scale --test threshold_indicator --test signal_pulse
 cargo test --locked --test setup_edits_cli --test studio_keyboard studio_
 ```
 

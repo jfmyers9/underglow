@@ -229,14 +229,25 @@ impl<'a> SignalReading<'a> {
         }
     }
 
+    /// Exact clamped input fraction shared by meters and pulse periods.
+    pub(crate) fn fraction(self) -> Option<(i128, i128)> {
+        let raw = match self.sample {
+            ReadingSample::System(sample) => i64::from(sample.value_bp()?),
+            ReadingSample::Field(_) => self.sample.value_milli()?.get(),
+        };
+        let min = i128::from(self.min);
+        Some((
+            i128::from(raw.clamp(self.min, self.max)) - min,
+            i128::from(self.max) - min,
+        ))
+    }
+
     pub(crate) fn meter(self, coordinates: &'a [MatrixCoord]) -> MeterReading<'a> {
         let (value_bp, value_milli) = match self.sample {
             ReadingSample::System(sample) => (sample.value_bp(), None),
             ReadingSample::Field(_) => (None, self.sample.value_milli().map(Milli::get)),
         };
-        let raw = value_bp.map(i64::from).or(value_milli);
-        let span = i128::from(self.max) - i128::from(self.min);
-        let offset = raw.map(|v| i128::from(v.clamp(self.min, self.max)) - i128::from(self.min));
+        let fraction = self.fraction();
         // Coverage uses the exact clamped fraction, never the display percentage.
         MeterReading {
             signal_id: self.signal_id,
@@ -246,8 +257,10 @@ impl<'a> SignalReading<'a> {
             value_bp,
             value_milli,
             unit: self.unit,
-            normalized_bp: offset.map(|v| ((10_000 * v + span / 2) / span) as u16),
-            lit_count: offset.map_or(0, |v| (coordinates.len() as i128 * v / span) as usize),
+            normalized_bp: fraction.map(|(v, span)| ((10_000 * v + span / 2) / span) as u16),
+            lit_count: fraction.map_or(0, |(v, span)| {
+                (coordinates.len() as i128 * v / span) as usize
+            }),
             coordinates,
         }
     }

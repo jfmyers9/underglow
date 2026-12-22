@@ -17,6 +17,7 @@ use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
 use crate::setup::{Activation, Layer, Renderer, SetupDocument, Target};
+use crate::signal_pulse::Breath;
 use crate::transitions::{FrameTransition, TransitionInspection};
 use std::time::Duration;
 
@@ -42,6 +43,7 @@ struct CompiledLayer {
     live_band: Option<usize>,
     preview_band: Option<usize>,
     band: Option<usize>,
+    breath: Option<Breath>,
     coordinates: Vec<MatrixCoord>,
     zones: Vec<Zone>,
     simulation: Simulation,
@@ -104,6 +106,10 @@ pub struct VisualizationReading {
 #[derive(Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum VisualizationOutput {
+    SignalPulse {
+        period_ms: Option<u32>,
+        brightness: Option<u8>,
+    },
     ThresholdIndicator {
         band: Option<usize>,
         resolved_rgb: Option<[u8; 3]>,
@@ -286,6 +292,7 @@ impl CompiledSetup {
                 live_band: None,
                 preview_band: None,
                 band: None,
+                breath: None,
                 coordinates,
                 zones: target_zones,
                 simulation,
@@ -380,6 +387,11 @@ impl CompiledSetup {
                     ReadingSample::Field(_) => (None, sample.value_milli().map(|v| v.get())),
                 };
                 let output = match &layer.definition.renderer {
+                    Renderer::SignalPulse { pulse, .. } => VisualizationOutput::SignalPulse {
+                        period_ms: pulse.period_ms(reading),
+                        brightness: active
+                            .then(|| layer.breath.map_or(pulse.low_brightness, |s| s.brightness)),
+                    },
                     Renderer::ThresholdIndicator { threshold, .. } => {
                         VisualizationOutput::ThresholdIndicator {
                             band: layer.band,
@@ -480,6 +492,17 @@ impl CompiledSetup {
                 old.definition.id == layer.definition.id
                     && old.definition.enabled == layer.definition.enabled
             }) {
+                if let (
+                    Renderer::SignalPulse {
+                        signal_id: prior, ..
+                    },
+                    Renderer::SignalPulse { signal_id, .. },
+                ) = (&old.definition.renderer, &layer.definition.renderer)
+                    && prior == signal_id
+                    && old.definition.activation == layer.definition.activation
+                {
+                    layer.breath = old.breath;
+                }
                 if old.definition.renderer == layer.definition.renderer {
                     std::mem::swap(&mut layer.simulation, &mut old.simulation);
                 }
@@ -537,6 +560,7 @@ impl CompiledSetup {
         self.conditions.baseline(snapshot, now);
         for layer in &mut self.layers {
             layer.variant_conditions.baseline(snapshot, now);
+            layer.breath = None;
             layer.transition.clear();
         }
     }
@@ -558,6 +582,7 @@ impl CompiledSetup {
                 .history_ids()
                 .any(|id| !layer.history_available(id, &self.conditions, snapshot, now));
             if invalid || layer.appearance(&self.conditions).is_none() {
+                layer.breath = None;
                 layer.transition.clear();
             }
         }
@@ -670,8 +695,29 @@ impl CompiledSetup {
     /// Explicit mutable frame boundary shared by live output and preview.
     /// Selection/event evaluation happens only in observe/baseline, never reads.
     pub fn prepare_render(&mut self, ctx: &RenderContext<'_>, elapsed: Duration) {
+        self.prepare_preview(ctx, elapsed, false);
+    }
+
+    /// The desktop may hold pulses at peak for a motion-free preview.
+    /// This flag never enters a setup or the device runtime.
+    pub fn prepare_preview(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        elapsed: Duration,
+        steady_pulses: bool,
+    ) {
         let now = self.conditions.observed_at();
         for layer in &mut self.layers {
+            if let Renderer::SignalPulse { pulse, .. } = layer.definition.renderer {
+                layer.breath = layer
+                    .appearance(&self.conditions)
+                    .and_then(|_| layer.reading(&self.readings))
+                    .and_then(|reading| pulse.period_ms(reading))
+                    .map(|period| {
+                        Breath::sample(layer.breath, elapsed, pulse, period, steady_pulses)
+                    });
+                continue;
+            }
             if layer.definition.transition.duration_ms == 0 {
                 layer.transition.clear();
                 continue;
@@ -972,6 +1018,16 @@ impl CompiledLayer {
     }
 }
 
+fn masked_color(ctx: &RenderContext<'_>, mask: &KeyMask, color: Color) -> Frame {
+    let mut frame = Frame::transparent();
+    let color = color.scale(ctx.brightness);
+    for key in ctx.layout.keys().iter().filter(|k| mask.contains(k)) {
+        frame.set_coord(key.coord, color);
+        frame.set_alpha_coord(key.coord, 255);
+    }
+    frame
+}
+
 fn render_appearance(
     appearance: SelectedAppearance<'_>,
     simulation: &Simulation,
@@ -1006,17 +1062,16 @@ fn render_appearance(
             .expect("compiled meter")
             .meter(&layer.coordinates)
             .frame(colors, ctx.brightness),
-        Renderer::ThresholdIndicator { threshold, .. } => {
-            let mut frame = Frame::transparent();
-            if let Some([r, g, b]) = threshold.color(layer.band) {
-                let color = Color::new(r, g, b).scale(ctx.brightness);
-                for key in ctx.layout.keys().iter().filter(|k| mask.contains(k)) {
-                    frame.set_coord(key.coord, color);
-                    frame.set_alpha_coord(key.coord, 255);
-                }
-            }
-            frame
+        Renderer::SignalPulse { pulse, .. } => {
+            let level = layer.breath.map_or(pulse.low_brightness, |s| s.brightness);
+            let [r, g, b] = pulse.color;
+            masked_color(&ctx, mask, Color::new(r, g, b).scale(level))
         }
+        Renderer::ThresholdIndicator { threshold, .. } => threshold
+            .color(layer.band)
+            .map_or_else(Frame::transparent, |[r, g, b]| {
+                masked_color(&ctx, mask, Color::new(r, g, b))
+            }),
         Renderer::ColorScale { stops, .. } => stops.render(
             reading.expect("compiled color scale").sample,
             ctx.layout,

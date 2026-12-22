@@ -190,3 +190,46 @@ fn version_and_validation_include_disabled_indicators() {
     doc.layers.pop();
     assert_eq!(doc.minimum_schema_version(), 6);
 }
+
+#[test]
+fn battery_pulse_only_replaces_arrows_over_weather_cpu_and_disk_alert() {
+    let mut doc = dashboard();
+    let pulse: SetupDocument =
+        serde_json::from_str(include_str!("../examples/battery-pulse.json")).unwrap();
+    doc.schema_version = pulse.schema_version;
+    doc.signals.extend(pulse.signals);
+    doc.layers.extend(pulse.layers);
+    let mut rt = CompiledSetup::compile(&doc).unwrap();
+    let info = DeviceInfo::synthetic_80he();
+    let layout = KeyboardLayout::for_device(&info);
+    let ctx = RenderContext {
+        info: &info,
+        layout: &layout,
+        brightness: 255,
+        palette: Default::default(),
+        tick: 0,
+        animation_seconds: 0.0,
+    };
+    feed(&mut rt, Some(90000));
+    let background = rt.render(&ctx, Duration::ZERO);
+    assert_eq!(&background.as_bytes()[..6], &[255, 35, 35, 45, 212, 191]);
+    rt.set_preview_samples(|id| (id == "charge").then(|| MetricSample::ready(0).unwrap()));
+    for ms in [0, 375, 750, 1125, 1500] {
+        let t = Duration::from_millis(ms);
+        rt.prepare_render(&ctx, t);
+        let frame = rt.render(&ctx, t);
+        for row in 0..6 {
+            for col in 0..21 {
+                let arrow = matches!((row, col), (4, 15) | (5, 14..=16));
+                assert_eq!(
+                    frame.get(row, col) != background.get(row, col),
+                    arrow,
+                    "at {row},{col}"
+                );
+            }
+        }
+    }
+    rt.set_preview_samples(|_| None);
+    rt.prepare_render(&ctx, Duration::from_secs(2));
+    assert_eq!(rt.render(&ctx, Duration::from_secs(2)), background);
+}

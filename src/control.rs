@@ -47,6 +47,7 @@ pub enum StudioSampleMetric {
     CpuUsage,
 }
 
+pub const SIGNAL_PULSE_FEATURE: &str = "studio-signal-pulse-v1";
 pub const THRESHOLD_FEATURE: &str = "studio-threshold-indicator-v1";
 pub const COLOR_SCALE_FEATURE: &str = "studio-color-scale-v1";
 pub const SAMPLES_FEATURE: &str = "studio-samples-v1";
@@ -246,6 +247,12 @@ pub struct StudioInfo {
 }
 
 impl StudioInfo {
+    pub fn supports_signal_pulse(&self) -> bool {
+        self.setup_versions
+            .contains(&crate::setup::SIGNAL_PULSE_SCHEMA_VERSION)
+            && self.features.iter().any(|f| f == SIGNAL_PULSE_FEATURE)
+    }
+
     pub fn supports_threshold(&self) -> bool {
         self.setup_versions
             .contains(&crate::setup::THRESHOLD_SCHEMA_VERSION)

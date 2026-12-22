@@ -1,5 +1,9 @@
 import type { ColorStop, Draft, Layer, RGB, Target } from "./draft";
 
+export function usesAbsoluteValues(view:Layer["visualization"]) {
+  return view?.kind==="color-scale" || view?.kind==="threshold-indicator";
+}
+
 export function parseHex(text: string): RGB | undefined {
   const value = text.trim().replace(/^#/, "");
   if (/^[a-f0-9]{6}$/i.test(value)) {
@@ -61,7 +65,7 @@ export function overlaps(target: Target, layer: Layer) {
 }
 
 export function covers(upper: Layer, lower: Layer) {
-  if (!upper.opaque || upper.visualization?.kind!=="color-scale" ||
+  if (!upper.opaque || (upper.visualization?.kind!=="color-scale" && upper.visualization?.kind!=="signal-pulse") ||
       !upper.enabled || !lower.enabled || !upper.target || !lower.target) return false;
   if (upper.target.kind==="whole") return true;
   if (lower.target.kind==="whole") return false;

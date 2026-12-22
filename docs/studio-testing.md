@@ -50,6 +50,15 @@ at 79.999%, 80%, 89.999% and 90%. Check that only Escape changes while
 the other readings remain steady. Return to Live and check that revoking
 command approval clears the indicator and leaves weather and CPU running.
 
+For the [battery pulse](../studio/README.md#make-the-arrows-breathe-with-battery-level),
+verify the private `state.before-signal-pulses.json` snapshot before opening a
+v8 library again. A 10.7 engine needs the pre-upgrade state. In preview, check
+that the four arrows stay in sync and move from a 1.5-second cycle at 0% to
+6 seconds at 100%. Steady preview holds the peak and must not affect saved
+playback. Run `cargo test --locked --test studio_keyboard studio_live_battery_pulse -- --nocapture`
+for an isolated capture with live battery data. Without a battery, verify
+that the layer stays inactive. This test uses the fixture RGB library.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 

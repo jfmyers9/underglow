@@ -912,3 +912,71 @@ fn temperature_wash_reopens_and_drives_the_whole_keyboard_from_one_weather_poll(
         1
     );
 }
+
+#[test]
+fn studio_live_battery_pulse_only_writes_arrows_to_the_capture_sdk() {
+    let mut h = Harness::new();
+    let doc: underglow::setup::SetupDocument =
+        serde_json::from_str(include_str!("../examples/battery-pulse.json")).unwrap();
+    let profile = h.dir.join("pulse.toml");
+    fs::write(
+        &profile,
+        toml::to_string(&std::collections::BTreeMap::from([("setup", doc)])).unwrap(),
+    )
+    .unwrap();
+    h.start(profile.to_str().unwrap());
+    assert!(h.log().is_empty());
+    h.cli(&["control", "resume"]);
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let (mut min, mut max) = (255, 0);
+    let mut completed = false;
+    let mut seen = 0;
+    loop {
+        let reply = h.cli(&["control", "preview"]);
+        let reading = &reply["preview"]["visualizations"]["battery-arrows"];
+        let sample = &reply["samples"]["battery.level"];
+        assert_eq!(reading["health"], sample["health"]);
+        if let Some(level) = sample["value_bp"].as_u64() {
+            assert_eq!(reading["period_ms"], 1500 + (4500 * level + 5000) / 10000);
+            assert_eq!(reading["active"], true);
+            for rgb in h.frames().into_iter().skip(seen) {
+                seen += 1;
+                let arrow = &rgb[3 * (4 * 21 + 15)..3 * (4 * 21 + 16)];
+                for (i, cell) in rgb.chunks_exact(3).enumerate() {
+                    if matches!((i / 21, i % 21), (4, 15) | (5, 14..=16)) {
+                        assert_eq!(cell, arrow);
+                    } else {
+                        assert_eq!(cell, [0; 3]);
+                    }
+                }
+                if arrow[1] > 0 {
+                    min = min.min(arrow[1]);
+                    max = max.max(arrow[1]);
+                    completed |= max >= 205 && arrow[1] <= 36;
+                }
+            }
+            if completed {
+                println!(
+                    "Live battery {}%, cycle {} ms, captured arrow green channel {min}..{max}",
+                    level as f64 / 100.,
+                    reading["period_ms"]
+                );
+                break;
+            }
+        } else if sample["health"] == "unavailable" {
+            assert!(reading["period_ms"].is_null());
+            assert_eq!(reading["active"], false);
+            h.wait_frame(0, |rgb| rgb.iter().all(|c| *c == 0));
+            println!("Battery unavailable, captured a transparent contribution");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no changing battery frame: {reading}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    h.cli(&["control", "pause"]);
+    assert_eq!(h.log().lines().last(), Some("close"));
+    h.stop();
+}

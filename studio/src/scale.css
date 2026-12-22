@@ -69,7 +69,10 @@
 .editor .wash-source { display:grid; justify-content:stretch; gap:2px; text-align:left; padding:10px 13px }
 .wash-source[aria-pressed=true] { background:#342d49; color:#e6dcff; border-color:#9980d1 }
 .wash-options > .line { border-top:1px solid var(--line); padding-top:12px }
-.editor .visualization-picker .indicator-choice { grid-column:1/-1; display:flex; align-items:center; justify-content:center }
+.editor .scale-reading button[aria-pressed=true] { background:#342d49; border-color:#9980d1; color:#e1d6ff }
+.pulse-editor .pulse-color { display:grid; grid-template-columns:42px minmax(0,1fr); gap:8px }
+.pulse-editor .pulse-color input[type=color] { width:100%; height:100%; padding:2px }
+.pulse-editor output { font-variant-numeric:tabular-nums }
 .threshold-row { border-radius:6px; padding:3px }
 .threshold-row.current { background:#403451; box-shadow:0 0 0 1px #9980d1 }
 .threshold-editor .idle-color { width:36px; height:30px; padding:2px }

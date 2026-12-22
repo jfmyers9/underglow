@@ -5,10 +5,10 @@ import { coverage } from "./scale";
 import { layerSignal, reviewCommands } from "./signals";
 import type { Commands } from "./commandSources";
 import { Dialog } from "./Dialog";
-import { sameOrigin, type Draft, type Edit, type Origin } from "./draft";
+import { visualizationNames, sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
+  signalPulse:boolean; thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -59,7 +59,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const offline=draft.api_signals.some(s=>s.offline);
   const missingScale = draft.schema_version === 6 && !output?.colorScale;
   const missingThreshold = draft.schema_version === 7 && !output?.thresholdIndicator;
-  const compatible = !missingThreshold && !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
+  const missingPulse = draft.schema_version === 8 && !output?.signalPulse;
+  const compatible = !missingPulse && !missingThreshold && !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const [list,setList]=useState<List>();
   const [commands,setCommands]=useState<Commands>();
@@ -115,7 +116,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">{missingThreshold ? "Update the engine to save threshold indicators" : missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
+        {!compatible && <span className="action-hint">{missingPulse ? "Update the engine to save signal pulses" : missingThreshold ? "Update the engine to save threshold indicators" : missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
         {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
         <button className="primary" disabled={offline || !compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}
@@ -139,7 +140,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===id);
           return <section key={layer.id}>
             <strong>{layer.name}</strong>
-            <p>{!layer.visualization?"Read-only layer":layer.visualization.kind==="threshold-indicator"?"Threshold indicator":layer.visualization.kind==="color-scale"?"Color scale":"Gradient meter"}
+            <p>{!layer.visualization?"Read-only layer":visualizationNames[layer.visualization.kind]}
               {signal && " · "+signal.name}{layer.target && " · "+coverage(layer.target)}</p>
             {layer.target?.kind==="selection" && layer.target.keys.length>3 &&
               <details><summary>See keys</summary><p>{layer.target.keys.join(", ")}</p></details>}
@@ -189,6 +190,8 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           open={id => perform({kind:"load",selected:[confirm.expected,id]})}/>
         : confirm.action === "resume" ? <>
           <p>Run <b>{draft.name}</b> on your Wooting 80HE with live inputs and engine brightness {confirm.brightness} / 255?</p>
+          {draft.layers.some(l=>l.enabled && l.visualization?.kind==="signal-pulse") &&
+            <p>Signal pulses breathe on the keyboard even when Steady preview is on.</p>}
           {batteryWarning && <p className="shared">{batteryWarning}</p>}
           <p>Underglow takes control of RGB lighting and keeps running after Studio closes. Pause to release the keyboard.</p>
           <div className="actions"><button onClick={close}>Cancel</button>

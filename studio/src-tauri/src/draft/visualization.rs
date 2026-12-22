@@ -26,6 +26,7 @@ impl LayerTarget {
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
+    SignalPulse,
     ThresholdIndicator,
     GradientMeter,
     ColorScale,
@@ -34,6 +35,10 @@ pub enum Kind {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub(super) enum Visualization {
+    SignalPulse {
+        signal: String,
+        pulse: SignalPulse,
+    },
     ThresholdIndicator {
         signal: String,
         threshold: Threshold,
@@ -51,6 +56,10 @@ pub(super) enum Visualization {
 impl From<&Layer> for LayerView {
     fn from(layer: &Layer) -> Self {
         let visualization = match &layer.renderer {
+            Renderer::SignalPulse { signal_id, pulse } => Some(Visualization::SignalPulse {
+                signal: signal_id.clone(),
+                pulse: *pulse,
+            }),
             Renderer::ThresholdIndicator {
                 signal_id,
                 threshold,
@@ -235,10 +244,50 @@ pub(super) fn add_threshold(
     signal: &str,
     target: &LayerTarget,
 ) -> Result<(), String> {
-    let (name, min, max) = domain(doc, signal)?;
-    let (id, index) = fresh("threshold", |id| doc.layers.iter().any(|l| l.id == id));
+    let (_, min, max) = domain(doc, signal)?;
+    add_overlay(
+        doc,
+        signal,
+        target,
+        "threshold",
+        "Threshold",
+        Renderer::ThresholdIndicator {
+            signal_id: signal.into(),
+            threshold: threshold_defaults(min, max),
+        },
+    )
+}
+
+pub(super) fn add_pulse(
+    doc: &mut SetupDocument,
+    signal: &str,
+    target: &LayerTarget,
+) -> Result<(), String> {
+    add_overlay(
+        doc,
+        signal,
+        target,
+        "pulse",
+        "Signal pulse",
+        Renderer::SignalPulse {
+            signal_id: signal.into(),
+            pulse: SignalPulse::default(),
+        },
+    )
+}
+
+fn add_overlay(
+    doc: &mut SetupDocument,
+    signal: &str,
+    target: &LayerTarget,
+    prefix: &str,
+    label: &str,
+    renderer: Renderer,
+) -> Result<(), String> {
+    let (name, _, _) = domain(doc, signal)?;
+    let (id, index) = fresh(prefix, |id| doc.layers.iter().any(|l| l.id == id));
     let name = if doc.layers.iter().any(|l| l.name == name) {
-        format!("Threshold {index}")
+        format!("{label} {index}")
     } else {
         name.to_owned()
     };
@@ -253,10 +302,7 @@ pub(super) fn add_threshold(
         transition: Default::default(),
         variants: vec![],
         target: target.target(),
-        renderer: Renderer::ThresholdIndicator {
-            signal_id: signal.into(),
-            threshold: threshold_defaults(min, max),
-        },
+        renderer,
     });
     Ok(())
 }
@@ -369,17 +415,33 @@ pub(super) fn convert(
     let next_target = target.map_or_else(|| layer.target.clone(), LayerTarget::target);
     let renderer = match (&layer.renderer, kind) {
         (
-            Renderer::GradientMeter { .. } | Renderer::ColorScale { .. },
+            Renderer::GradientMeter { .. }
+            | Renderer::ColorScale { .. }
+            | Renderer::ThresholdIndicator { .. },
+            Kind::SignalPulse,
+        ) => Renderer::SignalPulse {
+            signal_id,
+            pulse: SignalPulse::default(),
+        },
+        (
+            Renderer::GradientMeter { .. }
+            | Renderer::ColorScale { .. }
+            | Renderer::SignalPulse { .. },
             Kind::ThresholdIndicator,
         ) => Renderer::ThresholdIndicator {
             signal_id,
             threshold: threshold_defaults(min, max),
         },
-        (Renderer::ThresholdIndicator { .. }, Kind::ColorScale) => Renderer::ColorScale {
-            signal_id,
-            stops: defaults(min, max)?,
-        },
-        (Renderer::ThresholdIndicator { .. }, Kind::GradientMeter) => Renderer::GradientMeter {
+        (Renderer::ThresholdIndicator { .. } | Renderer::SignalPulse { .. }, Kind::ColorScale) => {
+            Renderer::ColorScale {
+                signal_id,
+                stops: defaults(min, max)?,
+            }
+        }
+        (
+            Renderer::ThresholdIndicator { .. } | Renderer::SignalPulse { .. },
+            Kind::GradientMeter,
+        ) => Renderer::GradientMeter {
             signal_id,
             colors: [[45, 212, 191], [250, 189, 62], [246, 79, 97]],
         },
@@ -433,7 +495,8 @@ pub(super) fn bind(
         *threshold = threshold_defaults(min, max);
     }
     match &mut doc.layers[i].renderer {
-        Renderer::ThresholdIndicator { signal_id, .. }
+        Renderer::SignalPulse { signal_id, .. }
+        | Renderer::ThresholdIndicator { signal_id, .. }
         | Renderer::ColorScale { signal_id, .. }
         | Renderer::GradientMeter { signal_id, .. } => *signal_id = signal.into(),
         _ => return Err("This layer is read-only.".into()),

@@ -30,7 +30,7 @@ make studio-demo
 
 The demo disables SDK access and deletes its temporary library when you close
 it. The [Studio guide](studio/README.md) covers editing meters, adding a
-charging indicator, and using a persistent library.
+charging indicator, [making the arrows breathe with battery level](studio/README.md#make-the-arrows-breathe-with-battery-level), and using a persistent library.
 
 ## Run the dashboard on your keyboard
 

@@ -23,6 +23,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
   const visualization = layer?.visualization;
+  const pulse = visualization?.kind==="signal-pulse" ? visualization : undefined;
+  const hasPulses = draft?.layers.some(l=>l.enabled && l.visualization?.kind==="signal-pulse");
+  const [steady,setSteady] = useState(()=>window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const indicator = visualization?.kind==="threshold-indicator" ? visualization : undefined;
   const scale = visualization?.kind === "color-scale" ? visualization : undefined;
   const target = layer?.target;
@@ -56,9 +59,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const overrides = Object.keys(draft?.overrides ?? {});
   const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
     samples, brightness,
-    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings));
+    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings),steady);
   const reading = frame?.meters[selected];
   const result = frame?.visualizations[selected];
+  const breath = result?.kind==="signal-pulse" ? result : undefined;
   const alert = result?.kind==="threshold-indicator" ? result : undefined;
   const resolved = result?.kind === "color-scale" ? result.resolved_rgb : null;
   const close = () => setModal(null);
@@ -132,9 +136,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           {draft.layers.map((item, index) => <div key={item.id} className="layer" data-selected={selected === item.id}>
             <button onClick={() => select(item.id)} aria-pressed={item.id === selected}>
               <i style={{ background: item.visualization?.kind === "gradient-meter" ? ramp(item.visualization.colors)
+                : item.visualization?.kind === "signal-pulse" ? hex(item.visualization.pulse.color)
                 : item.visualization?.kind === "threshold-indicator" ? hex(item.visualization.threshold.bands[0].color)
                 : item.visualization?.kind === "color-scale" ? "linear-gradient(90deg," + item.visualization.stops.map(s=>hex(s.color)).join(",") + ")" : "#666478" }}/>
-              <span>{item.name}<small>{!item.enabled ? "Disabled" : item.visualization?.kind==="threshold-indicator"
+              <span>{item.name}<small>{!item.enabled ? "Disabled" : item.visualization?.kind==="signal-pulse"
+                ? "Pulse · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.length===1?"1 key":item.target?.keys.length+" keys")
+                : item.visualization?.kind==="threshold-indicator"
                 ? "Threshold · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.join(", "))
                 : item.visualization?.kind === "color-scale"
                 ? item.target?.kind === "whole" ? "Color scale · Entire keyboard" : "Color scale"
@@ -200,7 +207,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
-            <span className="count">{indicator ? !layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading"
+            <span className="count">{pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
+              : breath.period_ms/1000+" s per breath" : indicator ? !layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading"
               : alert.band==null ? "Idle" : "Threshold "+(alert.band+1) : scale ? !layer?.enabled ? "Layer off" : !result?.active ? "Layer inactive"
               : target?.kind === "whole" ? "Entire keyboard" : selection?.length + " selected"
               : meter && reading && reading.normalized !== null
@@ -208,16 +216,21 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
                 reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview"}</span>
           </div>
           <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb}
-            target={selection} whole={target?.kind === "whole"} scale={!!scale || !!indicator} setTarget={next => {
+            target={selection} whole={target?.kind === "whole"} scale={!!scale || !!indicator || !!pulse} setTarget={next => {
             if (!next.length) { setError("Choose at least one target key. You can also switch the layer off."); return; }
             void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});
           }}/>
           {!draft.layers.length && <div className="empty">
             <h2>Add a visualization</h2>
-            <p>Choose a signal, then add a gradient meter, color scale or threshold indicator.</p>
+            <p>Choose a signal, then add a gradient meter, color scale, threshold indicator or signal pulse.</p>
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
+        {hasPulses && <div className="line scale-reading">
+          <button aria-pressed={steady} onClick={()=>setSteady(!steady)}>Steady preview</button>
+          {steady ? <span>Pulses stay bright here and breathe on the keyboard.</span> :
+            pulse && breath?.brightness!=null ? <span>Pulse brightness · {Math.round(breath.brightness/255*100)}%</span> : null}
+        </div>}
         {indicator && <div className="line scale-reading">
           <span>{alert?.band!=null ? "Threshold at "+nativeValue(indicator.threshold.bands[alert.band]?.value_milli,field?.unit??command?.unit??"%") : "Idle state"}</span>
           {!layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading" :

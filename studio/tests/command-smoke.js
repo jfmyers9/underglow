@@ -114,8 +114,44 @@
     await wait("review indicator",()=>find(".binding-review")?.textContent.includes("Threshold indicator"));
     await click("Save and select");
     await wait("saved alert",()=>find(".toolbar .badge")?.textContent==="Saved");
+    await click("＋ Add layer");
+    (await wait("battery source",()=>Array.from(document.querySelectorAll(".source-list button"))
+      .find(b=>b.textContent.startsWith("Battery level")))).click();
+    await wait("battery selected",()=>find('.source-detail [aria-label="Signal name"]')?.value==="Battery level");
+    await click("Signal pulse");
+    await wait("arrows preset",()=>find('.visualization-picker [aria-pressed="true"]')?.textContent.trim()==="Signal pulse"
+      && find(".meter-target select")?.value==="Arrows");
+    await click("Add pulse");
+    await wait("pulse controls",()=>find(".pulse-editor"));
+    await click("Simulate");
+    await click("0%");
+    const period=s=>find(".stage .count")?.textContent===s+" s per breath";
+    await wait("empty battery",()=>period(1.5));
+    const steady=()=>find(".scale-reading button")?.getAttribute("aria-pressed")==="true";
+    if(steady()) await click("Steady preview");
+    const arrows=()=>["arrowup","arrowleft","arrowdown","arrowright"].map(key=>
+      find('.cap[data-key="'+key+'"]').style.getPropertyValue("--rgb").replace(/\s/g,""));
+    const synchronized=()=>{
+      const rgb=arrows();
+      return rgb[0] && new Set(rgb).size===1 && rgb[0];
+    };
+    const first=await wait("synchronized arrows",synchronized);
+    await wait("arrows breathing",()=>synchronized() && synchronized()!==first);
+    await click("100%");
+    await wait("full battery",()=>period(6));
+    await click("Steady preview");
+    await wait("steady peak",()=>steady() && synchronized()==="52,211,153");
+    type(find("#period_at_max_ms"),"8000");
+    await wait("custom period",()=>period(8));
+    await click("↶ Undo");
+    await wait("restored period",()=>period(6));
+    await click("Return all to Live");
+    await click("Save setup");
+    await wait("review pulse",()=>find(".binding-review")?.textContent.includes("Signal pulse"));
+    await click("Save and select");
+    await wait("saved pulse",()=>find(".toolbar .badge")?.textContent==="Saved");
     await finish("passed");
   }catch{
-    await finish(stage+" "+(find(".command-work .invalid")?.textContent??""));
+    await finish(stage+" "+(find(".command-work .invalid, .source-detail .invalid, .editor [role=alert]")?.textContent??""));
   }
 })();

@@ -1,0 +1,31 @@
+{
+  "schema_version": 8,
+  "revision": 0,
+  "id": "battery-pulse",
+  "name": "Battery pulse",
+  "groups": {},
+  "signals": [
+    {"id":"charge","name":"Battery level","source":"system","metric":"battery.level","min_bp":0,"max_bp":10000}
+  ],
+  "layers": [{
+    "id": "battery-arrows",
+    "name": "Battery on arrows",
+    "enabled": true,
+    "brightness": 255,
+    "opacity": 255,
+    "blend": "normal",
+    "activation": {"kind":"always"},
+    "target": {"kind":"selection","keys":["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]},
+    "renderer": {
+      "kind": "signal-pulse",
+      "signal_id": "charge",
+      "pulse": {
+        "color": [52, 211, 153],
+        "period_at_min_ms": 1500,
+        "period_at_max_ms": 6000,
+        "low_brightness": 38,
+        "high_brightness": 255
+      }
+    }
+  }]
+}
