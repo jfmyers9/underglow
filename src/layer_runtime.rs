@@ -1401,6 +1401,7 @@ mod tests {
     }
     fn document(layers: Vec<Layer>) -> SetupDocument {
         SetupDocument {
+            layer_groups: vec![],
             signals: vec![],
             field_signals: vec![],
             schema_version: SCHEMA_VERSION,

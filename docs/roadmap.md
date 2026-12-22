@@ -59,9 +59,16 @@ together. Keep the remaining package and lifecycle checks on the test plan.
 rules and a [Battery status starter](../studio/README.md#add-battery-status-to-the-arrows).
 [Try a state](../studio/README.md#try-a-battery-state) changes both battery
 readings together. The inspector reports each comparison and explains
-hidden layers. The [package report](studio-phase-11-testing.md) covers
-macOS and Ubuntu rollback and timing. Next, run the [Battery status trial](studio-testing.md#battery-status-trial)
-on physical hardware and observe a first-time user.
+hidden layers. The [Mac 80HE trial](studio-phase-11-testing.md#mac-80he-follow-up)
+confirmed that the idle arrows reveal the wash while the CPU meter moves.
+Keep charging transitions, low-battery colors, hardware recovery, physical
+Linux and first-use checks on the [test plan](studio-testing.md#battery-status-trial).
+
+**Phase 12.1 · Layer group storage.** The [Rust v10 format](setup-format.md#layer-groups-in-v10)
+validates custom groups and grouped Battery status. Existing setups keep
+their original format. Phase 12.2 will add a visual group editor to move
+and retarget layers together. Later steps will add shared thresholds and
+reusable [Battery status presets](studio-phase-12-design.md#first-use). See the [six-step plan](studio-phase-12-design.md#implementation-sequence).
 
 ### 1. Make the system dashboard easy to try and run
 
@@ -111,6 +118,6 @@ migration and rollback paths. The engine stores API connections and local comman
 definitions separately from the setups that reference them. [Setup format and rollback](setup-format.md#studio-storage-and-rollback)
 · [Installation compatibility](install.md#rename-compatibility)
 
-Additional keyboard models and layouts, dedicated light-bar mapping,
+Additional keyboard models and layouts,
 multi-keyboard operation and automatic Wootility handoff are longer-term work.
 The [ideas catalog](ideas.md) collects older effect ideas.

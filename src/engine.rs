@@ -458,6 +458,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
             underglow::setup::SIGNAL_CONDITIONS_SCHEMA_VERSION,
             "before-signal-conditions",
         ),
+        (
+            underglow::setup::LAYER_GROUPS_SCHEMA_VERSION,
+            "before-layer-groups",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -822,6 +826,7 @@ impl Runtime {
             control::THRESHOLD_FEATURE.into(),
             control::SIGNAL_PULSE_FEATURE.into(),
             control::SIGNAL_CONDITIONS_FEATURE.into(),
+            control::LAYER_GROUPS_FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),

@@ -1,0 +1,342 @@
+//! v10 groups describe existing layers. The renderer must see the same inputs and stack.
+use serde_json::{Value, json};
+use underglow::{
+    layer_runtime::CompiledSetup,
+    setup::{LAYER_GROUPS_SCHEMA_VERSION, SetupDocument},
+};
+
+const GROUPED: &str = include_str!("../docs/phase-12/battery-status.v10.json");
+const FLAT: &str = include_str!("../examples/battery-context.json");
+
+fn document() -> SetupDocument {
+    serde_json::from_str(GROUPED).unwrap()
+}
+
+#[test]
+fn grouped_and_flat_round_trip_without_changing_children() {
+    let mut doc = document();
+    let flat: SetupDocument = serde_json::from_str(FLAT).unwrap();
+    doc.validate().unwrap();
+    assert_eq!(doc.minimum_schema_version(), LAYER_GROUPS_SCHEMA_VERSION);
+    let encoded = serde_json::to_string(&doc).unwrap();
+    assert_eq!(
+        serde_json::from_str::<SetupDocument>(&encoded).unwrap(),
+        doc
+    );
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+    doc.layer_groups.clear();
+    doc.schema_version = doc.minimum_schema_version();
+    assert_eq!(doc, flat);
+    assert!(
+        serde_json::to_value(&doc)
+            .unwrap()
+            .get("layer_groups")
+            .is_none()
+    );
+    assert!(!doc.to_toml().unwrap().contains("layer_groups"));
+}
+
+fn wire() -> Value {
+    serde_json::from_str(GROUPED).unwrap()
+}
+
+fn valid(value: Value) -> SetupDocument {
+    let doc: SetupDocument = serde_json::from_value(value).unwrap();
+    doc.validate().unwrap();
+    CompiledSetup::compile(&doc).unwrap();
+    doc
+}
+
+fn reject(value: Value) {
+    if let Ok(doc) = serde_json::from_value::<SetupDocument>(value) {
+        assert!(doc.validate().is_err(), "unexpectedly accepted {doc:?}");
+        assert!(CompiledSetup::compile(&doc).is_err());
+    }
+}
+
+fn custom() -> Value {
+    let mut v = wire();
+    v["layer_groups"][0] = json!({
+        "kind":"custom","id":"warnings","name":"Warnings",
+        "members":["battery-low","battery-critical"],
+        "parameters":[{"id":"cutoff","name":"Critical below","signal_id":"charge",
+            "comparisons":[{"layer_id":"battery-low","op":"gte"},{"layer_id":"battery-critical","op":"lt"}]}]
+    });
+    v
+}
+
+#[test]
+fn strict_group_wire_and_minimum_version() {
+    for (key, value) in [
+        ("schema_version", json!(9)),
+        ("schema_version", json!(11)),
+        ("layer_groups", json!(null)),
+        ("layer_groups", json!([])),
+        ("layer_groups", json!({})),
+    ] {
+        let mut doc = wire();
+        doc[key] = value;
+        reject(doc);
+    }
+    let mut doc = wire();
+    doc.as_object_mut().unwrap().remove("layer_groups");
+    reject(doc);
+    for (key, value) in [
+        ("name", json!(" ")),
+        ("id", json!("bad id")),
+        ("kind", json!("unknown")),
+        ("parameters", json!([])),
+        ("enabled", json!(true)),
+    ] {
+        let mut doc = wire();
+        doc["layer_groups"][0][key] = value;
+        reject(doc);
+    }
+    let mut doc = wire();
+    doc["layer_groups"][0]["members"]["other"] = json!("battery-low");
+    reject(doc);
+
+    // No conditions or pulse are needed to reach v10.
+    let mut doc = custom();
+    doc["layer_groups"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("parameters");
+    doc["layers"].as_array_mut().unwrap().pop();
+    for l in doc["layers"].as_array_mut().unwrap() {
+        l.as_object_mut().unwrap().remove("show_when");
+    }
+    doc["groups"] = json!({"warnings":["ArrowUp"]});
+    let mut doc = valid(doc);
+    doc.layer_groups.clear();
+    assert_eq!(doc.minimum_schema_version(), 6);
+    assert_eq!(doc.groups["warnings"], ["ArrowUp"]);
+}
+
+#[test]
+fn membership_requires_disjoint_adjacent_blocks_in_stack_order() {
+    for ids in [
+        json!([]),
+        json!(["battery-low"]),
+        json!(["battery-low", "battery-low"]),
+        json!(["battery-critical", "battery-low"]),
+        json!(["battery-low", "unknown"]),
+        json!(["battery-low", "battery-charging"]),
+        json!(["battery-low", "warnings"]),
+    ] {
+        let mut v = custom();
+        v["layer_groups"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("parameters");
+        v["layer_groups"][0]["members"] = ids;
+        reject(v);
+    }
+    let mut doc = custom();
+    let mut last = doc["layers"][2].clone();
+    last["id"] = json!("another");
+    doc["layers"].as_array_mut().unwrap().push(last);
+    doc["layer_groups"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"second","name":"Warnings","kind":"custom",
+        "members":["battery-charging","another"]}));
+    valid(doc.clone());
+    let mut reordered = doc.clone();
+    reordered["layer_groups"].as_array_mut().unwrap().reverse();
+    reject(reordered);
+    let mut duplicate = doc.clone();
+    duplicate["layer_groups"][1]["id"] = json!("warnings");
+    reject(duplicate);
+    let mut overlap = doc.clone();
+    overlap["layer_groups"][1]["members"] = json!(["battery-critical", "battery-charging"]);
+    reject(overlap);
+    doc["layers"][3]["renderer"] = json!({"kind":"solid","color":[0,0,0]});
+    doc["layers"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("show_when");
+    reject(doc);
+}
+
+#[test]
+fn custom_links_require_unique_equal_numeric_rows_on_members() {
+    let mut v = custom();
+    v["layers"][0]["show_when"]["conditions"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let doc = valid(v.clone());
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+    let parameter = &v["layer_groups"][0]["parameters"][0];
+    for (key, value) in [
+        ("id", json!("")),
+        ("name", json!("\n")),
+        ("signal_id", json!("other")),
+        ("extra", json!(1)),
+        ("comparisons", json!([parameter["comparisons"][0]])),
+        (
+            "comparisons",
+            json!([parameter["comparisons"][0], parameter["comparisons"][0]]),
+        ),
+    ] {
+        let mut invalid = v.clone();
+        invalid["layer_groups"][0]["parameters"][0][key] = value;
+        reject(invalid);
+    }
+    for (key, value) in [
+        ("layer_id", "battery-charging"),
+        ("op", "lt"),
+        ("op", "unknown"),
+    ] {
+        let mut invalid = v.clone();
+        invalid["layer_groups"][0]["parameters"][0]["comparisons"][0][key] = json!(value);
+        reject(invalid);
+    }
+    let mut duplicate = v.clone();
+    duplicate["layer_groups"][0]["parameters"]
+        .as_array_mut()
+        .unwrap()
+        .push(parameter.clone());
+    duplicate["layer_groups"][0]["parameters"][1]["id"] = json!("different");
+    reject(duplicate);
+    let mut ambiguous = v.clone();
+    ambiguous["layers"][0]["show_when"]["conditions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"signal_id":"charge","op":"gte","value_milli":15000}));
+    reject(ambiguous);
+    let p = &mut v["layer_groups"][0]["parameters"][0];
+    p["signal_id"] = json!("charging");
+    for r in p["comparisons"].as_array_mut().unwrap() {
+        r["op"] = json!("is-off");
+    }
+    reject(v);
+}
+
+#[test]
+fn battery_roles_are_structural_even_when_disabled() {
+    let mut base = wire();
+    for l in base["layers"].as_array_mut().unwrap() {
+        l["name"] = json!("Renamed");
+        l["enabled"] = json!(false);
+        l["show_when"]["conditions"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+    }
+    valid(base.clone());
+    for (path, value) in [
+        ("/signals/0/max_bp", json!(9000)),
+        ("/signals/0/metric", json!("cpu.usage")),
+        ("/layers/0/renderer/stops/0/color", json!([1, 2, 3])),
+        ("/layers/0/renderer/stops/1/value_milli", json!(99999)),
+        ("/layers/1/target/keys", json!(["Escape"])),
+        ("/layers/2/renderer", base["layers"][0]["renderer"].clone()),
+        ("/layers/0/show_when/match", json!("any")),
+        ("/layers/1/show_when/conditions/0/value_milli", json!(20000)),
+        ("/layers/2/show_when/conditions/0/op", json!("is-off")),
+        ("/layer_groups/0/members/charging", json!("battery-low")),
+    ] {
+        let mut invalid = base.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        reject(invalid);
+    }
+    for (key, value) in [
+        ("brightness", json!(254)),
+        ("opacity", json!(0)),
+        ("activation", json!({"kind":"while-state","source":"test"})),
+    ] {
+        let mut invalid = base.clone();
+        invalid["layers"][1][key] = value;
+        reject(invalid);
+    }
+    let mut extra = base.clone();
+    extra["layers"][0]["show_when"]["conditions"]
+        .as_array_mut()
+        .unwrap()
+        .push(base["layers"][0]["show_when"]["conditions"][0].clone());
+    reject(extra);
+}
+
+#[test]
+fn inconsistent_child_patch_cannot_break_an_existing_group() {
+    use underglow::setup_edits::{LayerEdit, apply_edits};
+    let doc = document();
+    let edit = LayerEdit::Remove {
+        id: "battery-critical".into(),
+    };
+    assert!(apply_edits(&doc, 0, &[edit]).is_err());
+    let updated = apply_edits(
+        &doc,
+        0,
+        &[LayerEdit::Enable {
+            id: "battery-low".into(),
+            enabled: false,
+        }],
+    )
+    .unwrap();
+    assert_eq!(updated.layer_groups, doc.layer_groups);
+    assert_eq!(updated.schema_version, 10);
+    assert_eq!(doc, document());
+}
+
+#[test]
+fn maximum_stack_allows_32_independent_pairs_with_local_parameter_ids() {
+    let mut v = custom();
+    let pair = v["layers"].clone();
+    let group = v["layer_groups"][0].clone();
+    let mut layers = Vec::new();
+    let mut groups = Vec::new();
+    for n in 0..32 {
+        let mut next = group.clone();
+        next["id"] = json!(format!("group-{n}"));
+        for i in 0..2 {
+            let mut child = pair[i].clone();
+            let id = json!(format!("layer-{n}-{i}"));
+            child["id"] = id.clone();
+            next["members"][i] = id.clone();
+            next["parameters"][0]["comparisons"][i]["layer_id"] = id;
+            layers.push(child);
+        }
+        groups.push(next);
+    }
+    v["layers"] = Value::Array(layers);
+    v["layer_groups"] = Value::Array(groups);
+    let doc = valid(v);
+    assert_eq!(doc.layers.len(), 64);
+    assert_eq!(doc.layer_groups.len(), 32);
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+}
+
+#[test]
+fn battery_thresholds_have_exact_percentage_precision_and_a_nonempty_warning_band() {
+    for (critical, warning, ok) in [
+        (10, 100000, true),
+        (20000, 35000, true),
+        (0, 30000, false),
+        (15000, 15000, false),
+        (20000, 15000, false),
+        (15001, 30000, false),
+        (15000, 100010, false),
+    ] {
+        let mut v = wire();
+        v["layers"][0]["show_when"]["conditions"][1]["value_milli"] = json!(critical);
+        v["layers"][0]["show_when"]["conditions"][2]["value_milli"] = json!(warning);
+        v["layers"][1]["show_when"]["conditions"][1]["value_milli"] = json!(critical);
+        if ok {
+            valid(v);
+        } else {
+            reject(v);
+        }
+    }
+}

@@ -1,0 +1,81 @@
+{
+  "schema_version": 10,
+  "revision": 0,
+  "id": "battery-context",
+  "name": "Battery status",
+  "groups": {},
+  "signals": [
+    {"id": "charge", "name": "Battery level", "source": "system", "metric": "battery.level", "min_bp": 0, "max_bp": 10000},
+    {"id": "charging", "name": "Charging", "source": "system", "metric": "battery.charging", "min_bp": 0, "max_bp": 10000}
+  ],
+  "layer_groups": [
+    {
+      "id": "battery-status",
+      "name": "Battery status",
+      "kind": "battery-status",
+      "members": {
+        "low": "battery-low",
+        "critical": "battery-critical",
+        "charging": "battery-charging"
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "battery-low",
+      "name": "Low battery",
+      "target": {"kind": "selection", "keys": ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]},
+      "show_when": {
+        "match": "all",
+        "conditions": [
+          {"signal_id": "charging", "op": "is-off"},
+          {"signal_id": "charge", "op": "gte", "value_milli": 15000},
+          {"signal_id": "charge", "op": "lt", "value_milli": 30000}
+        ]
+      },
+      "renderer": {
+        "kind": "color-scale", "signal_id": "charge",
+        "stops": [
+          {"value_milli": 0, "color": [255, 170, 0]},
+          {"value_milli": 100000, "color": [255, 170, 0]}
+        ]
+      }
+    },
+    {
+      "id": "battery-critical",
+      "name": "Critical battery",
+      "target": {"kind": "selection", "keys": ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]},
+      "show_when": {
+        "match": "all",
+        "conditions": [
+          {"signal_id": "charging", "op": "is-off"},
+          {"signal_id": "charge", "op": "lt", "value_milli": 15000}
+        ]
+      },
+      "renderer": {
+        "kind": "color-scale", "signal_id": "charge",
+        "stops": [
+          {"value_milli": 0, "color": [255, 35, 35]},
+          {"value_milli": 100000, "color": [255, 35, 35]}
+        ]
+      }
+    },
+    {
+      "id": "battery-charging",
+      "name": "Charging pulse",
+      "target": {"kind": "selection", "keys": ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]},
+      "show_when": {
+        "match": "all",
+        "conditions": [{"signal_id": "charging", "op": "is-on"}]
+      },
+      "renderer": {
+        "kind": "signal-pulse", "signal_id": "charge",
+        "pulse": {
+          "color": [0, 255, 0],
+          "period_at_min_ms": 1500, "period_at_max_ms": 6000,
+          "low_brightness": 38, "high_brightness": 255
+        }
+      }
+    }
+  ]
+}

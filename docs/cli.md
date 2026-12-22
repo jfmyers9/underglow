@@ -64,7 +64,11 @@ To inspect the active setup, pass `current_setup_id` from `list_setups` as
 `setup_id` to `get_setup`. The `layers` array includes each layer's ID, name,
 renderer kind, enabled state, and target, including disabled and read-only
 layers. The `meters` array describes the system gradient meters eligible for
-editing. If the CLI can read the inventory but cannot decode the full setup
+editing. With v10, `read_only_layer_groups` identifies grouped layers.
+Grouped meters still render in the preview and keep their links in saved
+copies. Only eligible ungrouped meters can be edited through MCP.
+
+If the CLI can read the inventory but cannot decode the full setup
 for edits, `get_setup` reports `edit_unavailable_reason` and omits the revision
 token. Use an Underglow CLI build that supports the setup format to edit it.
 

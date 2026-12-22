@@ -68,6 +68,13 @@ separately and restore the matching pre-upgrade state using the
 [rollback procedure](setup-format.md#studio-storage-and-rollback). Restoring
 an earlier snapshot also rolls back edits made after that snapshot.
 
+**Grouped layers require v10.** The regular Battery status starter still
+uses v9. Before saving a [grouped setup](setup-format.md#layer-groups-in-v10),
+check for v10 and `studio-layer-groups-v1`. Even an inactive copy requires
+the newer reader. Verify the private `state.before-layer-groups.json`
+snapshot and follow the [rollback procedure](setup-format.md#studio-storage-and-rollback)
+before going back to v9.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 

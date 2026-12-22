@@ -103,15 +103,26 @@ IDs sharing CPU and memory providers. Those workers published 179 and
 requests. Occasional gaps reached several frame periods even on the
 baseline. Recheck on a quiet host for sustained animation or power testing.
 
+## Mac 80HE follow-up
+
+The installed build from `6bb717f` used a new copy of Temperature wash + CPU
+with the three Battery status layers in place of the continuous pulse.
+The original setup and source definitions were preserved. At 100% with
+charging off, all three rules failed as expected. Across 60 sampled
+engine frames, the four arrows matched the 3.8 °C weather wash and the
+CPU meter lit one to three keys starting at F1. The tester confirmed steady
+teal arrows and a moving meter on the physical 80HE. The new copy stayed
+active. This is the v9 use case for [Phase 12](studio-phase-12-design.md).
+
 ## Remaining trials
 
 - Observe a first-time user creating the indicator, predicting the 15% and
   30% boundaries, editing and undoing a threshold and returning to Live.
   Check keyboard navigation, reduced motion and hide/show recovery.
-- With permission, test a **copy** over Temperature wash and CPU on an
-  80HE. Confirm the original reopens unchanged. Check natural charging
-  transitions, hue, cadence, background, USB reconnect, sleep/wake, Studio
-  closed and Pause. Avoid deliberately discharging the battery.
+- With permission, check natural charging transitions and low-battery
+  colors on an 80HE, including hue, cadence and background. Verify USB
+  reconnect, sleep/wake, Studio closed, Pause and reopening the original.
+  Avoid deliberately discharging the battery.
 - Repeat on a Linux laptop with a battery and real USB permissions. This
   VM cannot verify battery hardware, a physical display or USB output.
   Other architectures and distributions require their own builds and tests.

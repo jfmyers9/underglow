@@ -430,6 +430,7 @@ fn blank() -> SetupDocument {
         .unwrap_or_default()
         .as_nanos();
     SetupDocument {
+        layer_groups: vec![],
         schema_version: SCHEMA_VERSION,
         revision: 0,
         id: format!("studio-{stamp:x}"),

@@ -8,7 +8,7 @@ import { Dialog } from "./Dialog";
 import { visualizationNames, sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  gradientMeter:boolean; signalConditions:boolean; signalPulse:boolean; thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
+  gradientMeter:boolean; layerGroups:boolean; signalConditions:boolean; signalPulse:boolean; thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;
@@ -71,11 +71,14 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
   const missingScale = kinds.has("color-scale") && !output?.colorScale;
   const missingThreshold = kinds.has("threshold-indicator") && !output?.thresholdIndicator;
   const missingPulse = kinds.has("signal-pulse") && !output?.signalPulse;
-  const missingConditions = draft.schema_version === 9 && !output?.signalConditions;
-  const missingInputs = draft.schema_version === 9 && ((kinds.has("gradient-meter") && !output?.gradientMeter)
+  const grouped = draft.schema_version === 10;
+  const conditional = draft.layers.some(layer => layer.show_when);
+  const missingGroups = grouped && !output?.layerGroups;
+  const missingConditions = conditional && !output?.signalConditions;
+  const missingInputs = (conditional || grouped) && ((kinds.has("gradient-meter") && !output?.gradientMeter)
     || (hasApi && (!output?.apiSources || !output?.apiReadings))
     || (hasCommand && (!output?.commands || !output.commandActivation)));
-  const compatible = !missingConditions && !missingInputs && !missingPulse && !missingThreshold && !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
+  const compatible = !missingGroups && !missingConditions && !missingInputs && !missingPulse && !missingThreshold && !missingScale && (!hasApi || output?.apiActivation) && output?.setupVersions.includes(draft.schema_version)
     && draft.signals.every(s => output.liveMetrics.includes(s.metric));
   const [list,setList]=useState<List>();
   const [commands,setCommands]=useState<Commands>();
@@ -131,7 +134,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
     {engine === "offline" ? <button className="primary" onClick={() => edit({kind:"start"})}>Start engine</button> :
       !supported ? <span className="action-hint">{reason}</span> : <>
         <button onClick={() => show("library")}>Library</button>
-        {!compatible && <span className="action-hint">{missingConditions ? "Update the engine to use layer conditions" : missingPulse ? "Update the engine to save signal pulses" : missingThreshold ? "Update the engine to save threshold indicators" : missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
+        {!compatible && <span className="action-hint">{missingGroups ? "Update the engine to use layer groups" : missingConditions ? "Update the engine to use layer conditions" : missingPulse ? "Update the engine to save signal pulses" : missingThreshold ? "Update the engine to save threshold indicators" : missingScale ? "Update the engine to save color scales" : "Update the engine to save these signals"}</span>}
         {hasCommand && compatible && !output.commandRevision && <span className="action-hint">Check local command source settings before saving</span>}
         <button className="primary" disabled={offline || !compatible || (hasCommand && !output.commandRevision)} onClick={() => show("save")}>
           {changed ? "Save a copy" : saved ? "Save as…" : !draft.dirty && draft.stored ? "Select setup" : "Save setup"}

@@ -1339,3 +1339,43 @@ fn simulation_batch_distinguishes_aliases_and_preserves_unrelated_overrides() {
     edit(&mut editor, json!({"kind":"all-live"})).unwrap();
     assert!(editor.draft.live());
 }
+
+#[test]
+fn grouped_v10_draft_preserves_metadata_and_rejects_partial_target_edits() {
+    let doc: SetupDocument = serde_json::from_str(include_str!(
+        "../../../../docs/phase-12/battery-status.v10.json"
+    ))
+    .unwrap();
+    let origin: Origin = serde_json::from_value(json!({
+        "generation":"test","id":doc.id,"revision":doc.revision.to_string(),"library_revision":"2"
+    }))
+    .unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.replace(origin.clone(), doc.clone());
+    editor.install(compile(&doc, &editor.info).unwrap());
+    let before = json!(editor.draft.view());
+    let original = battery_frame(&mut editor, Some(2200), Some(0));
+    let change = |change: Value| json!({"kind":"layer","id":"battery-low","change":change});
+    let result = edit(
+        &mut editor,
+        change(json!({"kind":"set-target","target":{"kind":"selection","keys":["LightBar"]}})),
+    );
+    assert!(result.unwrap_err().contains("shared target"));
+    assert_eq!(json!(editor.draft.view()), before);
+    assert_eq!(battery_frame(&mut editor, Some(2200), Some(0)), original);
+    let view = edit(
+        &mut editor,
+        change(json!({"kind":"name","name":"Travel warning"})),
+    )
+    .unwrap();
+    assert_eq!(view["schema_version"], 10);
+    let (_, saved) = editor
+        .draft
+        .prepare_save(&origin, Some("Travel".into()))
+        .unwrap();
+    assert_ne!(saved.id, doc.id);
+    assert_eq!(saved.layer_groups, doc.layer_groups);
+    assert_eq!(saved.layers[0].name, "Travel warning");
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, doc);
+}

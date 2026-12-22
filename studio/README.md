@@ -235,6 +235,13 @@ above your existing ones. Select **Low battery → Show when → Edit** to chang
 the amber interval. To move the red boundary too, edit **Critical battery**
 separately.
 
+The engine also accepts [v10 layer groups](../docs/setup-format.md#layer-groups-in-v10).
+Studio preserves those groups when saving a copy. A change that breaks a
+group, such as moving just one member of [grouped Battery status](../docs/phase-12/battery-status.v10.json)
+to a different key, is rejected before the draft changes. The starter
+continues to create v9 layers until the group editor is available.
+Opening an existing setup leaves its format unchanged.
+
 ### Try a battery state
 
 Select a Battery status layer and find **Try a state** below the keyboard.

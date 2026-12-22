@@ -83,14 +83,19 @@ fn check_visualization_support(info: &control::StudioInfo, version: u32) -> Resu
 }
 
 // The schema is a minimum reader version, not a list of renderer capabilities.
-// A v9 document may combine any subset of the four Studio renderers.
+// Groups can include any mix of conditional and unconditional renderers.
 fn check_setup_support(info: &control::StudioInfo, doc: &SetupDocument) -> Result<(), String> {
     use underglow::{
         meter::FieldProvider,
         setup::{self, Renderer},
     };
     let has = |feature: &str| info.features.iter().any(|f| f == feature);
-    let conditional = doc.schema_version == setup::SIGNAL_CONDITIONS_SCHEMA_VERSION;
+    let grouped = !doc.layer_groups.is_empty();
+    if grouped && !info.supports_layer_groups() {
+        return Err("Update the engine to use layer groups. Lighting is unchanged.".into());
+    }
+    let conditional = doc.layers.iter().any(|layer| layer.show_when.is_some());
+    let review_inputs = conditional || grouped;
     if conditional && !info.supports_signal_conditions() {
         return Err("Update the engine to use layer conditions. Lighting is unchanged.".into());
     }
@@ -105,7 +110,7 @@ fn check_setup_support(info: &control::StudioInfo, doc: &SetupDocument) -> Resul
             Renderer::SignalPulse { .. } => {
                 check_visualization_support(info, setup::SIGNAL_PULSE_SCHEMA_VERSION)?
             }
-            Renderer::GradientMeter { .. } if conditional && !has("gradient-meter") => {
+            Renderer::GradientMeter { .. } if review_inputs && !has("gradient-meter") => {
                 return Err(
                     "Update the engine to use gradient meters. Lighting is unchanged.".into(),
                 );
@@ -116,8 +121,9 @@ fn check_setup_support(info: &control::StudioInfo, doc: &SetupDocument) -> Resul
     if !info.setup_versions.contains(&doc.schema_version)
         || (doc.has_fields(FieldProvider::Api)
             && (!has(control::api::ACTIVATION)
-                || (conditional && (!has(control::api::FEATURE) || !has(control::api::READINGS)))))
-        || (conditional
+                || (review_inputs
+                    && (!has(control::api::FEATURE) || !has(control::api::READINGS)))))
+        || (review_inputs
             && doc.has_fields(FieldProvider::Command)
             && ![
                 control::command::FEATURE,
@@ -450,19 +456,29 @@ mod tests {
     }
 
     #[test]
-    fn v9_checks_each_renderer_before_pause_and_resume() {
+    fn v9_and_v10_check_each_capability_before_pause_and_resume() {
         let dir = std::env::temp_dir().join(format!("ug-v9-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
         let doc: SetupDocument =
             serde_json::from_str(include_str!("../../../examples/battery-context.json")).unwrap();
+        let grouped: SetupDocument = serde_json::from_str(include_str!(
+            "../../../docs/phase-12/battery-status.v10.json"
+        ))
+        .unwrap();
+        let cases = [
+            (9, control::SIGNAL_CONDITIONS_FEATURE, "layer conditions"),
+            (9, control::SIGNAL_PULSE_FEATURE, "signal pulses"),
+            (9, control::COLOR_SCALE_FEATURE, "color scales"),
+            (9, "v9", "layer conditions"),
+            (10, "v10", "layer groups"),
+            (10, control::LAYER_GROUPS_FEATURE, "layer groups"),
+            (10, control::SIGNAL_CONDITIONS_FEATURE, "layer conditions"),
+            (10, control::SIGNAL_PULSE_FEATURE, "signal pulses"),
+            (10, control::COLOR_SCALE_FEATURE, "color scales"),
+        ];
         let server = std::thread::spawn(move || {
-            for missing in [
-                control::SIGNAL_CONDITIONS_FEATURE,
-                control::SIGNAL_PULSE_FEATURE,
-                control::COLOR_SCALE_FEATURE,
-                "v9",
-            ] {
+            for (version, missing, _) in cases {
                 for _ in 0..2 {
                     let (mut stream, _) = listener.accept().unwrap();
                     let mut request = String::new();
@@ -476,12 +492,18 @@ mod tests {
                         "studio-pause",
                         "studio-resume",
                         control::SAMPLES_FEATURE,
+                        control::LAYER_GROUPS_FEATURE,
                         control::SIGNAL_CONDITIONS_FEATURE,
                         control::SIGNAL_PULSE_FEATURE,
                         control::COLOR_SCALE_FEATURE,
                     ];
                     features.retain(|feature| *feature != missing);
-                    let versions: Vec<_> = (1..=if missing == "v9" { 8 } else { 9 }).collect();
+                    let max = if matches!(missing, "v9" | "v10") {
+                        version - 1
+                    } else {
+                        version
+                    };
+                    let versions: Vec<_> = (1..=max).collect();
                     let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"active","brightness":255},
                         "studio":{"generation":"test","setup_versions":versions,"features":features,
                         "supported_metrics":["battery.level","battery.charging"],
@@ -490,12 +512,8 @@ mod tests {
                 }
             }
         });
-        for reason in [
-            "layer conditions",
-            "signal pulses",
-            "color scales",
-            "layer conditions",
-        ] {
+        for (version, _, reason) in cases {
+            let doc = if version == 10 { &grouped } else { &doc };
             let err = save(
                 &dir,
                 origin(),
@@ -507,7 +525,7 @@ mod tests {
             )
             .unwrap_err();
             assert!(err.contains(reason), "{err}");
-            let err = resume(&dir, origin().guard().unwrap(), &doc).unwrap_err();
+            let err = resume(&dir, origin().guard().unwrap(), doc).unwrap_err();
             assert!(err.contains(reason), "{err}");
         }
         server.join().unwrap();
