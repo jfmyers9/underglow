@@ -131,9 +131,11 @@ def notices(args, fixture):
                 shutil.copy2(copyright_file, directory / mapping[lib])
     (directory / 'native-licenses.json').write_text(json.dumps(mapping, indent=2) + '\n')
     rgb = release.run('git', '-C', ROOT, 'rev-parse', 'HEAD:external/wooting-rgb-sdk')
+    rgb_repo = release.run('git', '-C', ROOT, 'config', '--blob', 'HEAD:.gitmodules', '--get',
+                           'submodule.external/wooting-rgb-sdk.url').removesuffix('.git')
     sdks = ('Synthetic CI SDKs only. This fixture cannot operate a keyboard.' if fixture else
-            'Wooting RGB and Analog SDKs, MPL-2.0. See MPL-2.0.txt and the upstream sources.\n'
-            f'https://github.com/WootingKb/wooting-rgb-sdk/tree/{rgb}\n'
+            'Wooting RGB and Analog SDKs, MPL-2.0. See MPL-2.0.txt and the source revisions.\n'
+            f'{rgb_repo}/tree/{rgb}\n'
             'https://github.com/WootingKb/wooting-analog-sdk/tree/v0.9.1')
     providers = ('macOS uses libc for Mach memory statistics and objc2-core-foundation and '
                  'objc2-io-kit for IOPowerSources. Apple frameworks are supplied by macOS.'

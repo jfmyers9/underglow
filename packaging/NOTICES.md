@@ -11,10 +11,10 @@ and license text in a release. This project is not an official Wooting product.
 ## Wooting RGB SDK
 
 Copyright Wooting and contributors. Mozilla Public License 2.0; full text in
-`MPL-2.0.txt`. Source: https://github.com/WootingKb/wooting-rgb-sdk
-The exact submodule source revision is recorded in `manifest.json`.
-Source for that revision is available at
-`https://github.com/WootingKb/wooting-rgb-sdk/tree/<rgb_source_revision>`.
+`MPL-2.0.txt`. Upstream source is at https://github.com/WootingKb/wooting-rgb-sdk.
+The exact Studio submodule revision is recorded in `manifest.json`. Source
+for that revision is available at
+`https://github.com/jfmyers9/wooting-rgb-sdk/tree/<rgb_source_revision>`.
 Retain notices in source files. Make any modifications to MPL-covered files
 available as Source Code Form under MPL 2.0, and tell recipients how to get them.
 
