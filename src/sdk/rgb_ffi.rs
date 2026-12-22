@@ -78,9 +78,9 @@ impl RgbSdk {
         let array_set_full = load_symbol(&library, b"wooting_rgb_array_set_full\0")?;
         let device_info = load_symbol(&library, b"wooting_rgb_device_info\0")?;
         let device_layout = load_symbol(&library, b"wooting_rgb_device_layout\0")?;
-        let light_bar = load_symbol(&library, b"wooting_rgb_set_lightbar\0")
+        let light_bar = load_symbol(&library, b"wooting_rgb_direct_set_lightbar\0")
             .ok()
-            .zip(load_symbol(&library, b"wooting_rgb_reset_lightbar\0").ok());
+            .zip(load_symbol(&library, b"wooting_rgb_direct_reset_lightbar\0").ok());
 
         Ok(Self {
             _library: library,

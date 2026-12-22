@@ -80,11 +80,11 @@ impl WootingRgb {
             self.validate_light_bar()?;
             self.light_bar_active.set(true);
             if !self.sdk.set_light_bar(color.red, color.green, color.blue) {
-                return Err(WootingError::SdkCall("wooting_rgb_set_lightbar"));
+                return Err(WootingError::SdkCall("wooting_rgb_direct_set_lightbar"));
             }
         } else if self.light_bar_active.get() {
             if !self.sdk.reset_light_bar() {
-                return Err(WootingError::SdkCall("wooting_rgb_reset_lightbar"));
+                return Err(WootingError::SdkCall("wooting_rgb_direct_reset_lightbar"));
             }
             self.light_bar_active.set(false);
         }

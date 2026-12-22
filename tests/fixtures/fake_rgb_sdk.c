@@ -9,7 +9,7 @@ typedef struct {
     bool connected; const char *model; uint8_t rows, columns, led_max;
     int type; bool v2; int layout; bool small, multi;
 } RgbInfo;
-static RgbInfo info = {true, "Wooting 80HE", 6, 17, 117, 5, true, 0, false, false};
+static RgbInfo info = {true, "Wooting 80HE", 6, 17, 117, 5, true, 0, false, true};
 static void record(const char *message) {
     FILE *f = fopen(getenv("UNDERGLOW_TEST_RGB_LOG"), "a");
     if (f) { fprintf(f, "%s\n", message); fclose(f); }
@@ -18,6 +18,13 @@ __attribute__((constructor)) static void loaded(void) { record("load"); }
 bool wooting_rgb_kbd_connected(void) { record("open"); return true; }
 bool wooting_rgb_close(void) { record("close"); return true; }
 bool wooting_rgb_direct_set_key(uint8_t r, uint8_t c, uint8_t red, uint8_t green, uint8_t blue) { return true; }
+bool wooting_rgb_direct_set_lightbar(uint8_t red, uint8_t green, uint8_t blue) {
+    char line[32];
+    snprintf(line, sizeof(line), "bar %02x%02x%02x", red, green, blue);
+    record(line);
+    return true;
+}
+bool wooting_rgb_direct_reset_lightbar(void) { record("bar reset"); return true; }
 bool wooting_rgb_array_update_keyboard(void) { return true; }
 void wooting_rgb_array_auto_update(bool enabled) {}
 bool wooting_rgb_array_set_full(const uint8_t *colors) {
