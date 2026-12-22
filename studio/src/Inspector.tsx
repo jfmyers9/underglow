@@ -4,6 +4,7 @@ import { ThresholdEditor } from "./ThresholdEditor";
 import { ScaleEditor } from "./ScaleEditor";
 import { UnitReview } from "./VisualizationPicker";
 import { needsUnitReview, usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
+import { canMatch, conditionInputs } from "./conditions";
 import { ShowWhen } from "./ShowWhen";
 import { presets, layerInputs, labels, metrics, range } from "./signals";
 import { visualizationNames, hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
@@ -138,9 +139,11 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
   const whole = layer.target?.kind === "whole";
   const unit = (id:string)=>signalUnit(draft,id);
   const index = draft.layers.indexOf(layer);
-  const hidden = draft.layers.slice(index+1).filter(l=>covers(layer,l));
-  const above = draft.layers.slice(0,index).filter(l=>covers(l,layer));
-  const overlap = draft.layers.filter(l=>l!==layer && overlaps(layer.target!,l));
+  const inputs = conditionInputs(draft);
+  const shared = (l:Layer) => canMatch(inputs,layer.show_when,l.show_when);
+  const hidden = draft.layers.slice(index+1).filter(l=>covers(layer,l) && shared(l));
+  const above = draft.layers.slice(0,index).filter(l=>covers(l,layer) && shared(l));
+  const overlap = draft.layers.filter(l=>l!==layer && overlaps(layer.target!,l) && shared(l));
   function change(change: Change, group?: string) { edit({ kind: "layer", id: layer.id, change }, group); }
   function bind(id: string) {
     setRelink("");

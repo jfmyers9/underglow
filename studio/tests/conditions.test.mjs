@@ -1,4 +1,4 @@
-import { activationText, conditionChange, conditionInputs, visibility } from "../src/conditions.ts";
+import { activationText, canMatch, comparison, groupChange, conditionInputs, visibility } from "../src/conditions.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { conditionSummary, fieldDemand, idleBatteryLayers, layerInputs, layerSignal,
@@ -62,17 +62,17 @@ test("private preview passes through stale and warming state without raw field v
 
 test("comparisons keep native units and precision independent of display ranges",()=>{
   const [level,charging,weather,command] = conditionInputs(draft);
-  assert.equal(conditionChange(level,"gte","22.01").condition.value_milli,22010);
+  assert.equal(comparison(level,"gte","22.01").value_milli,22010);
   for(const invalid of ["","abc","22.001","22.000","100.01","-1","1e1"]) {
-    assert.equal(conditionChange(level,"gt",invalid),undefined);
+    assert.equal(comparison(level,"gt",invalid),undefined);
   }
-  assert.equal(conditionChange(level,"is-on",""),undefined);
-  assert.equal(conditionChange(charging,"lt","50"),undefined);
-  assert.deepEqual(conditionChange(charging,"is-off","50").condition,{signal_id:"charger",op:"is-off"});
-  assert.equal(conditionChange(weather,"lte","−25.125").condition.value_milli,-25125);
-  assert.equal(conditionChange(command,"eq","123.456").condition.value_milli,123456);
-  assert.equal(conditionChange(command,"ne","1.1234"),undefined);
-  assert.deepEqual(conditionChange(undefined,"lt",""),{kind:"clear-condition"});
+  assert.equal(comparison(level,"is-on",""),undefined);
+  assert.equal(comparison(charging,"lt","50"),undefined);
+  assert.deepEqual(comparison(charging,"is-off","50"),{signal_id:"charger",op:"is-off"});
+  assert.equal(comparison(weather,"lte","−25.125").value_milli,-25125);
+  assert.equal(comparison(command,"eq","123.456").value_milli,123456);
+  assert.equal(comparison(command,"ne","1.1234"),undefined);
+  assert.deepEqual(groupChange([],"all",[]),{kind:"clear-condition"});
   assert.deepEqual(simulationBounds(draft,{...weather,min_milli:0,max_milli:5000}),{min:-1500,max:10000});
 });
 
@@ -82,10 +82,11 @@ test("quick add reuses existing readings and avoids collisions across providers"
   const choices=conditionInputs(setup);
   assert.equal(choices.filter(s=>s.metric==="battery.level").length,1);
   const quick=choices.find(s=>s.metric==="battery.charging");
-  assert.deepEqual(conditionChange(quick,"is-on",""),{
-    kind:"set-condition",condition:{signal_id:"system-battery-charging-2",op:"is-on"},
-    create:{metric:"battery.charging",name:"Charging 2"},
-  });
+  const row={id:quick.id,op:"is-on",text:""};
+  const change=groupChange(choices,"any",[row,row]);
+  assert.equal(change.group.match,"any");
+  assert.equal(change.group.conditions.length,2);
+  assert.deepEqual(change.create,[{id:"system-battery-charging-2",metric:"battery.charging",name:"Charging 2"}]);
   assert.equal(conditionInputs({...setup,signals:Array(14).fill(setup.signals[0])}).length,16);
 });
 
@@ -101,4 +102,39 @@ test("Show when uses Rust eligibility and distinguishes activation, missing and 
     "Waiting for external activation");
   assert.equal(visibility(layer,{...ready,active:false}),"Renderer idle");
   assert.equal(visibility(layer,ready),"Active");
+});
+
+test("Apply preserves ordered rows, creates distinct missing signals once and enforces the row limit",()=>{
+  const choices=conditionInputs({...draft,signals:[]});
+  const charge=choices.find(s=>s.metric==="battery.level").id;
+  const charging=choices.find(s=>s.metric==="battery.charging").id;
+  const rows=[{id:charging,op:"is-off",text:""},{id:charge,op:"gte",text:"15"},{id:charge,op:"lt",text:"30"}];
+  const change=groupChange(choices,"all",rows);
+  assert.deepEqual(change.group.conditions,[
+    {signal_id:charging,op:"is-off"},{signal_id:charge,op:"gte",value_milli:15000},
+    {signal_id:charge,op:"lt",value_milli:30000}
+  ]);
+  assert.deepEqual(change.create.map(s=>s.id),[charge,charging]);
+  assert.equal(groupChange(choices,"all",[...rows,{id:"",op:"gt",text:"5"}]),undefined);
+  assert.equal(groupChange(choices,"all",Array(8).fill(rows[0])).group.conditions.length,8);
+  assert.equal(groupChange(choices,"all",Array(9).fill(rows[0])),undefined);
+});
+
+test("overlap and impossible interval hints use discrete native units, repeated IDs and All/Any",()=>{
+  const inputs=conditionInputs(draft);
+  const all=(...conditions)=>({match:"all",conditions});
+  const any=(...conditions)=>({match:"any",conditions});
+  const off={signal_id:"charger",op:"is-off"};
+  const on={signal_id:"charger",op:"is-on"};
+  const test=(op,value_milli,signal_id="charge")=>({op,value_milli,signal_id});
+  const low=all(off,test("gte",15000),test("lt",30000));
+  assert.ok(canMatch(inputs,low));
+  assert.ok(!canMatch(inputs,low,all(on)));
+  assert.ok(!canMatch(inputs,low,all(off,test("lt",15000))));
+  assert.ok(canMatch(inputs,low,any(on,test("lte",15000))));
+  assert.ok(!canMatch(inputs,all(test("gt",15000),test("lt",15010))));
+  assert.ok(!canMatch(inputs,all(test("eq",15000),test("ne",15000))));
+  assert.ok(!canMatch(inputs,any(test("lt",0),test("gt",100000))));
+  assert.ok(canMatch(inputs,all(test("gt",-10,"temp"),test("lt",0,"temp"))));
+  assert.ok(canMatch(inputs,all(test("gt",75000),test("lt",60000,"disk"))));
 });

@@ -708,7 +708,7 @@ fn condition_only_field_retains_cache_health_and_requires_unit_review() {
     // Update an imported one-row Any rule through the desktop edit path.
     let change = |value| {
         json!({"kind":"layer","id":"meter","change":{
-            "kind":"set-condition","condition":{"signal_id":"temperature","op":"lt","value_milli":value}
+            "kind":"set-conditions","group":{"match":"any","conditions":[{"signal_id":"temperature","op":"lt","value_milli":value}]}
         }})
     };
     edit(&mut editor, change(-1250)).unwrap();
@@ -759,8 +759,8 @@ fn charging_only_pulse_is_one_edit_and_reopens_with_live_inputs() {
     editor.draft.doc = original.clone();
     editor.install(compile(&original, &editor.info).unwrap());
     let set = json!({"kind":"layer","id":"battery-arrows","change":{
-        "kind":"set-condition","condition":{"signal_id":"charging","op":"is-on"},
-        "create":{"name":"Charging","metric":"battery.charging"}
+        "kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"charging","op":"is-on"}]},
+        "create":[{"id":"charging","name":"Charging","metric":"battery.charging"}]
     }});
     let initial = editor.draft.view().generation;
     let view = edit(&mut editor, set.clone()).unwrap();
@@ -769,7 +769,7 @@ fn charging_only_pulse_is_one_edit_and_reopens_with_live_inputs() {
     assert_eq!(view["layers"][0]["visualization"]["signal"], "charge");
     assert_eq!(
         view["layers"][0]["show_when"]["conditions"][0],
-        set["change"]["condition"]
+        set["change"]["group"]["conditions"][0]
     );
     let clear = json!({"kind":"layer","id":"battery-arrows","change":{"kind":"clear-condition"}});
     assert!(
@@ -849,26 +849,32 @@ fn condition_editor_rejects_invalid_changes_without_mutating_rules_or_history() 
     editor.install(compile(&original, &editor.info).unwrap());
     let before = json!(editor.draft.view());
     let update = |id: &str, change: Value| json!({"kind":"layer","id":id,"change":change});
-    let replace = json!({"kind":"set-condition","condition":{"signal_id":"charge","op":"gt","value_milli":0}});
+    let replace = json!({"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"charge","op":"gt","value_milli":0}]}});
     for request in [
-        update("battery-low", json!({"kind":"clear-condition"})),
-        update("battery-critical", replace.clone()),
         update(
-            "battery-charging",
-            json!({"kind":"set-condition","condition":{"signal_id":"charging","op":"lt","value_milli":1}}),
+            "battery-low",
+            json!({"kind":"set-conditions","group":{"match":"all","conditions":[]}}),
+        ),
+        update(
+            "battery-critical",
+            json!({"kind":"set-conditions","group":{"match":"any","conditions":vec![json!({"signal_id":"charging","op":"is-on"});9]}}),
         ),
         update(
             "battery-charging",
-            json!({"kind":"set-condition","condition":{"signal_id":"missing","op":"is-on"}}),
+            json!({"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"charging","op":"lt","value_milli":1}]}}),
         ),
         update(
             "battery-charging",
-            json!({"kind":"set-condition","condition":{"signal_id":"bad","op":"is-on"},
-            "create":{"metric":"cpu.usage","name":"Bad"}}),
+            json!({"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"missing","op":"is-on"}]}}),
         ),
         update(
             "battery-charging",
-            json!({"kind":"set-condition","condition":{"signal_id":"charge","op":"gte","value_milli":1}}),
+            json!({"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"bad","op":"is-on"}]},
+            "create":[{"id":"bad","metric":"cpu.usage","name":"Bad"}]}),
+        ),
+        update(
+            "battery-charging",
+            json!({"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":"charge","op":"gte","value_milli":1}]}}),
         ),
     ] {
         assert!(edit(&mut editor, request).is_err());
@@ -903,7 +909,7 @@ fn a_command_used_only_for_visibility_gates_a_scale_and_indicator() {
     let id = &view["command_signals"][0]["id"];
     for layer in view["layers"].as_array().unwrap() {
         let updated = edit(&mut editor, json!({"kind":"layer","id":layer["id"],
-            "change":{"kind":"set-condition","condition":{"signal_id":id,"op":"gte","value_milli":75000}}})).unwrap();
+            "change":{"kind":"set-conditions","group":{"match":"all","conditions":[{"signal_id":id,"op":"gte","value_milli":75000}]}}})).unwrap();
         assert_eq!(updated["schema_version"], 9);
     }
     assert!(edit(&mut editor, json!({"kind":"delete-signal","id":id})).is_err());
@@ -927,4 +933,237 @@ fn a_command_used_only_for_visibility_gates_a_scale_and_indicator() {
             assert_eq!(result["signal_id"], *temperature);
         }
     }
+}
+
+fn battery_frame(editor: &mut Editor, level: Option<u16>, charging: Option<u16>) -> Value {
+    let frame = editor
+        .frame(
+            editor.draft.view().generation,
+            Values {
+                level,
+                charging,
+                steady_pulses: true,
+                ..Default::default()
+            },
+            255,
+        )
+        .unwrap();
+    json!(frame.rgb)
+}
+
+#[test]
+fn manual_conditions_and_battery_starter_paint_identical_frames() {
+    let mut starter = Editor::new().unwrap();
+    let view = edit(
+        &mut starter,
+        json!({"kind":"battery-status","new_setup":true}),
+    )
+    .unwrap();
+    assert_eq!(view["layers"][0]["name"], "Charging pulse");
+    assert_eq!(view["schema_version"], 9);
+    assert_eq!(view["signals"].as_array().unwrap().len(), 2);
+
+    let mut manual = Editor::new().unwrap();
+    edit(&mut manual, json!({"kind":"new"})).unwrap();
+    let arrows =
+        json!({"kind":"selection","keys":["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]});
+    let created = edit(
+        &mut manual,
+        json!({"kind":"create-signal","name":"Level","metric":"battery.level",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"signal-pulse","target":arrows}}),
+    )
+    .unwrap();
+    let level = &created["signals"][0]["id"];
+    let pulse = &created["layers"][0]["id"];
+    edit(&mut manual,json!({"kind":"layer","id":pulse,"change":{"kind":"set-pulse","pulse":{
+        "color":[0,255,0],"period_at_min_ms":1500,"period_at_max_ms":6000,"low_brightness":38,"high_brightness":255
+    }}})).unwrap();
+    edit(
+        &mut manual,
+        json!({"kind":"layer","id":pulse,"change":{"kind":"set-conditions",
+        "create":[{"metric":"battery.charging","name":"Plug","id":"plug"}],
+        "group":{"match":"all","conditions":[{"signal_id":"plug","op":"is-on"}]}}}),
+    )
+    .unwrap();
+    // Color scales are inserted at the bottom. Create the low warning last.
+    for (top, color) in [(15000, [255, 35, 35]), (30000, [255, 170, 0])] {
+        let view = edit(
+            &mut manual,
+            json!({"kind":"add-scale","target":arrows,"signal":level,"stops":[
+                {"value_milli":0,"color":color},{"value_milli":100000,"color":color}
+            ]}),
+        )
+        .unwrap();
+        let id = &view["layers"].as_array().unwrap().last().unwrap()["id"];
+        let mut rows = vec![json!({"signal_id":"plug","op":"is-off"})];
+        if top == 30000 {
+            rows.push(json!({"signal_id":level,"op":"gte","value_milli":15000}));
+        }
+        rows.push(json!({"signal_id":level,"op":"lt","value_milli":top}));
+        edit(
+            &mut manual,
+            json!({"kind":"layer","id":id,"change":{"kind":"set-conditions",
+            "group":{"match":"all","conditions":rows}}}),
+        )
+        .unwrap();
+    }
+    for level in [
+        None,
+        Some(0),
+        Some(1499),
+        Some(1500),
+        Some(2999),
+        Some(3000),
+        Some(10000),
+    ] {
+        for charging in [None, Some(0), Some(10000)] {
+            let frame = battery_frame(&mut starter, level, charging);
+            assert_eq!(frame, battery_frame(&mut manual, level, charging));
+            let expected = match (level, charging) {
+                (Some(_), Some(10000)) => Some([0, 255, 0]),
+                (Some(0..=1499), Some(0)) => Some([255, 35, 35]),
+                (Some(1500..=2999), Some(0)) => Some([255, 170, 0]),
+                _ => None,
+            };
+            let lit: Vec<_> = frame
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| **v != json!([0, 0, 0]))
+                .collect();
+            assert_eq!(lit.len(), if expected.is_some() { 4 } else { 0 });
+            if let Some(color) = expected {
+                assert!(lit.iter().all(|v| **v == json!(color)));
+            }
+        }
+    }
+}
+
+#[test]
+fn battery_status_reuses_only_matching_inputs_and_undo_restores_the_overlay() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    edit(
+        &mut editor,
+        json!({"kind":"create-signal","metric":"cpu.usage","name":"CPU",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"meter","keys":["F1","F2"]}}),
+    )
+    .unwrap();
+    let level = |name: &str, min, destination: Value| {
+        json!({"kind":"create-signal","metric":"battery.level",
+        "name":name,"min_bp":min,"max_bp":10000,"destination":destination})
+    };
+    let single = json!({"kind":"standalone"});
+    edit(&mut editor, level("Battery level", 500, single.clone())).unwrap();
+    let target =
+        json!({"kind":"selection","keys":["ArrowDown","ArrowUp","ArrowLeft","ArrowRight"]});
+    let v = edit(
+        &mut editor,
+        level(
+            "Main battery",
+            0,
+            json!({"kind":"signal-pulse","target":target}),
+        ),
+    )
+    .unwrap();
+    let pulse = &v["layers"][0]["id"];
+    let used = &v["layers"][0]["visualization"]["signal"];
+    edit(&mut editor, level("Other", 0, single)).unwrap();
+    let v = edit(
+        &mut editor,
+        json!({"kind":"simulate","id":used,"value_bp":2200}),
+    )
+    .unwrap();
+    let doc = editor.draft.doc.clone();
+    let add = json!({"kind":"battery-status","new_setup":false,"replace":pulse,"level":used});
+    for request in [
+        json!({"kind":"battery-status","new_setup":false}),
+        json!({"kind":"battery-status","new_setup":false,"level":doc.signals[1].id}),
+        json!({"kind":"battery-status","new_setup":false,"level":used,"replace":"scale-1"}),
+        json!({"kind":"battery-status","new_setup":false,"level":used,"charging":"bad","replace":pulse}),
+    ] {
+        assert!(edit(&mut editor, request).is_err());
+        assert_eq!(json!(editor.draft.view()), v);
+    }
+    let after = edit(&mut editor, add).unwrap();
+    assert_eq!(after["overrides"], v["overrides"]);
+    assert_eq!(editor.draft.doc.layers[..2], doc.layers[..2]);
+    assert_eq!(editor.draft.doc.signals[..doc.signals.len()], doc.signals);
+    assert_eq!(editor.draft.doc.signals.len(), doc.signals.len() + 1);
+    assert_eq!(editor.draft.doc.layers.len(), 5);
+    for l in &editor.draft.doc.layers[2..] {
+        assert_eq!(l.renderer.signal_id(), used.as_str());
+    }
+    let restored = edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, doc);
+    assert_eq!(restored["overrides"], v["overrides"]);
+}
+
+#[test]
+fn starter_limits_reject_the_whole_edit_before_history_changes() {
+    let original: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/cpu-meter.json")).unwrap();
+    for (signals, layers) in [(15, 1), (1, 62)] {
+        let mut doc = original.clone();
+        for index in 1..signals {
+            let mut s = doc.signals[0].clone();
+            s.id = format!("signal-{index}");
+            s.name = format!("CPU {index}");
+            doc.signals.push(s);
+        }
+        for index in 1..layers {
+            let mut l = doc.layers[0].clone();
+            l.id = format!("layer-{index}");
+            doc.layers.push(l);
+        }
+        let mut editor = Editor::new().unwrap();
+        editor.install(compile(&doc, &editor.info).unwrap());
+        editor.draft.doc = doc.clone();
+        let before = json!(editor.draft.view());
+        assert!(
+            edit(
+                &mut editor,
+                json!({"kind":"battery-status","new_setup":false})
+            )
+            .is_err()
+        );
+        assert_eq!(editor.draft.doc, doc);
+        assert_eq!(json!(editor.draft.view()), before);
+    }
+}
+
+#[test]
+fn editing_any_with_two_new_inputs_is_atomic_and_clear_keeps_the_signals() {
+    let mut editor = Editor::new().unwrap();
+    let view = weather(&mut editor);
+    let original = editor.draft.doc.clone();
+    let change = |value: Value| json!({"kind":"layer","id":view["layers"][0]["id"],"change":value});
+    let request = change(
+        json!({"kind":"set-conditions","group":{"match":"any","conditions":[
+        {"signal_id":"level","op":"lt","value_milli":15000},{"signal_id":"power","op":"is-on"}
+    ]},"create":[{"id":"power","name":"Charging","metric":"battery.charging"},
+                {"id":"level","name":"Level","metric":"battery.level"}]}),
+    );
+    let mut invalid = request.clone();
+    invalid["change"]["group"]["conditions"][1]["signal_id"] = json!("invalid");
+    assert!(edit(&mut editor, invalid).is_err());
+    assert_eq!(editor.draft.doc, original);
+    let after = edit(&mut editor, request.clone()).unwrap();
+    assert_eq!(after["layers"][0]["show_when"], request["change"]["group"]);
+    assert_eq!(after["signals"].as_array().unwrap().len(), 2);
+    for (level, charging, visible) in [
+        (Some(2000), Some(0), false),
+        (Some(1499), None, true),
+        (None, Some(10000), true),
+        (None, Some(0), false),
+    ] {
+        let rgb = battery_frame(&mut editor, level, charging);
+        assert_eq!(rgb[0] != json!([0, 0, 0]), visible);
+    }
+    let clear = edit(&mut editor, change(json!({"kind":"clear-condition"}))).unwrap();
+    assert_eq!(clear["signals"], after["signals"]);
+    assert!(clear["layers"][0].get("show_when").is_none());
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, original);
 }

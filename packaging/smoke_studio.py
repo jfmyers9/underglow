@@ -529,10 +529,19 @@ def check_scale_editors(folder, home, env):
             probe(mode, marker)
             saved = studio_weather.request(state, 'setup-show')['setup']['document']
             if mode == 'conditions':
-                charging = next(s['id'] for s in saved['signals'] if s['metric'] == 'battery.charging')
-                check(saved['schema_version'] == 9 and saved['layers'][0]['show_when'] == {
-                    'match': 'all', 'conditions': [{'signal_id': charging, 'op': 'is-on'}]
-                }, 'missing saved charging condition')
+                ids = {s['metric']: s['id'] for s in saved['signals']}
+                level, charging = ids['battery.level'], ids['battery.charging']
+                low, critical, pulse = saved['layers']
+                off = dict(signal_id=charging, op='is-off')
+                below = dict(signal_id=level, op='lt', value_milli=15000)
+                check(saved['schema_version'] == 9 and all(
+                    layer['renderer']['signal_id'] == level and layer['show_when']['match'] == 'all'
+                    for layer in saved['layers']), 'incorrect Battery status inputs')
+                check(low['show_when']['conditions'] == [
+                    off, dict(signal_id=level, op='gte', value_milli=15000), dict(below, value_milli=30000)
+                ] and critical['show_when']['conditions'] == [off, below]
+                    and pulse['show_when']['conditions'] == [dict(signal_id=charging, op='is-on')],
+                    'missing saved Battery status conditions')
             else:
                 check(saved['schema_version'] == 6 and any(layer['renderer']['kind'] == 'color-scale'
                                                            for layer in saved['layers']), 'missing saved scale')
@@ -548,9 +557,9 @@ def check_scale_editors(folder, home, env):
                 check(call(state, 'setup-show')['setup']['document'] == saved, 'condition changed on restart')
                 expected = studio_commands.base(state)
                 check(call(state, 'studio-resume', expected=expected)['status']['state'] == 'active',
-                      'conditional pulse did not resume')
+                      'Battery status did not resume')
                 check(call(state, 'pause')['status']['state'] == 'paused' and log.is_file(),
-                      'conditional pulse did not reach capture SDK')
+                      'Battery status did not reach capture SDK')
         if mode == 'wash':
             with paused_engine(folder, home, simulation):
                 before = (state / 'state.json').read_bytes()

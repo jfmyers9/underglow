@@ -28,6 +28,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
+  battery:()=>void;
   commandSample:(signal:Draft["command_signals"][number])=>ApiReading; commands:boolean;changed:()=>void;
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
   api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean; wash?:boolean;
@@ -98,6 +99,12 @@ export function Sources(props: Props) {
             <output>{display(m, reading.value)}</output>
           </button>;
         })}
+        {!props.bind && !props.weather && <>
+          <div className="label">Layer starter</div>
+          <button className="add-api" onClick={props.battery}>
+            <span>Battery status<small>3 layers · Arrow keys</small></span>
+          </button>
+        </>}
         <div className="label">Commands</div>
         {generation && props.commands?<>
           <button className="add-api" aria-pressed={page==="command:new"} onClick={()=>build()}>+ Add command</button>

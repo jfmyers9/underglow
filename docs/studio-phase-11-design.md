@@ -20,7 +20,7 @@ green pulse until the user explicitly chooses the new behavior.
 Phase 11.2 implements the [v9 setup contract](setup-format.md#conditional-layers-in-v9).
 Phase 11.3 adds the [Show when editor](../studio/README.md#show-a-layer-only-when-a-signal-matches)
 for single conditions. The example loads directly in the current engine.
-Its multi-row rules stay read-only until 11.4.
+Phase 11.4 adds All/Any editing and the [Battery status starter](../studio/README.md#add-battery-status-to-the-arrows).
 
 ## Battery behavior
 
@@ -350,7 +350,7 @@ grammar covers the complete rule model before the editor exposes it.
 | **11.5** | Atomic simulation presets, row diagnostics and explanation of hidden layers. | Switch 10% from charging off to on without an intermediate frame. Missing data is distinct from zero. Return to Live without altering hardware. |
 | **11.6** | Packaged macOS and Linux testing, rollback, performance, usability and authorized 80HE trial. | Record results and remaining gaps by platform. Verify the original setup can be reopened unchanged. |
 
-### Phases 11.1 through 11.3 · Implemented
+### Phases 11.1 through 11.4 · Implemented
 
 The [Rust evaluator](../src/signal_condition.rs) now compiles groups
 directly from [validated layers](../src/setup.rs). The [runtime](../src/layer_runtime.rs)
@@ -370,7 +370,16 @@ and attach it to the layer. Rust validates the candidate and supplies
 the preview verdict. Save and Resume identify connections used only by
 conditions. The [WebView check](../studio/tests/conditions-smoke.js)
 exercises charging simulation, validation, Cancel, Always, Undo and a
-saved copy. The package check resumes that copy on a capture SDK.
+saved copy. It also checks both Battery status entry points, explicit pulse
+replacement, editing All/Any groups and Undo. The package check reopens
+the saved three-layer starter and resumes it on a capture SDK.
+
+The [starter implementation](../studio/src-tauri/src/draft/battery_status.rs)
+binds the published example to full-range inputs inside a single draft edit.
+The [desktop tests](../studio/src-tauri/src/preview/scale_tests.rs) compare
+all keys with a manually built setup at the boundaries and with missing
+readings. The editor checks whether comparisons can overlap using the
+discrete unit steps. Rust supplies the actual preview and live verdicts.
 
 The [IPC tests](../tests/setup_edits_cli.rs) cover crossed version
 boundaries, an inactive upgrade, backup failure, restart, rollback and

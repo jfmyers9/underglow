@@ -257,13 +257,36 @@ dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--
 .condition-state[data-active=true] { color:#70e5c6 }
 .condition-state::before { content:""; display:inline-block; margin-right:6px; width:6px; height:6px; border-radius:50%; background:currentColor; vertical-align:2px }
 .condition-test { justify-self:start }
-.condition-form { display:grid; gap:12px; font-size:13px }
+.editor dialog:has(.condition-form, .battery-status) { width:min(540px,94vw); max-height:94vh; padding:18px 20px }
+.editor dialog:has(.condition-form, .battery-status) > .line:first-child { margin-bottom:12px }
+.condition-form, .battery-status { display:flex; flex-direction:column; gap:9px; max-height:calc(94vh - 90px); font-size:13px }
+.condition-form > :not(.rule-list), .battery-status > .actions { flex:none }
+.rule-list, .battery-review { display:grid; gap:10px; overflow:auto; padding:3px; min-height:0 }
+.rule-mode { display:flex; padding:3px; border-radius:10px; background:#141419 }
+.editor .rule-mode button { background:transparent; color:#bdbacb; border:0; padding:6px 15px }
+.editor .rule-mode button[aria-pressed=true] { background:#473965; color:#f4efff }
+.rule-row { padding:10px 12px; border:1px solid #393749; background:#22212c; display:grid; gap:7px; border-radius:11px; min-width:0 }
+.rule-row b { font-size:12px; color:#cebaff }
+.rule-row .link { font-size:12px }
+.rule-row > * { min-width:0 }
+.editor .rule-overlap { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:#e8bf86 }
+.battery-review { gap:13px }
+.battery-legend { display:grid; gap:10px; padding:14px 12px; border-radius:10px; background:#252430 }
+.battery-legend span { display:grid; grid-template-columns:12px 119px 1fr; gap:9px; align-items:center; font-size:12px; color:#cbc9d6 }
+.battery-legend i { height:12px; border-radius:4px }
+.battery-legend b { font-size:13px }
+.battery-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.battery-choices label { display:grid; gap:5px; align-content:start; font-weight:600; min-width:0 }
+.battery-choices label span { font-weight:400; color:#c9c4d9; font-size:12px }
+.battery-review .shared label { display:flex; align-items:center; gap:7px; cursor:pointer }
+.battery-review .shared input { accent-color:var(--accent) }
+.battery-status .actions { margin-top:4px }
 .condition-form label { display:grid; gap:5px; min-width:0; color:#d0ccdf }
 .condition-form > *, .condition-controls > * { min-width:0; overflow-wrap:anywhere }
 .condition-controls { display:flex; align-items:end; gap:12px }
 .condition-controls label { flex:1 }
+.condition-controls .rule-value { flex:.7 }
 .condition-reading { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:9px 12px; border-radius:8px; background:#282733; color:#c6c3d1; font-size:12px }
 .condition-reading output { font-variant-numeric:tabular-nums; font-weight:600; color:#75e6c7; font-size:14px }
 .condition-form .actions { margin-top:5px; flex-wrap:wrap }
-.condition-form .actions .link { margin-right:auto }
 .editor .condition-form p.invalid { color:#ffabab }

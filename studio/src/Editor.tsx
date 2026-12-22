@@ -4,6 +4,7 @@ import { hex, ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft"
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
+import { BatteryStatus } from "./BatteryStatus";
 import { TemperatureWash } from "./TemperatureWash";
 import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
@@ -16,7 +17,7 @@ import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
 type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
-type Modal = "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
+type Modal = "battery-add" | "battery-new" | "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
@@ -291,6 +292,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             </span>;
           })}
         </button>
+        <button className="starter" onClick={()=>{setError("");setModal("battery-new");}}>
+          <span className="line"><b>Battery status</b><span className="badge">3 layers</span></span>
+          <small>Pulse green while charging and show amber or red when low. Uses just the arrows.</small>
+        </button>
         <button className="starter" onClick={()=>{setError("");setModal("wash");}}>
           <b>Temperature wash</b><span className="wash-strip" aria-hidden="true"/>
           <small>Color the entire keyboard with live weather or try Berlin offline.</small>
@@ -308,7 +313,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     {modal === "wash" && <TemperatureWash draft={draft} close={close} edit={edit} error={error}
       generation={output?.apiSources && output.apiReadings ? generation : null}
       setup={()=>{setPicker({weather:true,wash:true});setModal("sources");}}/>}
-    {modal === "sources" && <Sources key={generation} wash={picker.wash} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {(modal==="battery-new" || modal==="battery-add") && <BatteryStatus draft={draft} layer={layer}
+      newSetup={modal==="battery-new"} edit={edit} close={close} error={error}/>}
+    {modal === "sources" && <Sources key={generation} battery={()=>{setError("");setModal("battery-add");}} wash={picker.wash} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

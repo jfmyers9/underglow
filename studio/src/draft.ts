@@ -64,7 +64,7 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
-  | { kind: "set-condition"; condition: Condition; create?: Pick<Signal,"name"|"metric"> }
+  | { kind: "set-conditions"; group: ConditionGroup; create: Pick<Signal,"id"|"name"|"metric">[] }
   | { kind: "clear-condition" }
   | { kind: "set-pulse"; pulse: SignalPulse }
   | { kind: "set-threshold"; threshold: Threshold }
@@ -84,6 +84,7 @@ export type Change =
   | { kind: "remove" };
 export type Destination = {kind:"signal-pulse"; target:Target} | {kind:"threshold-indicator"; target:Target} | {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
 export type Edit =
+  | { kind:"battery-status"; new_setup:boolean; level?:string; charging?:string; replace?:string }
   | { kind:"add-pulse"; signal:string; target:Target }
   | { kind:"edit-pulse"; id:string; update:Partial<SignalPulse> }
   | { kind:"edit-threshold"; id:string; update:(current:Threshold)=>Threshold }
@@ -220,13 +221,13 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
             ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
-        accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash"].includes(edit.kind));
+        accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));
         if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
           setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
-        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash"].includes(edit.kind)) resetForms(n => n + 1);
+        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
       } catch (error) {
         setError(String(error));

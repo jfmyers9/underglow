@@ -195,9 +195,46 @@ Review all inputs before resuming. Even a hidden layer can need API
 updates or an approved command. Saving a conditional copy upgrades the
 library and creates a [rollback snapshot](../docs/setup-format.md#studio-storage-and-rollback)
 when crossing into [v9](../docs/setup-format.md#conditional-layers-in-v9).
-Existing groups with several conditions, such as the low battery rules
-in the [Battery status example](../examples/battery-context.json), remain
-read-only. External activation rules still apply alongside Show when.
+External activation rules remain read-only and still apply alongside Show when.
+
+### Match several conditions
+
+Choose **Edit → ＋ Add condition** to add up to eight rows. **All** requires
+every comparison to pass. **Any** needs just one match. For example, choose
+**All** and add **Charging is off**, **Battery level is at least 15%** and
+**Battery level is below 30%**. This includes 15% and excludes 30%. With
+**Any**, the same comparisons would match every known battery level.
+
+Studio flags impossible comparisons and warns when other enabled layers
+can light the same keys. **Apply** commits the rows and any new system signals
+in one undo step. **Remove** deletes one row. Removing the last row or
+choosing **Always** clears the group on Apply. The selected visualization
+keeps its own signal and keys.
+
+### Add Battery status to the arrows
+
+Choose **New setup → Battery status** for a standalone setup. To keep your
+existing layers, open your setup and choose **＋ Add layer → Battery status**.
+If you already have a continuous battery level pulse on the arrows, select
+it first and check **Replace this pulse** in the review. Leaving it underneath
+can keep the arrows glowing at normal levels.
+
+The starter reuses full-range battery signals. Choose which one to use when
+several match. Custom ranges stay intact and missing signals are added.
+Review the overlaps, then apply. One **Undo** reverses the whole edit.
+
+| Battery reading | Result on the four arrows |
+|---|---|
+| Charging, with a known level | Green pulse, faster at lower levels |
+| Not charging, below 15% | Red |
+| Not charging, 15% to below 30% | Amber |
+| Not charging at 30% or above, or a missing reading | Underlying layer or dark |
+
+The [starter](../examples/battery-context.json) adds three independent layers
+above your existing ones. Select **Low battery → Show when → Edit** to change
+the amber interval. To move the red boundary too, edit **Critical battery**
+separately. Use Sources to simulate Battery level and Charging independently.
+Return all signals to Live before resuming.
 
 ## Make a CPU and RAM dashboard
 

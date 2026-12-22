@@ -11,9 +11,10 @@ use underglow::setup::{
     Layer, Metric, Renderer, SCHEMA_VERSION, SetupDocument, SignalDefinition, SignalSource, Target,
 };
 
+mod battery_status;
 mod visualization;
 use underglow::color_scale::ColorScale;
-use underglow::signal_condition::{Condition, ConditionGroup, MatchMode};
+use underglow::signal_condition::ConditionGroup;
 use underglow::signal_pulse::SignalPulse;
 use underglow::threshold::Threshold;
 use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
@@ -27,6 +28,12 @@ pub type Stops = [[u8; 3]; 3];
 pub enum Edit {
     New,
     Dashboard,
+    BatteryStatus {
+        new_setup: bool,
+        level: Option<String>,
+        charging: Option<String>,
+        replace: Option<String>,
+    },
     TemperatureWash {
         connection_id: String,
         field: WeatherField,
@@ -153,9 +160,10 @@ pub enum Destination {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
-    SetCondition {
-        condition: Condition,
-        create: Option<NewSystemInput>,
+    SetConditions {
+        group: ConditionGroup,
+        #[serde(default)]
+        create: Vec<NewSystemInput>,
     },
     ClearCondition,
     SetPulse {
@@ -211,6 +219,7 @@ pub enum Change {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewSystemInput {
+    id: String,
     metric: Metric,
     name: String,
 }
@@ -684,6 +693,23 @@ impl Draft {
         match edit {
             Edit::New => return Ok(blank()),
             Edit::Dashboard => return dashboard(),
+            Edit::BatteryStatus {
+                new_setup,
+                level,
+                charging,
+                replace,
+            } => {
+                if *new_setup {
+                    doc = blank();
+                    doc.name = "Battery status".into();
+                }
+                battery_status::insert(
+                    &mut doc,
+                    level.as_deref(),
+                    charging.as_deref(),
+                    replace.as_deref(),
+                )?;
+            }
             Edit::TemperatureWash {
                 connection_id,
                 field,
@@ -1064,25 +1090,18 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
     if doc.layers[i].renderer.signal_id().is_none() {
         return Err("This layer is read-only.".into());
     }
-    // A single-row edit must never discard the other rows of an imported group.
-    if matches!(change, Change::SetCondition { .. } | Change::ClearCondition)
-        && doc.layers[i]
-            .show_when
-            .as_ref()
-            .is_some_and(|group| group.conditions.len() != 1)
-    {
-        return Err("Multiple conditions are read-only in this version of Studio.".into());
-    }
     match change {
         Change::ClearCondition => doc.layers[i].show_when = None,
-        Change::SetCondition { condition, create } => {
-            // Creation and binding share one candidate, validation and undo step.
-            if let Some(input) = create {
+        Change::SetConditions { group, create } => {
+            for input in create {
+                if !group.conditions.iter().any(|row| row.signal_id == input.id) {
+                    return Err("A new signal must be used by this condition group.".into());
+                }
                 if doc.signals.iter().any(|s| s.metric == input.metric) {
                     return Err("Select the existing system signal.".into());
                 }
                 doc.signals.push(SignalDefinition {
-                    id: condition.signal_id.clone(),
+                    id: input.id.clone(),
                     name: input.name.trim().into(),
                     source: SignalSource::System,
                     metric: input.metric,
@@ -1090,14 +1109,7 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
                     max_bp: 10000,
                 });
             }
-            let mode = doc.layers[i]
-                .show_when
-                .as_ref()
-                .map_or(MatchMode::All, |g| g.mode);
-            doc.layers[i].show_when = Some(ConditionGroup {
-                mode,
-                conditions: vec![condition.clone()],
-            });
+            doc.layers[i].show_when = Some(group.clone());
         }
         Change::Name { name } => doc.layers[i].name = name.trim().into(),
         Change::Bind { signal }
