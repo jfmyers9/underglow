@@ -1,17 +1,20 @@
-//! In-memory visibility rules for signal renderers. Compile names once and
+//! Declarative visibility rules for signal renderers. Compile names once and
 //! evaluate against the same immutable samples the renderers consume.
 use crate::meter::{FieldSignal, Milli, ReadingSample, Readings, SignalSlot};
 use crate::setup::{MetricKind, SetupDocument};
+use serde::{Deserialize, Serialize};
 
 pub const MAX_CONDITIONS: usize = 8;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MatchMode {
     All,
     Any,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Pass,
     Fail,
@@ -85,16 +88,100 @@ impl Comparison {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "ConditionWire", into = "ConditionWire")]
 pub struct Condition {
     pub signal_id: String,
     pub comparison: Comparison,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConditionGroup {
+    #[serde(rename = "match")]
     pub mode: MatchMode,
     pub conditions: Vec<Condition>,
+}
+
+// A present key must contain a value. Serde's default Option handling
+// would also accept explicit null and silently drop it on the next save.
+pub(crate) fn present<'de, D, T>(de: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(de).map(Some)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Operator {
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+    Eq,
+    Ne,
+    IsOn,
+    IsOff,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConditionWire {
+    signal_id: String,
+    op: Operator,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    value_milli: Option<i64>,
+}
+
+impl TryFrom<ConditionWire> for Condition {
+    type Error = &'static str;
+
+    fn try_from(row: ConditionWire) -> Result<Self, Self::Error> {
+        use Operator::*;
+        let comparison = match (row.op, row.value_milli.map(Milli::new).transpose()?) {
+            (IsOn, None) => Comparison::IsOn,
+            (IsOff, None) => Comparison::IsOff,
+            (IsOn | IsOff, Some(_)) => return Err("boolean conditions cannot have value_milli"),
+            (_, None) => return Err("numeric conditions require value_milli"),
+            (Lt, Some(n)) => Comparison::Lt(n),
+            (Lte, Some(n)) => Comparison::Lte(n),
+            (Gt, Some(n)) => Comparison::Gt(n),
+            (Gte, Some(n)) => Comparison::Gte(n),
+            (Eq, Some(n)) => Comparison::Eq(n),
+            (Ne, Some(n)) => Comparison::Ne(n),
+        };
+        Ok(Self {
+            signal_id: row.signal_id,
+            comparison,
+        })
+    }
+}
+
+impl From<Condition> for ConditionWire {
+    fn from(row: Condition) -> Self {
+        use Comparison::*;
+        let (op, value_milli) = match row.comparison {
+            Lt(n) => (Operator::Lt, Some(n.get())),
+            Lte(n) => (Operator::Lte, Some(n.get())),
+            Gt(n) => (Operator::Gt, Some(n.get())),
+            Gte(n) => (Operator::Gte, Some(n.get())),
+            Eq(n) => (Operator::Eq, Some(n.get())),
+            Ne(n) => (Operator::Ne, Some(n.get())),
+            IsOn => (Operator::IsOn, None),
+            IsOff => (Operator::IsOff, None),
+        };
+        Self {
+            signal_id: row.signal_id,
+            op,
+            value_milli,
+        }
+    }
 }
 
 impl ConditionGroup {
@@ -166,7 +253,46 @@ pub(crate) struct CompiledGroup {
     pub evaluation: Evaluation,
 }
 
+#[derive(Debug, Serialize)]
+pub struct ConditionReport {
+    pub result: Verdict,
+    pub rows: Vec<RowReport>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RowReport {
+    pub index: usize,
+    pub signal_id: String,
+    pub health: crate::meter::Health,
+    pub value_milli: Option<i64>,
+    pub result: Verdict,
+}
+
 impl CompiledGroup {
+    /// Report against the same snapshot, without polling or evaluating again.
+    pub fn report(&self, readings: &Readings) -> ConditionReport {
+        let rows = self
+            .rows
+            .iter()
+            .zip(self.evaluation.rows())
+            .enumerate()
+            .map(|(index, ((slot, _), result))| {
+                let reading = readings.reading(*slot);
+                RowReport {
+                    index,
+                    signal_id: reading.signal_id.into(),
+                    health: reading.sample.health(),
+                    value_milli: reading.sample.value_milli().map(Milli::get),
+                    result: *result,
+                }
+            })
+            .collect();
+        ConditionReport {
+            result: self.evaluation.result,
+            rows,
+        }
+    }
+
     pub fn update(&mut self, readings: &Readings) {
         for (out, &(slot, comparison)) in self.evaluation.rows.iter_mut().zip(&self.rows) {
             *out = comparison.evaluate(readings.reading(slot).sample);

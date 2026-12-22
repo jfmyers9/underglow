@@ -82,6 +82,7 @@ impl From<&Layer> for LayerView {
             Target::Selection { keys, .. } => LayerTarget::Selection { keys: keys.clone() },
         });
         Self {
+            show_when: layer.show_when.clone(),
             id: layer.id.clone(),
             name: layer.name.clone(),
             enabled: layer.enabled,
@@ -192,6 +193,14 @@ pub(super) fn review_units(
     }
     let (_, min, max) = domain(doc, id)?;
     for layer in &mut doc.layers {
+        if policy.is_none()
+            && layer
+                .show_when
+                .as_ref()
+                .is_some_and(|group| group.conditions.iter().any(|row| row.signal_id == id))
+        {
+            return Err("Review linked conditions before changing units.".into());
+        }
         if let Renderer::ThresholdIndicator {
             signal_id,
             threshold,
@@ -300,6 +309,7 @@ fn add_overlay(
         blend: Default::default(),
         activation: Default::default(),
         transition: Default::default(),
+        show_when: None,
         variants: vec![],
         target: target.target(),
         renderer,
@@ -346,6 +356,7 @@ pub(super) fn add_scale(
             blend: Default::default(),
             activation: Default::default(),
             transition: Default::default(),
+            show_when: None,
             variants: vec![],
             target: target.target(),
             renderer: Renderer::ColorScale {

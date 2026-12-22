@@ -13,7 +13,7 @@ use underglow::key_targets::{canonical_coord, names};
 use underglow::layer_runtime::CompiledSetup;
 use underglow::layout::{KeyboardLayout, MatrixCoord};
 use underglow::meter::FieldProvider;
-use underglow::meter::{FieldBatch, FieldSample, Milli};
+use underglow::meter::{FieldBatch, FieldSample, Health, Milli};
 use underglow::meter::{MetricObservation, MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
 use underglow::setup::{Metric, SetupDocument};
@@ -21,7 +21,7 @@ use underglow::setup::{Metric, SetupDocument};
 pub struct Editor {
     draft: Draft,
     // A local frame can name a publication but cannot supply a live field value.
-    fields: BTreeMap<String, (Instant, Key, u64, Milli)>,
+    fields: BTreeMap<String, (Instant, Key, u64, FieldSample)>,
     operation: Weak<()>,
     runtime: CompiledSetup,
     info: DeviceInfo,
@@ -173,22 +173,31 @@ impl Editor {
     ) -> Result<PreviewFrame, String> {
         let mut groups = BTreeMap::new();
         for token in &values.fields {
-            let Some((until, key, sequence, value)) = self.fields.get(token) else {
+            // A WebView can expire a reading after sleep, never promote it to ready.
+            let expired = token.strip_prefix("stale:");
+            let Some((until, key, sequence, value)) = self.fields.get(expired.unwrap_or(token))
+            else {
                 continue;
             };
-            let Some(ttl) = until.checked_duration_since(Instant::now()) else {
-                continue;
-            };
+            let ttl = until.saturating_duration_since(Instant::now());
+            let sample =
+                if expired.is_some() || (ttl.is_zero() && matches!(value, FieldSample::Ready(_))) {
+                    FieldSample::Stale
+                } else {
+                    *value
+                };
             let batch = groups
                 .entry((key.provider, key.connection_id.clone()))
                 .or_insert_with(|| FieldBatch {
                     sequence: *sequence,
                     age: Duration::ZERO,
-                    max_age: ttl,
+                    max_age: Duration::MAX,
                     fields: Arc::new(BTreeMap::new()),
                 });
-            Arc::make_mut(&mut batch.fields)
-                .insert(key.field_id.clone(), FieldSample::Ready(*value));
+            if matches!(sample, FieldSample::Ready(_)) {
+                batch.max_age = batch.max_age.min(ttl);
+            }
+            Arc::make_mut(&mut batch.fields).insert(key.field_id.clone(), sample);
         }
         self.frame_with_fields(generation, values, brightness, |provider, id| {
             groups.remove(&(provider, id.to_owned()))
@@ -209,12 +218,24 @@ impl Editor {
         self.fields.clear();
         let now = Instant::now();
         for f in &batch.fields {
-            if let (Some(raw), Some(age), Ok(seq)) =
-                (f.value_milli, f.age_ms, f.sequence.parse::<u64>())
-                && let Ok(value) = Milli::new(raw)
-                && let Some(until) =
-                    now.checked_add(Duration::from_millis(f.max_age_ms.saturating_sub(age)))
-            {
+            let (value, until) = match f.health {
+                Health::Ready => {
+                    let (Some(raw), Some(age)) = (f.value_milli, f.age_ms) else {
+                        continue;
+                    };
+                    let Ok(raw) = Milli::new(raw) else { continue };
+                    let Some(until) =
+                        now.checked_add(Duration::from_millis(f.max_age_ms.saturating_sub(age)))
+                    else {
+                        continue;
+                    };
+                    (FieldSample::Ready(raw), until)
+                }
+                Health::Stale => (FieldSample::Stale, now),
+                Health::Warming => (FieldSample::Warming, now),
+                Health::Unavailable => continue,
+            };
+            if let Ok(seq) = f.sequence.parse::<u64>() {
                 let provider = f.provider.unwrap_or(FieldProvider::Api);
                 let prefix = match provider {
                     FieldProvider::Api => "api",
@@ -255,8 +276,13 @@ impl Editor {
                 Metric::MemoryUsage => memory,
                 Metric::BatteryLevel => level,
                 Metric::BatteryCharging => charging,
-            }
-            .unwrap_or(MetricSample::UNAVAILABLE);
+            };
+            let sample = match values.health.get(&metric) {
+                Some(Health::Warming) => MetricSample::WARMING,
+                Some(Health::Stale) => MetricSample::STALE,
+                Some(Health::Unavailable) => MetricSample::UNAVAILABLE,
+                Some(Health::Ready) | None => sample.unwrap_or(MetricSample::UNAVAILABLE),
+            };
             MetricObservation {
                 sample,
                 ..Default::default()
@@ -406,12 +432,12 @@ pub async fn resume_lighting(
     source_revision: Option<String>,
     command_revision: Option<String>,
 ) -> Result<(), String> {
-    let (reservation, mut expected, version) = {
+    let (reservation, mut expected, doc) = {
         let mut editor = editor.lock().map_err(|_| "Editor unavailable.")?;
         (
             editor.reserve(&generation)?,
             editor.draft.resume_base(&expected)?,
-            editor.draft.doc.schema_version,
+            editor.draft.doc.clone(),
         )
     };
     expected.command_revision = command_revision
@@ -422,7 +448,7 @@ pub async fn resume_lighting(
         .transpose()?;
     operations::background(move || {
         let _reservation = reservation;
-        operations::resume(&operations::dir()?, expected, version)
+        operations::resume(&operations::dir()?, expected, &doc)
     })
     .await
 }
@@ -456,6 +482,8 @@ pub fn edit_draft(
 #[derive(Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Values {
+    #[serde(default)]
+    health: BTreeMap<Metric, Health>,
     #[serde(default)]
     steady_pulses: bool,
     #[serde(default)]
@@ -954,6 +982,7 @@ mod tests {
                 .frame(
                     editor.draft.view().generation,
                     Values {
+                        health: Default::default(),
                         steady_pulses: false,
                         cpu: value(Metric::CpuUsage),
                         memory: value(Metric::MemoryUsage),
@@ -997,6 +1026,7 @@ mod tests {
             (Some(5000), Some(6000), None, [6, 6, 0]),
         ] {
             let values = Values {
+                health: Default::default(),
                 steady_pulses: false,
                 cpu,
                 memory,

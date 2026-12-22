@@ -748,6 +748,7 @@ mod tests {
                         groups: vec!["alerts".into()],
                     },
                     activation: Activation::Always {},
+                    show_when: None,
                     variants: vec![],
                 },
                 registry: crate::session_capabilities::capabilities(),

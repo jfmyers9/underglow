@@ -140,6 +140,7 @@ export function visibleRows(nodes:Node[], search:string, collapsed:Set<number>) 
 }
 
 import type { Draft } from "./draft";
+import { layerInputs } from "./signals.ts";
 
 // Include inactive and unlinked signals in the save review. Only enabled
 // layers need live permissions to resume.
@@ -149,7 +150,7 @@ export function reviewBindings(draft: Draft, list: List) {
     const source=list.sources.find(s=>s.id===id);
     const signals=draft.api_signals.filter(s=>s.key.connection_id===id);
     const layers=signals.flatMap(s=>draft.layers
-      .filter(l=>l.enabled && l.visualization?.signal===s.id)
+      .filter(l=>l.enabled && layerInputs(l).includes(s.id))
       .map(l=>({name:l.name,missing:!source?.field_ids?.includes(s.key.field_id)})));
     const missing=signals.filter(s=>!source?.field_ids?.includes(s.key.field_id)).map(s=>s.name);
     const blocked=layers.filter(l=>l.missing || !source?.enabled).map(l=>l.name);

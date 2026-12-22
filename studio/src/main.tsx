@@ -13,6 +13,8 @@ type Details = {
   live_metrics: string[];
   batch: boolean;
   color_scale: boolean;
+  signal_conditions: boolean;
+  gradient_meter: boolean;
   signal_pulse: boolean;
   threshold_indicator: boolean;
   can_save: boolean;
@@ -182,6 +184,8 @@ function App() {
             liveMetrics: connection.studio?.live_metrics ?? [], batch: !!connection.studio?.batch,
             colorScale: !!connection.studio?.color_scale,
             signalPulse: !!connection.studio?.signal_pulse,
+            signalConditions: !!connection.studio?.signal_conditions,
+            gradientMeter: !!connection.studio?.gradient_meter,
             thresholdIndicator: !!connection.studio?.threshold_indicator,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,
             name: connection.studio?.active_setup?.name,

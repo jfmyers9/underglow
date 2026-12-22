@@ -236,24 +236,21 @@ mod tests {
         let mut other = doc.layers[0].clone();
         other.id = "not-charging".into();
         doc.layers.push(other);
-        let rules = [
-            ("battery-arrows", Comparison::IsOn),
-            ("not-charging", Comparison::IsOff),
-        ]
-        .map(|(id, comparison)| {
-            (
-                id.to_owned(),
-                ConditionGroup {
-                    mode: MatchMode::All,
-                    conditions: vec![Condition {
-                        signal_id: "charging".into(),
-                        comparison,
-                    }],
-                },
-            )
-        })
-        .into();
-        let runtime = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+        for (layer, comparison) in doc
+            .layers
+            .iter_mut()
+            .zip([Comparison::IsOn, Comparison::IsOff])
+        {
+            layer.show_when = Some(ConditionGroup {
+                mode: MatchMode::All,
+                conditions: vec![Condition {
+                    signal_id: "charging".into(),
+                    comparison,
+                }],
+            });
+        }
+        doc.schema_version = doc.minimum_schema_version();
+        let runtime = CompiledSetup::compile(&doc).unwrap();
         assert!(!runtime.requirements().analog_input);
         let sources = SharedSources::default();
         let mut program = SetupProgram::from_runtime(runtime, sources.clone(), 30);

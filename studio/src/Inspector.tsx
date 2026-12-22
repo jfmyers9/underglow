@@ -3,8 +3,8 @@ import { useRef, useState } from "react";
 import { ThresholdEditor } from "./ThresholdEditor";
 import { ScaleEditor } from "./ScaleEditor";
 import { UnitReview } from "./VisualizationPicker";
-import { usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
-import { presets, layerSignal, labels, metrics, range } from "./signals";
+import { needsUnitReview, usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
+import { presets, conditionSummary, layerInputs, labels, metrics, range } from "./signals";
 import { visualizationNames, hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
 
 export function Field({ name, value, commit }: { name: string; value: string; commit: (value: string) => void }) {
@@ -49,9 +49,9 @@ export function SignalFields({ draft, signal, edit, pickMetric, onValidity }: {
 }) {
   const initial = [signal.min_bp / 100, signal.max_bp / 100].map(String);
   const [fields, setFields] = useState(initial);
-  const linked = draft.layers.filter(l => layerSignal(l) === signal.id);
+  const linked = draft.layers.filter(l => layerInputs(l).includes(signal.id));
   const [review,setReview] = useState<Signal["metric"]>();
-  const scales = linked.filter(l=>usesAbsoluteValues(l.visualization));
+  const scales = linked.filter(l=>needsUnitReview(l, signal.id));
   const changesFor = (metric:Signal["metric"])=>metric==="battery.charging"?{metric,min_bp:0,max_bp:10000}:{metric};
   const update = (changes: Partial<Omit<Signal, "id">>) => edit({ kind: "signal", id: signal.id, changes });
   return <>
@@ -152,6 +152,7 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band 
         <button role="switch" aria-label="Enable layer" aria-checked={layer.enabled}
           onClick={() => change({ kind:"enable", enabled: !layer.enabled })}><i/></button>
       </div>
+      {layer.show_when && <p className="shared">{conditionSummary(draft,layer)} · Read only</p>}
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
     {view.kind==="signal-pulse" && <PulseEditor key={view.signal} id={layer.id}
@@ -264,10 +265,10 @@ export function NativeFields({initial,change,commit}:{
 export function EditFieldSignal({signal,draft,edit,change}:{
   signal:ApiSignal|CommandSignal;draft:Draft;edit:(e:Edit)=>void;change?:(valid:boolean)=>void;
 }) {
-  const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
+  const linked=draft.layers.filter(l=>layerInputs(l).includes(signal.id));
   const [pending, review] = useState<FieldSettings>();
   const [reset, resetFields] = useState(0);
-  const scales = linked.filter(l=>usesAbsoluteValues(l.visualization));
+  const scales = linked.filter(l=>needsUnitReview(l, signal.id));
   return <>
     {linked.length>1 && <p className="shared">Changes affect {linked.map(l=>l.name).join(", ")}</p>}
     <NativeFields key={JSON.stringify([signal.id,signal.key,reset])} initial={signal} change={v=>{review(undefined);change?.(!!v);}}

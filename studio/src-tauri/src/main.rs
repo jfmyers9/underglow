@@ -41,6 +41,8 @@ struct Details {
     color_scale: bool,
     threshold_indicator: bool,
     signal_pulse: bool,
+    signal_conditions: bool,
+    gradient_meter: bool,
     can_save: bool,
     can_resume: bool,
     generation: String,
@@ -71,6 +73,7 @@ impl From<Result<Discovery, ControlError>> for Connection {
                         api_activation: info.features.iter().any(|f| f == control::api::ACTIVATION),
                         api_readings: info.features.iter().any(|f| f == control::api::READINGS),
                         command_activation: [
+                            control::command::FEATURE,
                             control::command::ACTIVATION,
                             control::command::READINGS,
                         ]
@@ -89,6 +92,8 @@ impl From<Result<Discovery, ControlError>> for Connection {
                         color_scale: info.supports_color_scale(),
                         threshold_indicator: info.supports_threshold(),
                         signal_pulse: info.supports_signal_pulse(),
+                        signal_conditions: info.supports_signal_conditions(),
+                        gradient_meter: info.features.iter().any(|f| f == "gradient-meter"),
                         can_save: info.features.iter().any(|f| f == "studio-save"),
                         can_resume: info.features.iter().any(|f| f == "studio-resume"),
                         live_metrics: info.live_metrics(),

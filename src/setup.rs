@@ -29,7 +29,8 @@ pub const COMMAND_SCHEMA_VERSION: u32 = 5;
 pub const COLOR_SCALE_SCHEMA_VERSION: u32 = 6;
 pub const THRESHOLD_SCHEMA_VERSION: u32 = 7;
 pub const SIGNAL_PULSE_SCHEMA_VERSION: u32 = 8;
-pub const SUPPORTED_VERSIONS: [u32; 8] = [
+pub const SIGNAL_CONDITIONS_SCHEMA_VERSION: u32 = 9;
+pub const SUPPORTED_VERSIONS: [u32; 9] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
@@ -38,6 +39,7 @@ pub const SUPPORTED_VERSIONS: [u32; 8] = [
     COLOR_SCALE_SCHEMA_VERSION,
     THRESHOLD_SCHEMA_VERSION,
     SIGNAL_PULSE_SCHEMA_VERSION,
+    SIGNAL_CONDITIONS_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -289,9 +291,26 @@ pub struct Layer {
     pub target: Target,
     #[serde(default)]
     pub activation: Activation,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::signal_condition::present"
+    )]
+    pub show_when: Option<crate::signal_condition::ConditionGroup>,
     /// Mutually exclusive appearances sharing this logical layer's target.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variants: Vec<BehaviorVariant>,
+}
+
+impl Layer {
+    /// Includes disabled references. Callers deciding live demand filter by enabled first.
+    pub fn signal_ids(&self) -> impl Iterator<Item = &str> {
+        self.renderer.signal_id().into_iter().chain(
+            self.show_when
+                .iter()
+                .flat_map(|group| group.conditions.iter().map(|row| row.signal_id.as_str())),
+        )
+    }
 }
 
 /// Transients outrank persistent variants; within either class the last active
@@ -540,7 +559,7 @@ impl SetupDocument {
     pub fn requires_signal(&self, id: &str) -> bool {
         self.layers
             .iter()
-            .any(|layer| layer.enabled && layer.renderer.signal_id() == Some(id))
+            .any(|layer| layer.enabled && layer.signal_ids().any(|input| input == id))
     }
 
     pub fn required_fields(&self, provider: FieldProvider) -> impl Iterator<Item = &FieldSignal> {
@@ -550,6 +569,9 @@ impl SetupDocument {
 
     /// Include unused definitions. Older readers deserialize the entire document.
     pub fn minimum_schema_version(&self) -> u32 {
+        if self.layers.iter().any(|layer| layer.show_when.is_some()) {
+            return SIGNAL_CONDITIONS_SCHEMA_VERSION;
+        }
         if self
             .layers
             .iter()
@@ -596,7 +618,7 @@ impl SetupDocument {
     pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6, 7 or 8",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6, 7, 8 or 9",
                 self.schema_version
             ));
         }
@@ -676,6 +698,14 @@ impl SetupDocument {
                 layer.transition.validate()?;
                 layer.renderer.validate()?;
                 layer.activation.validate()?;
+                if let Some(group) = &layer.show_when {
+                    if layer.renderer.signal_id().is_none() {
+                        return Err("show_when requires a signal renderer".into());
+                    }
+                    group
+                        .validate(self, fields)
+                        .map_err(|e| format!("show_when: {e}"))?;
+                }
                 if let Some(signal_id) = layer.renderer.signal_id() {
                     let kind = match layer.renderer {
                         Renderer::SignalPulse { .. } => "signal-pulse",

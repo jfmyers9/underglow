@@ -9,7 +9,7 @@ import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
 import { type ApiSignal, type CommandSignal } from "./draft";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { layerSignal, fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { layerInputs, fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
@@ -59,7 +59,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const overrides = Object.keys(draft?.overrides ?? {});
   const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
     samples, brightness,
-    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings),steady);
+    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings,true),steady);
   const reading = frame?.meters[selected];
   const result = frame?.visualizations[selected];
   const breath = result?.kind==="signal-pulse" ? result : undefined;
@@ -86,24 +86,24 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const offline=draft.api_signals.find(s=>s.offline);
   const idle = idleBatteryLayers(draft, samples);
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
-    ". Idle until available · " + idle.map(l => l.name).join(", ") : "";
-  const idleApi=draft.layers.flatMap(l=>{
-    const s=draft.api_signals.find(s=>layerSignal(l)===s.id);
+    ". Affected layers · " + idle.map(l => l.name).join(", ") : "";
+  const idleApi=draft.layers.flatMap(l=>layerInputs(l).flatMap(id=>{
+    const s=draft.api_signals.find(s=>id===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
     const reading=readings.find(r=>r.provider!=="command" && r.key.connection_id===s.key.connection_id && r.key.field_id===s.key.field_id);
     return reading && reading.health!=="warming" && reading.health!=="ready"?
       [{id:s.id,label:l.name+" · "+apiSample(s).status}]:[];
-  });
-  const idleCommands=draft.layers.flatMap(l=>{
-    const s=draft.command_signals.find(s=>layerSignal(l)===s.id);
+  }));
+  const idleCommands=draft.layers.flatMap(l=>layerInputs(l).flatMap(id=>{
+    const s=draft.command_signals.find(s=>id===s.id);
     if(!s || !l.enabled || override(draft,s.id)!==undefined)return [];
     const field=commandFields.find(f=>f.key.connection_id===s.key.connection_id && f.key.field_id===s.key.field_id);
     if(field?.health==="unavailable" || field?.health==="stale" || !output?.commandActivation)
-      return [{id:s.id,layer:l.name,key:l.id,status:commandSample(s).status}];
+      return [{id:s.id,layer:l.name,key:l.id+":"+s.id,status:commandSample(s).status}];
     if(field && !field.hardware && output.state==="active" && draft.selected && !draft.dirty)
-      return [{id:s.id,layer:l.name,key:l.id,status:"Keyboard layer off · Pause and resume after approval"}];
+      return [{id:s.id,layer:l.name,key:l.id+":"+s.id,status:"Keyboard layer off · Pause and resume after approval"}];
     return [];
-  });
+  }));
   const changed = !!(draft.origin && active && !sameOrigin(draft.origin, active));
   const issue = error || (failed ? "Could not render this frame." : "");
   return <div className="editor">
@@ -200,7 +200,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {idleCommands.map(c=><p className="context" key={c.key} role="status">
           {c.layer} · {c.status} <button className="link" onClick={()=>sources(c.id)}>Review signal</button>
         </p>)}
-        {!!idleApi.length && <p className="context" role="status">Idle API layers · {idleApi.map(s=>s.label).join(" / ")} <button className="link"
+        {!!idleApi.length && <p className="context" role="status">API inputs · {idleApi.map(s=>s.label).join(" / ")} <button className="link"
           onClick={()=>sources(idleApi.find(s=>s.id===field?.id)?.id??idleApi[0].id)}>Review in Sources</button></p>}
         {warning && <p className="context" role="status">{warning}</p>}
         {draft.layers.some(l => !l.visualization) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}

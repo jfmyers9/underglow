@@ -168,6 +168,20 @@ works with numeric API and system signals.
 The [battery example](../examples/battery-pulse.json) contains just this
 layer. You can also link a pulse to another numeric signal.
 
+## Open a setup with visibility conditions
+
+Studio shows saved [v9 conditions](../docs/setup-format.md#conditional-layers-in-v9)
+as read-only in the inspector. The [Battery status example](../examples/battery-context.json)
+pulses green while charging. With charging off it shows red below 15%,
+amber from 15% to below 30%, and the underlying color at higher levels.
+Missing readings leave the background visible. Existing v8 pulses keep
+breathing continuously unless you choose a different setup.
+
+Review all inputs before resuming. A hidden layer can still need API
+updates or an approved command. Saving a conditional copy upgrades the
+library and creates a [rollback snapshot](../docs/setup-format.md#studio-storage-and-rollback)
+when crossing into v9. The no-code rule editor is planned for Phase 11.3.
+
 ## Make a CPU and RAM dashboard
 
 Open **New setup → Blank setup** and edit its name in the toolbar. The

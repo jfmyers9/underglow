@@ -17,10 +17,10 @@ use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
 use crate::setup::{Activation, Layer, Renderer, SetupDocument, Target};
-use crate::signal_condition::{CompiledGroup, ConditionGroup, Evaluation, Verdict};
+use crate::signal_condition::{CompiledGroup, Evaluation, Verdict};
 use crate::signal_pulse::Breath;
 use crate::transitions::{FrameTransition, TransitionInspection};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -96,6 +96,10 @@ pub struct AppearanceCondition<'a> {
 /// signal precision. Resolved RGB precedes brightness and compositing.
 #[derive(Debug, serde::Serialize)]
 pub struct VisualizationReading {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_when: Option<crate::signal_condition::ConditionReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activation_active: Option<bool>,
     pub signal_id: String,
     pub health: crate::meter::Health,
     pub active: bool,
@@ -222,41 +226,15 @@ impl CompiledSetup {
         document: &SetupDocument,
         fields: &[FieldSignal],
     ) -> Result<Self, String> {
-        Self::compile_with_conditions(document, fields, &BTreeMap::new())
-    }
-
-    /// In-memory rules keyed by layer ID. No persisted schema or source
-    /// permissions are implied. Field inputs come only from supplied caches.
-    pub fn compile_with_conditions(
-        document: &SetupDocument,
-        fields: &[FieldSignal],
-        rules: &BTreeMap<String, ConditionGroup>,
-    ) -> Result<Self, String> {
         document.validate_with_fields(fields)?;
-        for (id, group) in rules {
-            let layer = document
-                .layers
-                .iter()
-                .find(|l| l.id == *id)
-                .ok_or_else(|| format!("condition references unknown layer {id:?}"))?;
-            if layer.renderer.signal_id().is_none() {
-                return Err(format!(
-                    "layer {id:?} requires a signal renderer for conditions"
-                ));
-            }
-            group
-                .validate(document, fields)
-                .map_err(|e| format!("layer {id:?}: {e}"))?;
-        }
-        // Bindings are shared. A disabled consumer can precede an enabled
-        // layer, and a closed gate must keep sampling to reopen.
-        let mut required = BTreeSet::new();
-        for layer in document.layers.iter().filter(|l| l.enabled) {
-            required.extend(layer.renderer.signal_id());
-            if let Some(group) = rules.get(&layer.id) {
-                required.extend(group.conditions.iter().map(|c| c.signal_id.as_str()));
-            }
-        }
+        // Resolve demand before binding shared slots, even when the first
+        // consumer is disabled or the conditions initially hide the layer.
+        let required: BTreeSet<_> = document
+            .layers
+            .iter()
+            .filter(|layer| layer.enabled)
+            .flat_map(Layer::signal_ids)
+            .collect();
         let mut readings = Readings::default();
         let mut requirements = Requirements::default();
         let mut analog_count = 0;
@@ -278,7 +256,7 @@ impl CompiledSetup {
                 )
             };
             let signal = definition.renderer.signal_id().map(&mut bind);
-            let show_when = rules.get(&definition.id).map(|group| group.bind(bind));
+            let show_when = definition.show_when.as_ref().map(|group| group.bind(bind));
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -482,6 +460,18 @@ impl CompiledSetup {
                 Some((
                     layer.definition.id.clone(),
                     VisualizationReading {
+                        show_when: layer
+                            .show_when
+                            .as_ref()
+                            .filter(|_| layer.definition.enabled)
+                            .map(|group| group.report(&self.readings)),
+                        activation_active: layer.show_when.as_ref().map(|_| {
+                            activation_active(
+                                &layer.definition.id,
+                                &layer.definition.activation,
+                                &self.conditions,
+                            )
+                        }),
                         signal_id: reading.signal_id.into(),
                         health: sample.health(),
                         active,
@@ -1400,6 +1390,7 @@ mod tests {
             enabled: true,
             brightness: 255,
             activation: Activation::Always {},
+            show_when: None,
             variants: Vec::new(),
             renderer,
             target,

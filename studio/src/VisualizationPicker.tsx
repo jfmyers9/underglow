@@ -14,6 +14,7 @@ export function UnitReview({from,to,layers,choose,cancel,disabled}:{
   return <div className="shared unit-review">
     <p>Change {from || "unitless"} to {to || "unitless"} on {layers.map(l=>l.name).join(", ")}?
       Values won’t be converted. Reset uses the new range for color stops and thresholds.</p>
+    {layers.some(l=>l.show_when) && <p>Condition values stay unchanged with either choice.</p>}
     <button disabled={disabled} onClick={()=>choose("keep")}>Keep values</button>
     <button disabled={disabled} onClick={()=>choose("reset")}>Reset to range</button>
     {cancel && <button className="link" onClick={cancel}>Cancel</button>}

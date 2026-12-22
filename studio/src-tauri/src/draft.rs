@@ -358,6 +358,8 @@ pub struct View {
 
 #[derive(Serialize)]
 struct LayerView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show_when: Option<underglow::signal_condition::ConditionGroup>,
     id: String,
     name: String,
     enabled: bool,
@@ -820,7 +822,7 @@ impl Draft {
                 if doc
                     .layers
                     .iter()
-                    .any(|l| l.renderer.signal_id() == Some(id.as_str()))
+                    .any(|l| l.signal_ids().any(|input| input == id))
                 {
                     return Err("Remove or reassign layers using this signal first.".into());
                 }

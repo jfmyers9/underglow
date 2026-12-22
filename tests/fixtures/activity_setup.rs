@@ -17,6 +17,7 @@ pub fn pi_status_layer(id: String, target: Target, instance: Option<String>) -> 
             instance: instance.clone(),
             state: None,
         },
+        show_when: None,
         variants: vec![
             BehaviorVariant {
                 id: "working".into(),

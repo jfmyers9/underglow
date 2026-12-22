@@ -437,6 +437,10 @@ fn backup_before_upgrade(dir: &Path, candidate: &Saved) -> ProgramResult {
             underglow::setup::SIGNAL_PULSE_SCHEMA_VERSION,
             "before-signal-pulses",
         ),
+        (
+            underglow::setup::SIGNAL_CONDITIONS_SCHEMA_VERSION,
+            "before-signal-conditions",
+        ),
     ] {
         if current < version && version <= required {
             publish_backup(dir, name, &bytes)?;
@@ -797,6 +801,7 @@ impl Runtime {
             control::COLOR_SCALE_FEATURE.into(),
             control::THRESHOLD_FEATURE.into(),
             control::SIGNAL_PULSE_FEATURE.into(),
+            control::SIGNAL_CONDITIONS_FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),

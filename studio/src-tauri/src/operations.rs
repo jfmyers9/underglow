@@ -82,13 +82,77 @@ fn check_visualization_support(info: &control::StudioInfo, version: u32) -> Resu
     Ok(())
 }
 
-pub fn resume(dir: &Path, expected: control::StudioBase, version: u32) -> Result<(), String> {
-    if version >= underglow::setup::COLOR_SCALE_SCHEMA_VERSION {
+// The schema is a minimum reader version, not a list of renderer capabilities.
+// A v9 document may combine any subset of the four Studio renderers.
+fn check_setup_support(info: &control::StudioInfo, doc: &SetupDocument) -> Result<(), String> {
+    use underglow::{
+        meter::FieldProvider,
+        setup::{self, Renderer},
+    };
+    let has = |feature: &str| info.features.iter().any(|f| f == feature);
+    let conditional = doc.schema_version == setup::SIGNAL_CONDITIONS_SCHEMA_VERSION;
+    if conditional && !info.supports_signal_conditions() {
+        return Err("Update the engine to use layer conditions. Lighting is unchanged.".into());
+    }
+    for layer in &doc.layers {
+        match layer.renderer {
+            Renderer::ColorScale { .. } => {
+                check_visualization_support(info, setup::COLOR_SCALE_SCHEMA_VERSION)?
+            }
+            Renderer::ThresholdIndicator { .. } => {
+                check_visualization_support(info, setup::THRESHOLD_SCHEMA_VERSION)?
+            }
+            Renderer::SignalPulse { .. } => {
+                check_visualization_support(info, setup::SIGNAL_PULSE_SCHEMA_VERSION)?
+            }
+            Renderer::GradientMeter { .. } if conditional && !has("gradient-meter") => {
+                return Err(
+                    "Update the engine to use gradient meters. Lighting is unchanged.".into(),
+                );
+            }
+            _ => (),
+        }
+    }
+    if !info.setup_versions.contains(&doc.schema_version)
+        || (doc.has_fields(FieldProvider::Api)
+            && (!has(control::api::ACTIVATION)
+                || (conditional && (!has(control::api::FEATURE) || !has(control::api::READINGS)))))
+        || (conditional
+            && doc.has_fields(FieldProvider::Command)
+            && ![
+                control::command::FEATURE,
+                control::command::BUILDER,
+                control::command::ACTIVATION,
+                control::command::READINGS,
+            ]
+            .into_iter()
+            .all(has))
+    {
+        return Err(format!(
+            "Update the engine to use setup v{} and its sources. Lighting is unchanged.",
+            doc.schema_version
+        ));
+    }
+    let supported = info.live_metrics();
+    if doc.signals.iter().any(|s| !supported.contains(&s.metric)) {
+        return Err(
+            "This engine cannot sample every signal in the setup. Lighting is unchanged.".into(),
+        );
+    }
+    Ok(())
+}
+
+pub fn resume(
+    dir: &Path,
+    expected: control::StudioBase,
+    doc: &SetupDocument,
+) -> Result<(), String> {
+    if doc.schema_version >= underglow::setup::COLOR_SCALE_SCHEMA_VERSION {
         let info = control::discover(dir)
             .ok()
             .and_then(|reply| reply.studio)
             .ok_or("Cannot verify visualization support. Lighting is unchanged.")?;
-        check_visualization_support(&info, version)?;
+        check_setup_support(&info, doc)?;
         if !info
             .features
             .iter()
@@ -109,6 +173,7 @@ pub fn save(
     source_revision: Option<String>,
     command_revision: Option<String>,
 ) -> Result<(Origin, SetupDocument), String> {
+    doc.validate()?;
     let mut base = expected.guard()?;
     if doc.has_fields(underglow::meter::FieldProvider::Api) {
         base.source_revision = Some(
@@ -124,11 +189,8 @@ pub fn save(
         .ok()
         .and_then(|reply| reply.studio)
         .ok_or("Cannot verify engine compatibility. Your draft is unchanged.")?;
-    check_visualization_support(&info, doc.schema_version)?;
-    if (doc.has_fields(underglow::meter::FieldProvider::Api)
-        && !info.features.iter().any(|f| f == control::api::ACTIVATION))
-        || !info.setup_versions.contains(&doc.schema_version)
-        || !info.features.iter().any(|f| f == "studio-save")
+    check_setup_support(&info, &doc)?;
+    if !info.features.iter().any(|f| f == "studio-save")
         || (pause && !info.features.iter().any(|f| f == "studio-pause"))
     {
         return Err(format!(
@@ -147,12 +209,6 @@ pub fn save(
             );
         }
         base.command_revision = Some(reviewed);
-    }
-    let supported = info.live_metrics();
-    if doc.signals.iter().any(|s| !supported.contains(&s.metric)) {
-        return Err(
-            "This engine cannot sample every signal in the setup. Lighting is unchanged.".into(),
-        );
     }
     if Origin::from_info(info)? != expected {
         return Err(CONFLICT.into());
@@ -386,8 +442,73 @@ mod tests {
             )
             .unwrap_err();
             assert!(err.contains("color scales"), "{err}");
-            let err = resume(&dir, origin().guard().unwrap(), 6).unwrap_err();
+            let err = resume(&dir, origin().guard().unwrap(), &doc).unwrap_err();
             assert!(err.contains("color scales"), "{err}");
+        }
+        server.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn v9_checks_each_renderer_before_pause_and_resume() {
+        let dir = std::env::temp_dir().join(format!("ug-v9-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let doc: SetupDocument =
+            serde_json::from_str(include_str!("../../../examples/battery-context.json")).unwrap();
+        let server = std::thread::spawn(move || {
+            for missing in [
+                control::SIGNAL_CONDITIONS_FEATURE,
+                control::SIGNAL_PULSE_FEATURE,
+                control::COLOR_SCALE_FEATURE,
+                "v9",
+            ] {
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = String::new();
+                    BufReader::new(&stream).read_line(&mut request).unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(&request).unwrap()["action"],
+                        "studio-info"
+                    );
+                    let mut features = vec![
+                        "studio-save",
+                        "studio-pause",
+                        "studio-resume",
+                        control::SAMPLES_FEATURE,
+                        control::SIGNAL_CONDITIONS_FEATURE,
+                        control::SIGNAL_PULSE_FEATURE,
+                        control::COLOR_SCALE_FEATURE,
+                    ];
+                    features.retain(|feature| *feature != missing);
+                    let versions: Vec<_> = (1..=if missing == "v9" { 8 } else { 9 }).collect();
+                    let reply = json!({"ok":true,"status":{"schema_version":1,"mode":"setup","state":"active","brightness":255},
+                        "studio":{"generation":"test","setup_versions":versions,"features":features,
+                        "supported_metrics":["battery.level","battery.charging"],
+                        "active_setup":{"id":"cpu-meter","name":"CPU meter","revision":3},"library_revision":8}});
+                    writeln!(stream, "{reply}").unwrap();
+                }
+            }
+        });
+        for reason in [
+            "layer conditions",
+            "signal pulses",
+            "color scales",
+            "layer conditions",
+        ] {
+            let err = save(
+                &dir,
+                origin(),
+                SaveMode::Create,
+                doc.clone(),
+                true,
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(err.contains(reason), "{err}");
+            let err = resume(&dir, origin().guard().unwrap(), &doc).unwrap_err();
+            assert!(err.contains(reason), "{err}");
         }
         server.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();

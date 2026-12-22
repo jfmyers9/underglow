@@ -4,6 +4,11 @@ export function usesAbsoluteValues(view:Layer["visualization"]) {
   return view?.kind==="color-scale" || view?.kind==="threshold-indicator";
 }
 
+export function needsUnitReview(layer:Layer, id:string) {
+  return (layer.visualization?.signal===id && usesAbsoluteValues(layer.visualization))
+    || layer.show_when?.conditions.some(row=>row.signal_id===id);
+}
+
 export function parseHex(text: string): RGB | undefined {
   const value = text.trim().replace(/^#/, "");
   if (/^[a-f0-9]{6}$/i.test(value)) {

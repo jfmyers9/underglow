@@ -13,12 +13,13 @@ the keyboard, understand why the arrows are visible or idle, and run the
 saved setup with Studio closed. The installed v8 setup keeps its continuous
 green pulse until the user explicitly chooses the new behavior.
 
-- [Proposed v9 setup](phase-11/battery-context.proposed.json) contains only the two battery signals and three arrow layers.
+- [Battery status v9 setup](../examples/battery-context.json) contains only the two battery signals and three arrow layers.
 - [Reference cases](phase-11/battery-cases.json) define the expected layer and period for 18 inputs.
 - [Implementation sequence](#implementation-sequence) starts with a pure Rust evaluator.
 
-The JSON files are design fixtures. The current v8 engine cannot load the
-proposed setup. The [current setup contract](setup-format.md) stays in effect.
+Phase 11.2 implements the [v9 setup contract](setup-format.md#conditional-layers-in-v9).
+The example loads directly in the current engine. Studio shows the rules
+read-only until the editor work in 11.3 and 11.4.
 
 ## Battery behavior
 
@@ -140,7 +141,7 @@ Visible · Not charging · Battery level 22%
 
 ### Persisted form
 
-Propose an optional `show_when` field on [`Layer`](../src/setup.rs).
+Use an optional `show_when` field on [`Layer`](../src/setup.rs).
 It gates the four Studio signal renderers. Keep `activation` for the
 existing external state, event and transition rules. If both are present,
 both must permit output. The inspector shows any external activation as
@@ -336,9 +337,8 @@ deliver changes that reopen its gate.
 
 ## Implementation sequence
 
-Each step ends with a reviewable change and passing tests. Keep the
-proposal fixtures under `docs/` until the engine accepts them. Introduce
-the full storage grammar together so 11.4 only expands the editor.
+Each step ends with a reviewable change and passing tests. The storage
+grammar covers the complete rule model before the editor exposes it.
 
 | Phase | Deliverable | Exit check |
 |---|---|---|
@@ -349,21 +349,25 @@ the full storage grammar together so 11.4 only expands the editor.
 | **11.5** | Atomic simulation presets, row diagnostics and explanation of hidden layers. | Switch 10% from charging off to on without an intermediate frame. Missing data is distinct from zero. Return to Live without altering hardware. |
 | **11.6** | Packaged macOS and Linux testing, rollback, performance, usability and authorized 80HE trial. | Record results and remaining gaps by platform. Verify the original setup can be reopened unchanged. |
 
-### Phase 11.1 · Rust evaluator implemented
+### Phases 11.1 and 11.2 · Implemented
 
-Pass a map of layer IDs to typed [condition groups](../src/signal_condition.rs)
-to [`CompiledSetup::compile_with_conditions`](../src/layer_runtime.rs).
-The compiler validates every rule and collects the inputs required by
-enabled layers before [binding slots](../src/meter/readings.rs).
-A layer can therefore keep receiving charging updates while hidden.
-Live snapshots and private preview overrides both refresh the cached
-results. `signal_condition(layer_id)` returns the group and individual row
-verdicts without advancing the animation clock.
+The [Rust evaluator](../src/signal_condition.rs) now compiles groups
+directly from [validated layers](../src/setup.rs). The [runtime](../src/layer_runtime.rs)
+collects enabled dependencies before [binding slots](../src/meter/readings.rs).
+Live snapshots and private preview overrides refresh the cached results.
+Inspection reads each verdict without advancing the animation clock.
 
-This entry point is in memory only. The existing setup reader still
-rejects the proposed v9 fixture. Only the integration test translates
-that fixture into Rust rules. Phase 11.2 will move those rules into
-validated layers and include their inputs in source review and authorization.
+The engine uses the same dependencies for API authorization, command
+grants and live rendering. Control and desktop previews report row health
+and raw values separately from renderer health. Studio checks each
+renderer and source capability before asking to pause. Existing rules
+survive edits and are visible in the inspector and save review.
+
+The [IPC tests](../tests/setup_edits_cli.rs) cover crossed version
+boundaries, an inactive upgrade, backup failure, restart, rollback and
+unapproved condition-only sources. On macOS, the previous v8 binary
+from `3624f9c` reopened the restored state paused with the original
+setup after an isolated mixed v8/v9 library upgrade.
 
 Run these checks from the repository root. They use a synthetic keyboard.
 The last check reads the host battery through the live adapter and also
@@ -372,6 +376,8 @@ works on machines without a battery.
 ```sh
 cargo test --locked --lib signal_condition::tests
 cargo test --locked --test signal_conditions
+cargo test --locked --test setup_edits_cli -- studio_v9
+cargo test --locked --manifest-path studio/src-tauri/Cargo.toml
 cargo test --locked --bin underglow signal_condition_live -- --nocapture
 ```
 

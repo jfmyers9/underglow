@@ -613,3 +613,130 @@ fn pulse_uses_live_then_simulated_battery_with_preview_only_steady_output() {
     assert_eq!(added["signals"].as_array().unwrap().len(), 1);
     assert_eq!(added["layers"][0]["target"]["kind"], "whole");
 }
+
+#[test]
+fn conditional_layers_preserve_rules_at_the_desktop_boundary() {
+    let doc: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/battery-context.json")).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.doc = doc.clone();
+    editor.install(compile(&doc, &editor.info).unwrap());
+    let view = json!(editor.draft.view());
+    assert_eq!(
+        view["layers"][0]["show_when"],
+        json!(doc.layers[2].show_when)
+    );
+    let render = |editor: &mut Editor, values: Value| {
+        json!(
+            editor
+                .frame(
+                    editor.draft.view().generation,
+                    serde_json::from_value(values).unwrap(),
+                    255
+                )
+                .unwrap()
+        )
+    };
+    for health in ["stale", "warming", "unavailable"] {
+        let snapshot = render(
+            &mut editor,
+            json!({"level":2200,"health":{"battery.charging":health}}),
+        );
+        let row = &snapshot["visualizations"]["battery-charging"]["show_when"]["rows"][0];
+        assert_eq!(row["health"], health);
+        assert_eq!(row["value_milli"], Value::Null);
+        assert_eq!(row["result"], "unknown");
+        assert_eq!(snapshot["visualizations"]["battery-low"]["active"], false);
+    }
+    let live = json!({"level":2200,"charging":0});
+    let snapshot = render(&mut editor, live.clone());
+    assert_eq!(snapshot["visualizations"]["battery-low"]["active"], true);
+    assert_eq!(
+        snapshot["visualizations"]["battery-charging"]["show_when"]["result"],
+        "fail"
+    );
+    edit(
+        &mut editor,
+        json!({"kind":"simulate","id":"charging","value_bp":10000}),
+    )
+    .unwrap();
+    let snapshot = render(&mut editor, live);
+    assert_eq!(
+        snapshot["visualizations"]["battery-charging"]["active"],
+        true
+    );
+    assert_eq!(snapshot["visualizations"]["battery-low"]["active"], false);
+    assert_eq!(editor.draft.doc, doc);
+    for layer in &doc.layers {
+        edit(
+            &mut editor,
+            json!({"kind":"layer","id":layer.id,"change":{"kind":"enable","enabled":false}}),
+        )
+        .unwrap();
+    }
+    assert!(edit(&mut editor, json!({"kind":"delete-signal","id":"charging"})).is_err());
+    assert_eq!(
+        editor.draft.doc.layers[0].show_when,
+        doc.layers[0].show_when
+    );
+    assert_eq!(editor.draft.doc.schema_version, 9);
+    let disabled = frame(&mut editor, 255);
+    assert!(
+        disabled["visualizations"]["battery-low"]
+            .get("show_when")
+            .is_none()
+    );
+}
+
+#[test]
+fn condition_only_field_retains_cache_health_and_requires_unit_review() {
+    let mut doc: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/cpu-meter.json")).unwrap();
+    let weather: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/temperature-wash.json")).unwrap();
+    doc.field_signals = weather.field_signals;
+    doc.layers[0].show_when = Some(
+        serde_json::from_value(json!({"match":"any","conditions":[
+            {"signal_id":"temperature","op":"lt","value_milli":-1000}
+        ]}))
+        .unwrap(),
+    );
+    doc.schema_version = doc.minimum_schema_version();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.doc = doc.clone();
+    editor.install(compile(&doc, &editor.info).unwrap());
+    let token = "api:engine:local-weather-id:local-temperature-id:2:1";
+    for (health, value) in [("warming", None), ("ready", Some(-2000)), ("stale", None)] {
+        let batch = serde_json::from_value(json!({"generation":"engine","samples":{},"fields":[{
+            "key":{"connection_id":"local-weather-id","field_id":"local-temperature-id"},
+            "revision":"2","sequence":"1","age_ms":1,"max_age_ms":60000,
+            "health":health,"value_milli":value,"reason":null
+        }]}))
+        .unwrap();
+        editor.cache(&batch);
+        let snapshot = json!(
+            editor
+                .frame(
+                    editor.draft.view().generation,
+                    Values {
+                        cpu: Some(5000),
+                        fields: vec![token.to_owned()],
+                        ..Default::default()
+                    },
+                    255
+                )
+                .unwrap()
+        );
+        let meter = &snapshot["visualizations"]["meter"];
+        assert_eq!(meter["show_when"]["rows"][0]["health"], health);
+        assert_eq!(meter["active"], health == "ready");
+    }
+    let mut update = json!({"kind":"update-field","id":"temperature",
+        "settings":{"name":"Temperature","unit":"°F","min_milli":-10000,"max_milli":35000}});
+    assert!(edit(&mut editor, update.clone()).is_err());
+    assert_eq!(editor.draft.doc, doc);
+    update["policy"] = json!("keep");
+    edit(&mut editor, update).unwrap();
+    assert_eq!(editor.draft.doc.layers, doc.layers);
+    assert_eq!(editor.draft.doc.field_signals[0].unit, "°F");
+}

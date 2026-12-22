@@ -243,6 +243,10 @@ pub fn show_advanced(ui: &mut Ui, layer: &mut Layer) {
             ui.selectable_value(&mut layer.blend, BlendMode::Multiply, "Multiply");
         });
     ui.small("Opacity and blend apply to every appearance in this logical layer. Zero opacity is transparent; black is a color, not transparency.");
+    if let Some(group) = &layer.show_when {
+        ui.label("Visibility conditions · read only");
+        ui.monospace(serde_json::to_string_pretty(group).expect("validated condition group"));
+    }
     if layer.renderer.signal_id().is_some() {
         return;
     }
@@ -516,6 +520,7 @@ mod tests {
             blend: Default::default(),
             id: id.into(),
             name: "Same display name".into(),
+            show_when: None,
             variants: Vec::new(),
             enabled: false,
             brightness: 73,

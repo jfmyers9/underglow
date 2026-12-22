@@ -30,10 +30,21 @@ export type Visualization =
   | { kind: "gradient-meter"; signal: string; colors: Stops }
   | { kind: "color-scale"; signal: string; stops: ColorStop[] };
 export type StopPolicy = "keep" | "reset";
-export type Layer = { opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
+export type ConditionGroup = {
+  match: "all" | "any";
+  conditions: ({signal_id:string} & (
+    | {op:"is-on" | "is-off"}
+    | {op:"lt" | "lte" | "gt" | "gte" | "eq" | "ne"; value_milli:number}
+  ))[];
+};
+type Verdict = "pass" | "fail" | "unknown";
+type Health = "ready" | "warming" | "stale" | "unavailable";
+export type Layer = { show_when?:ConditionGroup; opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
   visualization: Visualization | null; target: Target | null };
 export type VisualizationReading = {
-  signal_id: string; active: boolean; health: "ready" | "warming" | "stale" | "unavailable";
+  signal_id: string; active: boolean; health: Health;
+  activation_active?: boolean;
+  show_when?: {result: Verdict; rows: {index:number; signal_id:string; result:Verdict; health:Health; value_milli:number|null}[]};
   value_bp: number | null; value_milli: number | null; unit: string | null;
 } & (
   | { kind: "gradient-meter"; normalized_bp: number | null; lit_count: number }
@@ -245,7 +256,7 @@ type Frame = {
   visualizations: Record<string, VisualizationReading>;
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };
-type Values = { steady_pulses:boolean; fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
+type Values = { health: Record<string,Health>; steady_pulses:boolean; fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
 type Request = { generation: string; values: Values; brightness: number; source: string; animated: boolean };
 
 function receiveFrame({ generation, brightness, values }: Request) {
@@ -263,7 +274,9 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   const memory = samples["memory.usage"]?.value_bp ?? null;
   const level = samples["battery.level"]?.value_bp ?? null;
   const charging = samples["battery.charging"]?.value_bp ?? null;
-  const source = identity + JSON.stringify([fields, steadyPulses]) + [cpu, memory, level, charging].map(v => v !== null).join(",");
+  const health = Object.fromEntries(Object.entries(samples).map(([metric,s]) =>
+    [metric, s?.health === "disconnected" ? "unavailable" : s?.health ?? "unavailable"])) as Record<string,Health>;
+  const source = identity + JSON.stringify([fields, steadyPulses, health]) + [cpu, memory, level, charging].map(v => v !== null).join(",");
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const nextFrame = useRef(0);
@@ -273,7 +286,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, values: {steady_pulses:steadyPulses, cpu, memory, level, charging, fields}, brightness, source };
+    const request = { generation, animated, values: {health, steady_pulses:steadyPulses, cpu, memory, level, charging, fields}, brightness, source };
 
     async function render() {
       const input = latest.current;

@@ -17,6 +17,29 @@ export function layerSignal(layer: Layer) {
   return layer.visualization?.signal;
 }
 
+// Renderer identity stays independent of the (possibly repeated) visibility inputs.
+export function layerInputs(layer:Layer):string[] {
+  const inputs = new Set<string>();
+  if (layer.visualization) inputs.add(layer.visualization.signal);
+  for (const row of layer.show_when?.conditions ?? []) inputs.add(row.signal_id);
+  return [...inputs];
+}
+
+export function conditionSummary(draft:Draft, layer:Layer) {
+  const group=layer.show_when;
+  if(!group) return "";
+  const symbols={lt:"<",lte:"≤",gt:">",gte:"≥",eq:"=",ne:"≠"};
+  const rows=group.conditions.map(row=>{
+    const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===row.signal_id);
+    if(!signal) return row.signal_id;
+    const unit="unit" in signal?signal.unit:"%";
+    const comparison="value_milli" in row ? symbols[row.op]+" "+nativeValue(row.value_milli, unit)
+      : row.op==="is-on"?"is on":"is off";
+    return signal.name+" "+comparison;
+  });
+  return "Show when "+rows.join(group.match==="all"?" and ":" or ");
+}
+
 export function override(draft: Draft, id: string) {
   return Object.hasOwn(draft.overrides, id) ? draft.overrides[id] : undefined;
 }
@@ -26,7 +49,7 @@ export function needsReading(draft: Draft | undefined, metric: LiveMetric, selec
     if (override(draft, s.id) !== undefined) return false;
     // The selected battery monitor displays both fields from one observation.
     if (selected === s.id && s.metric.startsWith("battery.") && metric.startsWith("battery.")) return true;
-    return s.metric === metric && (selected === s.id || draft.layers.some(l => l.enabled && layerSignal(l) === s.id));
+    return s.metric === metric && (selected === s.id || draft.layers.some(l => l.enabled && layerInputs(l).includes(s.id)));
   });
 }
 
@@ -70,11 +93,13 @@ export type SourceReading = ReturnType<typeof reading>;
 export function idleBatteryLayers(draft: Draft, samples: Samples) {
   return draft.layers.flatMap(layer => {
     if (!layer.enabled) return [];
-    const signal = draft.signals.find(s => s.id === layerSignal(layer));
-    if (!signal?.metric.startsWith("battery.") || override(draft, signal.id) !== undefined) return [];
-    const sample = samples[signal.metric];
-    if (sample?.health !== "unavailable" && sample?.health !== "stale") return [];
-    return [{ name: layer.name, metric: signal.metric }];
+    return draft.signals.flatMap(signal=>{
+      if (!layerInputs(layer).includes(signal.id) || !signal.metric.startsWith("battery.") ||
+          override(draft, signal.id) !== undefined) return [];
+      const sample = samples[signal.metric];
+      if (sample?.health !== "unavailable" && sample?.health !== "stale") return [];
+      return [{ name: layer.name, metric: signal.metric }];
+    });
   });
 }
 
@@ -122,7 +147,7 @@ export function fieldDemand(draft:Draft|undefined, focused?:string, api=true, co
   const collect=(signals:CommandSignal[],provider:"command"|"api")=>{
     for(const s of signals){
       if(("offline" in s && s.offline) || override(draft,s.id)!==undefined) continue;
-      if(focused===s.id || draft.layers.some(l=>l.enabled && layerSignal(l)===s.id))
+      if(focused===s.id || draft.layers.some(l=>l.enabled && layerInputs(l).includes(s.id)))
         unique.set(JSON.stringify([provider,s.key.connection_id,s.key.field_id]),
           provider==="command"?{...s.key,provider}:s.key);
     }
@@ -188,10 +213,10 @@ export function reviewCommands(draft:Draft,list:import("./commandSources").Comma
   return [...ids].map(id=>{
     const source=list.sources.find(s=>s.connection_id===id);
     const signals=draft.command_signals.filter(s=>s.key.connection_id===id);
-    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>s.id===layerSignal(l)));
+    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>layerInputs(l).includes(s.id)));
     const missing=signals.filter(s=>!source?.fields.some(f=>f.field_id===s.key.field_id));
     const blocked=signals.filter(s=>(!source?.approved || missing.includes(s)) &&
-      layers.some(l=>layerSignal(l)===s.id));
+      layers.some(l=>layerInputs(l).includes(s.id)));
     return {id,source,signals,layers,missing,blocked};
   });
 }

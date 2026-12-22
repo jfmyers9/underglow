@@ -492,7 +492,7 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert!(info.supports_color_scale());
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
@@ -1097,7 +1097,7 @@ fn mcp_round_trip(current: bool) {
         // Read-only visualizations must survive edits to the system meter.
         let wash: Value =
             serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
-        setup["schema_version"] = json!(6);
+        setup["schema_version"] = json!(9);
         setup["signals"]
             .as_array_mut()
             .unwrap()
@@ -1110,10 +1110,12 @@ fn mcp_round_trip(current: bool) {
         alert["id"] = json!("alert");
         alert["renderer"] = json!({"kind":"threshold-indicator","signal_id":"temperature",
             "threshold":{"bands":[{"value_milli":35000,"color":[255,35,35]}]}});
+        alert["show_when"] = json!({"match":"all","conditions":[
+            {"signal_id":"load","op":"gt","value_milli":25000}
+        ]});
         setup["layers"].as_array_mut().unwrap().push(alert);
         let battery: Value =
             serde_json::from_str(include_str!("../examples/battery-pulse.json")).unwrap();
-        setup["schema_version"] = battery["schema_version"].clone();
         setup["signals"]
             .as_array_mut()
             .unwrap()
@@ -1262,6 +1264,9 @@ fn mcp_round_trip(current: bool) {
     let revision = inspected["revision_token"].clone();
     assert!(revision.is_string(), "{inspected}");
     if current {
+        let rule = &inspected["read_only_signal_conditions"][0];
+        assert_eq!(rule["layer_id"], "alert");
+        assert_eq!(rule["show_when"], setup["layers"][2]["show_when"]);
         let scale = &inspected["read_only_color_scales"][0];
         assert_eq!(scale["layer_id"], "weather-base");
         let pulse = &inspected["read_only_signal_pulses"][0];
@@ -2228,4 +2233,186 @@ fn studio_v8_reopens_pulse_and_preserves_private_v7_library() {
     assert_eq!(doc["schema_version"], 8);
     assert_eq!(doc["layers"][0]["renderer"], pulse["layers"][0]["renderer"]);
     assert_eq!(h.show()["document"]["schema_version"], 7);
+}
+
+#[test]
+fn studio_v9_inactive_upgrade_blocks_on_failed_backup_and_restores_v8() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(include_str!("../examples/battery-pulse.json")),
+        true,
+    );
+    let selected = h.show();
+    let before = h.disk();
+    let mut context: Value =
+        serde_json::from_str(include_str!("../examples/battery-context.json")).unwrap();
+    for layer in context["layers"].as_array_mut().unwrap() {
+        layer["enabled"] = json!(false);
+    }
+    let update = json!({"op":"store","document":context}).to_string();
+    let backup = dir.join("state.before-signal-conditions.json");
+    fs::create_dir(&backup).unwrap();
+    let args = ["library", "update", "--expected-revision", "1"];
+    h.call(&args, Some(&update), false);
+    assert_eq!(h.disk(), before);
+    fs::remove_dir(&backup).unwrap();
+    h.call(&args, Some(&update), true);
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    assert_eq!(
+        fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    h.stop();
+    h.start();
+    let doc = &h.call(&["library", "get", "battery-context"], None, true)["library"]["document"];
+    assert_eq!(doc["schema_version"], 9);
+    assert_eq!(
+        doc["layers"][0]["show_when"],
+        context["layers"][0]["show_when"]
+    );
+    assert_eq!(h.show(), selected);
+    h.stop();
+    fs::copy(backup, dir.join("state.json")).unwrap();
+    h.start();
+    assert_eq!(h.show(), selected);
+    h.call(&["library", "get", "battery-context"], None, false);
+    assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
+}
+
+#[test]
+fn studio_v9_condition_only_providers_require_review_even_behind_a_false_rule() {
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    use underglow::setup::SetupDocument;
+    for provider in ["command", "api"] {
+        let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+        let dir = h.dir.join("runtime");
+        let path = dir.join("command-sources.json");
+        let command = write_command_fixture(&path);
+        let source = &command_sources::command_store()["sources"][0];
+        let mut doc: Value =
+            serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+        doc["schema_version"] = json!(9);
+        doc["signals"].as_array_mut().unwrap().push(json!({
+            "id":"gate","name":"Gate only","source":provider,"unit":"%",
+            "connection_id":source["connection_id"],"field_id":source["fields"][0]["field_id"],
+            "min_milli":0,"max_milli":100000
+        }));
+        doc["layers"][0]["show_when"] = json!({"match":"all","conditions":[
+            {"signal_id":doc["signals"][0]["id"],"op":"lt","value_milli":0},
+            {"signal_id":"gate","op":"gte","value_milli":-1000}
+        ]});
+        let document: SetupDocument = serde_json::from_value(doc).unwrap();
+        let guard = || {
+            let info = control::discover(&dir).unwrap().studio.unwrap();
+            assert!(info.supports_signal_conditions());
+            let active = info.active_setup.unwrap();
+            StudioBase {
+                generation: info.generation,
+                id: active.id,
+                revision: active.revision,
+                library_revision: info.library_revision,
+                source_revision: (provider == "api").then_some(0),
+                command_revision: (provider == "command").then_some(1),
+            }
+        };
+        let before = h.disk();
+        let mut stale = guard();
+        stale.source_revision = None;
+        stale.command_revision = None;
+        let save = |expected| {
+            control::request(
+                &dir,
+                Action::StudioSave {
+                    expected,
+                    mode: SaveMode::Create,
+                    document: document.clone(),
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(save(stale)["reason"], "source_changed");
+        assert_eq!(h.disk(), before);
+        let saved = save(guard());
+        assert_eq!(saved["ok"], true, "{saved}");
+        for name in ["signals", "signal-pulses", "signal-conditions"] {
+            assert_eq!(
+                fs::read(dir.join(format!("state.before-{name}.json"))).unwrap(),
+                before
+            );
+        }
+        h.stop();
+        h.start();
+        let frame = h.call(&["preview"], None, true);
+        let gate = &frame["preview"]["visualizations"]["meter"]["show_when"];
+        assert_eq!(gate["rows"][1]["signal_id"], "gate", "{frame}");
+        assert_eq!(gate["rows"][1]["result"], "unknown");
+        assert_eq!(gate["rows"][1]["value_milli"], Value::Null);
+        let mut expired = guard();
+        if provider == "command" {
+            expired.command_revision = Some(0);
+        } else {
+            expired.source_revision = Some(1);
+        }
+        let resume = |expected| control::request(&dir, Action::StudioResume { expected }).unwrap();
+        assert_eq!(resume(expired)["reason"], "source_changed");
+        assert_eq!(resume(guard())["reason"], "source_unavailable");
+        if provider == "command" {
+            // Simulation serves recorded output. Only the reviewed test and
+            // explicit preview demand may produce a reading.
+            let id = source["connection_id"].as_str().unwrap();
+            let confirm = |purpose: &str| {
+                let review = h.call(&["command", "review", id, purpose], None, true);
+                let ticket = review["command"]["ticket"].as_str().unwrap();
+                h.call(&["command", "confirm", ticket], None, true)["command"].clone()
+            };
+            let job = confirm("test");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let result = h.call(
+                    &["command", "result", job["job"].as_str().unwrap()],
+                    None,
+                    true,
+                );
+                if result["command"]["state"] == "ready" {
+                    assert_eq!(result["command"]["fixture"], true);
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            assert_eq!(confirm("live")["state"], "approved");
+            let key = control::command::Key {
+                provider: underglow::meter::FieldProvider::Command,
+                connection_id: id.into(),
+                field_id: source["fields"][0]["field_id"].as_str().unwrap().into(),
+            };
+            let generation = guard().generation;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let batch =
+                    control::command::readings(&dir, &generation, &[], std::slice::from_ref(&key))
+                        .unwrap();
+                if batch.fields[0].value_milli == Some(44000) {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            let preview = h.call(&["preview"], None, true);
+            let meter = &preview["preview"]["visualizations"]["meter"];
+            assert_eq!(meter["show_when"]["rows"][1]["value_milli"], 44000);
+            assert_eq!(meter["show_when"]["rows"][1]["result"], "pass");
+            assert_eq!(meter["active"], false);
+            assert_eq!(resume(guard())["reason"], "hardware_disabled");
+            h.stop();
+            h.start();
+            assert_eq!(resume(guard())["reason"], "source_unavailable");
+        }
+        h.call(&["resume"], None, false);
+        assert_eq!(fs::read(&path).unwrap(), command);
+        assert!(!dir.join("api-sources.json").exists());
+    }
 }

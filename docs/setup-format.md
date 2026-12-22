@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v8)
+# Canonical lighting setup format (v1–v9)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -36,6 +36,9 @@ control protocol all remain at v1.
 | 4 | At least one API field, optionally mixed with system signals | [Studio and engine](api-sources.md) |
 | 5 | At least one command field, optionally mixed with API and system signals | [Local command sources](command-sources.md) |
 | 6 | At least one color scale, even if disabled, with any supported signal types | [Temperature wash](../examples/temperature-wash.json) |
+| 7 | At least one threshold indicator | [Thresholds](#threshold-indicators-in-v7) |
+| 8 | At least one signal pulse | [Battery pulse](../examples/battery-pulse.json) |
+| 9 | At least one layer with `show_when`, even if disabled | [Battery status](../examples/battery-context.json) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -273,6 +276,49 @@ high_brightness = 255
   Removing the last pulse allows Studio to save the lowest version required
   by the remaining layers and signals. MCP exposes `read_only_signal_pulses`.
 
+### Conditional layers in v9
+
+A gradient meter, color scale, threshold indicator or signal pulse may
+have one `show_when` group. Omit the key for unconditional visibility.
+The [battery example](../examples/battery-context.json) includes a steady
+amber layer with the following rule in TOML.
+
+```toml
+[setup.layers.show_when]
+match = "all"
+conditions = [
+  { signal_id = "charging", op = "is-off" },
+  { signal_id = "charge", op = "gte", value_milli = 15000 },
+  { signal_id = "charge", op = "lt", value_milli = 30000 },
+]
+```
+
+- Use `all` or `any` with one to eight rows. Repeating a setup signal ID
+  allows intervals. Empty groups, explicit nulls and unknown keys are invalid.
+- Use `is-on` or `is-off` for `battery.charging` and omit `value_milli`.
+  Other inputs require `lt`, `lte`, `gt`, `gte`, `eq` or `ne` and an integer
+  `value_milli` in raw thousandths before clamping. Percentages use
+  0–100000 in steps of 10. Field values allow −10¹² through 10¹².
+- Warming, stale and unavailable readings give `unknown`, including for
+  `ne` and `is-off`. A failed row decides All. A passing row decides Any.
+  Otherwise any unknown row leaves the group unknown. Only a passing group
+  can draw, subject to the layer's own activation and renderer input.
+  Hidden layers reveal the underlying color. A pulse restarts at its minimum.
+- Enabled layers need every input even while hidden. Review API sources
+  and approve local commands used only in conditions before resuming.
+  Disabled layers keep their references without creating live demand.
+- Check for setup v9, `studio-signal-conditions-v1`, each renderer feature
+  and the relevant provider capabilities. No readings or grants are saved.
+  Removing the final condition group restores the minimum setup version.
+  Public setup sharing remains v1 only.
+
+For conditioned layers, `preview.visualizations` reports `activation_active`
+separately. An enabled layer also includes `show_when.result` and ordered
+`show_when.rows` with `index`, `signal_id`, `health`, `value_milli` and
+`result`. Results are `pass`, `fail` or `unknown`. Unavailable values are
+null. A disabled layer has no evaluation. Older frames omit both additions.
+MCP lists these groups under `read_only_signal_conditions`.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -372,11 +418,17 @@ snapshots next to `state.json`, including when running in simulation.
 | v5 → v6 | `state.before-color-scales.json` |
 | v6 → v7 | `state.before-thresholds.json` |
 | v7 → v8 | `state.before-signal-pulses.json` |
+| v8 → v9 | `state.before-signal-conditions.json` |
 | Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
+
+For v9 → v8 stop the engine and restore the matching
+`state.before-signal-conditions.json` or timestamped snapshot. A v8
+engine cannot read a library containing even an inactive conditional setup.
+Keep the newer state separately if you want to return to it.
 
 For v8 → v7 restore the matching `state.before-signal-pulses.json` or
 timestamped snapshot. A v7 engine cannot open a library containing a pulse.

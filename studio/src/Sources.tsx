@@ -1,4 +1,4 @@
-import { usesAbsoluteValues } from "./scale";
+import { needsUnitReview } from "./scale";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CommandBuilder } from "./CommandBuilder";
@@ -12,7 +12,7 @@ import { linkSignal, UnitReview, VisualizationPicker } from "./VisualizationPick
 import type { Destination, ApiSignal, FieldSettings, Draft, Edit, Key, Layer, Signal } from "./draft";
 import { NativeFields, EditFieldSignal, fieldKey, RangeFields, SignalFields } from "./Inspector";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
-import { layerSignal, nativeBounds, type ApiReading, display, labels, metrics, override, range, signalRange, type Metric, type SourceReading } from "./signals";
+import { layerInputs, nativeBounds, type ApiReading, display, labels, metrics, override, range, signalRange, type Metric, type SourceReading } from "./signals";
 
 const descriptions: Record<Metric, string> = {
   "cpu.usage": "Overall processor use across all cores.",
@@ -184,7 +184,7 @@ function SourceDetail({ draft, keys, edit, bind, signal, sample, metric, generat
   const [pending, setPending] = useState(false);
   const [rangeValid, setRangeValid] = useState(true);
   const matching = draft.signals.filter(s => s.metric === metric);
-  const linked = draft.layers.filter(l => signal && layerSignal(l) === signal.id);
+  const linked = draft.layers.filter(l => signal && layerInputs(l).includes(signal.id));
   const charging = metric === "battery.charging";
   const bounds = charging ? {min_bp:0, max_bp:10000} : range(fields);
   const valid = signal ? rangeValid : (!!name.trim() && !!bounds && draft.signals.length+draft.api_signals.length+draft.command_signals.length < 16);
@@ -267,7 +267,7 @@ function FieldDetail(props:Props & {available?:Source[];source?:Source;selected?
   const temperature=temperatureField(source,selected??(saved && saved.source===source && saved.field.id===signal?.key.field_id?saved.field:undefined),unit);
   const [pending,wait]=useState(false);
   const [valid,validate]=useState(true);
-  const linked=signal?draft.layers.filter(l=>layerSignal(l)===signal.id):[];
+  const linked=signal?draft.layers.filter(l=>layerInputs(l).includes(signal.id)):[];
   const full=!signal && draft.signals.length+draft.api_signals.length+draft.command_signals.length>=16;
   const disabled=pending || full || !valid || (!signal && !settings);
   async function submit(destination:Destination) {
@@ -344,7 +344,7 @@ function Repair({signal,linked,available,generation,edit}:{
         <option value="">Choose a field…</option>
         {fields.map(f=><option key={f.id} value={f.id} disabled={id===signal.key.connection_id && f.id===signal.key.field_id}>
           {pathName(f.path)} {f.unit}</option>)}</select></label>}
-      {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>usesAbsoluteValues(l.visualization)) ?
+      {choice && choice.unit!=null && choice.unit!==signal.unit && linked.some(l=>needsUnitReview(l, signal.id)) ?
         <UnitReview from={signal.unit} to={choice.unit} layers={linked} disabled={pending} choose={async policy=>{
           wait(true);
           if(await edit({kind:"relink-field",id:signal.id,key:{connection_id:id,field_id:field},unit:choice.unit!,policy}))setOpen(false);
@@ -394,7 +394,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
   const [valid,validate]=useState(true);
   const [pending,wait]=useState(false);
   const [replacement,choose]=useState("");
-  const linked=draft.layers.filter(l=>layerSignal(l)===signal.id);
+  const linked=draft.layers.filter(l=>layerInputs(l).includes(signal.id));
   const source=commandsList?.sources.find(s=>s.connection_id===signal.key.connection_id);
   const choices=commandsList?.sources.flatMap(s=>s.fields.map(f=>({
     unit:f.unit,key:{connection_id:s.connection_id,field_id:f.field_id},label:s.name+" · "+fieldName(f)+" "+f.unit
@@ -415,7 +415,7 @@ function CommandSignalDetail({draft,signal,commandsList,commandSample,manage,rem
         {choices.map(f=><option key={JSON.stringify(f.key)} value={JSON.stringify(f.key)}
           disabled={f.key.connection_id===signal.key.connection_id && f.key.field_id===signal.key.field_id}>{f.label}</option>)}
       </select></label>
-      {next && next.unit!==signal.unit && linked.some(l=>usesAbsoluteValues(l.visualization)) ?
+      {next && next.unit!==signal.unit && linked.some(l=>needsUnitReview(l, signal.id)) ?
         <UnitReview from={signal.unit} to={next.unit} layers={linked} disabled={pending}
           choose={policy=>submit({kind:"relink-command-field",id:signal.id,key:next.key,unit:next.unit,policy},()=>choose(""))}/> :
         next && <><p>Keep this range, unit and all linked layers. Check them against the replacement field.</p>

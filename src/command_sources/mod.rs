@@ -109,6 +109,7 @@ fn meter() -> Result<(SetupDocument, FieldSignal), Error> {
         blend: Default::default(),
         activation: Default::default(),
         transition: Default::default(),
+        show_when: None,
         variants: vec![],
         target: Target::Selection {
             keys: (1..=12).map(|n| format!("F{n}")).collect(),

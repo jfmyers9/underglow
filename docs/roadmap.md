@@ -55,13 +55,14 @@ and [signal pulses](../studio/README.md#make-the-arrows-breathe-with-battery-lev
 The macOS 80HE trial confirmed live weather, CPU and a green battery pulse
 together. Keep the remaining package and lifecycle checks on the test plan.
 
-**Phase 11.1 · Conditional layers.** The Rust runtime now evaluates
-in-memory rules against live and simulated readings. The battery example
+**Phase 11.2 · Conditional layers.** The engine saves
+[v9 rules](setup-format.md#conditional-layers-in-v9) and evaluates them
+against live and simulated readings. The battery example
 pulses green while charging, shows steady amber or red at low levels
 when not charging, and reveals the underlying color otherwise.
-[Phase 11.2](studio-phase-11-design.md#implementation-sequence) adds
-saved rules, source authorization and control protocol support. Studio
-still uses v8 setups.
+Studio preserves and displays these rules and reviews all inputs before
+activation. [Phase 11.3](studio-phase-11-design.md#implementation-sequence)
+adds the first no-code condition editor.
 
 ### 1. Make the system dashboard easy to try and run
 

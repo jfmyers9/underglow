@@ -1,5 +1,4 @@
-//! Phase 11.1 uses only in-memory rules. The proposed setup is a design
-//! fixture, deliberately not accepted by the persisted setup reader.
+//! Exercise persisted v9 rules through the canonical setup compiler.
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, time::Duration};
 use underglow::{
@@ -17,7 +16,6 @@ use underglow::{
     signal_condition::{Comparison, Condition, ConditionGroup, MatchMode, Verdict},
 };
 
-type Rules = BTreeMap<String, ConditionGroup>;
 const ARROWS: [(usize, usize); 4] = [(4, 15), (5, 14), (5, 15), (5, 16)];
 const PULSE: &str = "battery-charging";
 const LOW: &str = "battery-low";
@@ -30,49 +28,12 @@ fn row(id: &str, comparison: Comparison) -> Condition {
     }
 }
 
-fn battery() -> (SetupDocument, Rules) {
-    let mut raw: Value = serde_json::from_str(include_str!(
-        "../docs/phase-11/battery-context.proposed.json"
-    ))
-    .unwrap();
-    assert!(serde_json::from_value::<SetupDocument>(raw.clone()).is_err());
-    let mut rules = Rules::new();
-    for layer in raw["layers"].as_array_mut().unwrap() {
-        let spec = layer.as_object_mut().unwrap().remove("show_when").unwrap();
-        assert_eq!(spec["match"], "all");
-        let conditions = spec["conditions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                let n = || Milli::new(r["value_milli"].as_i64().unwrap()).unwrap();
-                row(
-                    r["signal_id"].as_str().unwrap(),
-                    match r["op"].as_str().unwrap() {
-                        "lt" => Comparison::Lt(n()),
-                        "gte" => Comparison::Gte(n()),
-                        "is-off" => Comparison::IsOff,
-                        "is-on" => Comparison::IsOn,
-                        op => panic!("unexpected fixture operator {op}"),
-                    },
-                )
-            })
-            .collect();
-        rules.insert(
-            layer["id"].as_str().unwrap().into(),
-            ConditionGroup {
-                mode: MatchMode::All,
-                conditions,
-            },
-        );
-    }
-    raw["schema_version"] = json!(8);
-    (serde_json::from_value(raw).unwrap(), rules)
+fn battery() -> SetupDocument {
+    serde_json::from_str(include_str!("../examples/battery-context.json")).unwrap()
 }
 
 fn compile() -> CompiledSetup {
-    let (doc, rules) = battery();
-    CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap()
+    CompiledSetup::compile(&battery()).unwrap()
 }
 
 fn ready(bp: u16) -> MetricSample {
@@ -158,11 +119,11 @@ fn battery_cases_preserve_wash_and_cpu_including_unavailable_inputs() {
     let baseline = render(&mut reference, 0, 255);
     assert_eq!(baseline.get(0, 1), Color::new(45, 212, 191));
     assert_eq!(baseline.get(4, 15), Color::new(47, 215, 203));
-    let (battery, rules) = battery();
+    let battery = battery();
     base.layers.extend(battery.layers);
     base.signals.extend(battery.signals);
-    base.schema_version = 8;
-    let mut rt = CompiledSetup::compile_with_conditions(&base, &[], &rules).unwrap();
+    base.schema_version = base.minimum_schema_version();
+    let mut rt = CompiledSetup::compile(&base).unwrap();
     rt.set_preview_readings(weather);
     for case in cases {
         for missing in [
@@ -232,7 +193,7 @@ fn a_closed_gate_drops_phase_even_when_frames_are_skipped() {
 
 #[test]
 fn changing_rules_reuses_fresh_inputs_but_never_resumes_a_hidden_pulse() {
-    let (doc, mut rules) = battery();
+    let mut doc = battery();
     let mut rt = compile();
     let registry = Registry::default();
     capture(&mut rt, ready(10000), ready(10000));
@@ -244,8 +205,8 @@ fn changing_rules_reuses_fresh_inputs_but_never_resumes_a_hidden_pulse() {
         (Comparison::IsOff, Verdict::Fail),
         (Comparison::IsOn, Verdict::Pass),
     ] {
-        rules.get_mut(PULSE).unwrap().conditions[0].comparison = comparison;
-        let candidate = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+        doc.layers[2].show_when.as_mut().unwrap().conditions[0].comparison = comparison;
+        let candidate = CompiledSetup::compile(&doc).unwrap();
         rt.reconfigure(
             candidate,
             &registry.snapshot(),
@@ -282,25 +243,23 @@ fn battery_pulse_tracks_live_rate_changes_independently_of_frame_rate() {
 
 #[test]
 fn disabled_consumers_never_starve_enabled_inputs_or_create_demand() {
-    let (mut doc, rules) = battery();
+    let mut doc = battery();
     doc.layers[0].enabled = false;
-    let mut rt = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+    let mut rt = CompiledSetup::compile(&doc).unwrap();
     capture(&mut rt, ready(1000), ready(0));
     assert!(rt.selected_appearance(CRITICAL).is_some());
     assert!(rt.signal_condition(LOW).is_none());
     for l in &mut doc.layers {
         l.enabled = false;
     }
-    let rt = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+    let rt = CompiledSetup::compile(&doc).unwrap();
     assert_eq!(rt.requirements().metrics, Default::default());
 }
 
 #[test]
 fn invalid_or_incompatible_rules_fail_before_activation() {
-    let (mut doc, mut rules) = battery();
+    let mut doc = battery();
     doc.layers[0].enabled = false;
-    let invalid =
-        |rules: &Rules| assert!(CompiledSetup::compile_with_conditions(&doc, &[], rules).is_err());
     for rows in [
         vec![],
         vec![row("charging", Comparison::IsOff); 9],
@@ -310,18 +269,12 @@ fn invalid_or_incompatible_rules_fail_before_activation() {
         vec![row("charge", Comparison::Lt(Milli::new(15001).unwrap()))],
         vec![row("charge", Comparison::Gt(Milli::new(100010).unwrap()))],
     ] {
-        rules.get_mut(LOW).unwrap().conditions = rows;
-        invalid(&rules);
+        doc.layers[0].show_when.as_mut().unwrap().conditions = rows;
+        assert!(CompiledSetup::compile(&doc).is_err());
     }
-    let group = rules.remove(CRITICAL).unwrap();
-    rules.clear();
-    rules.insert("absent".into(), group.clone());
-    invalid(&rules);
+    let mut doc = battery();
     doc.layers[0].renderer = Renderer::Solid { color: [1, 2, 3] };
-    assert!(
-        CompiledSetup::compile_with_conditions(&doc, &[], &Rules::from([(LOW.into(), group)]))
-            .is_err()
-    );
+    assert!(CompiledSetup::compile(&doc).is_err());
 }
 
 #[test]
@@ -344,10 +297,9 @@ fn condition_only_fields_share_caches_and_use_raw_values_with_three_valued_any()
             row("temperature", Comparison::Gt(Milli::new(40000).unwrap())),
         ],
     };
-    let rules = Rules::from([("meter".into(), group)]);
-    let mut rt =
-        CompiledSetup::compile_with_conditions(&doc, &[api.clone(), command.clone()], &rules)
-            .unwrap();
+    doc.layers[0].show_when = Some(group);
+    doc.schema_version = doc.minimum_schema_version();
+    let mut rt = CompiledSetup::compile_with_fields(&doc, &[api.clone(), command.clone()]).unwrap();
     let metrics = MetricSnapshot::single(Metric::CpuUsage, ready(5000));
     let mut calls = vec![];
     rt.set_readings(metrics, |provider, id| {
@@ -394,8 +346,7 @@ fn condition_only_fields_share_caches_and_use_raw_values_with_three_valued_any()
     rt.set_preview_readings(|_| None);
     assert!(!rt.visualizations()["meter"].active);
     doc.layers[0].enabled = false;
-    let mut disabled =
-        CompiledSetup::compile_with_conditions(&doc, &[api, command], &rules).unwrap();
+    let mut disabled = CompiledSetup::compile_with_fields(&doc, &[api, command]).unwrap();
     disabled.set_readings(metrics, |_, _| {
         panic!("disabled condition requested a cache")
     });
@@ -404,13 +355,13 @@ fn condition_only_fields_share_caches_and_use_raw_values_with_three_valued_any()
 #[test]
 fn explanations_distinguish_false_from_unknown_and_external_activation_is_still_required() {
     use underglow::scenarios::Scenario;
-    let (mut doc, rules) = battery();
+    let mut doc = battery();
     doc.layers[2].activation = Activation::WhileState {
         source: "pi".into(),
         instance: None,
         state: Some("working".into()),
     };
-    let mut rt = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+    let mut rt = CompiledSetup::compile(&doc).unwrap();
     let mut scenario = Scenario::default();
     rt.baseline(&scenario.snapshot(), scenario.now());
     capture(&mut rt, ready(4000), ready(10000));
@@ -465,17 +416,15 @@ fn explanations_distinguish_false_from_unknown_and_external_activation_is_still_
 
 #[test]
 fn hidden_threshold_tracks_bands_but_clears_after_losing_its_input() {
-    let (mut doc, mut rules) = battery();
+    let mut doc = battery();
     doc.layers.truncate(1);
-    doc.schema_version = 7;
     doc.layers[0].renderer = serde_json::from_value(json!({
         "kind":"threshold-indicator","signal_id":"charge",
         "threshold":{"bands":[{"value_milli":80000,"color":[255,170,0]}],"deadband_milli":2000}
     }))
     .unwrap();
-    rules.retain(|id, _| id == LOW);
-    rules.get_mut(LOW).unwrap().conditions = vec![row("charging", Comparison::IsOff)];
-    let mut rt = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+    doc.layers[0].show_when.as_mut().unwrap().conditions = vec![row("charging", Comparison::IsOff)];
+    let mut rt = CompiledSetup::compile(&doc).unwrap();
     capture(&mut rt, ready(8000), ready(10000));
     assert_eq!(render(&mut rt, 0, 255), Frame::black());
     capture(&mut rt, ready(7900), ready(0));
@@ -483,4 +432,111 @@ fn hidden_threshold_tracks_bands_but_clears_after_losing_its_input() {
     capture(&mut rt, MetricSample::STALE, ready(0));
     capture(&mut rt, ready(7900), ready(0));
     assert_eq!(render(&mut rt, 2, 255), Frame::black());
+}
+
+#[test]
+fn v9_round_trips_all_operators_and_downgrades_only_after_the_last_group() {
+    let mut doc = battery();
+    let zero = Milli::new(0).unwrap();
+    let group = doc.layers[0].show_when.as_mut().unwrap();
+    group.mode = MatchMode::Any;
+    use Comparison::*;
+    group.conditions = [Lt(zero), Lte(zero), Gt(zero), Gte(zero), Eq(zero), Ne(zero)]
+        .map(|op| row("charge", op))
+        .into();
+    group
+        .conditions
+        .extend([row("charging", IsOn), row("charging", IsOff)]);
+    doc.layers[0].enabled = false;
+    for layer in &mut doc.layers[1..] {
+        layer.show_when = None;
+    }
+    assert_eq!(doc.minimum_schema_version(), 9);
+    let wire = serde_json::to_value(&doc).unwrap();
+    assert_eq!(wire["layers"][0]["show_when"]["match"], "any");
+    assert_eq!(serde_json::from_value::<SetupDocument>(wire).unwrap(), doc);
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        doc
+    );
+    doc.schema_version = 8;
+    assert!(doc.validate().is_err());
+    doc.layers[0].show_when = None;
+    assert_eq!(doc.minimum_schema_version(), 8);
+    doc.validate().unwrap();
+    assert!(!doc.to_toml().unwrap().contains("show_when"));
+    doc.schema_version = 9;
+    assert!(doc.validate().is_err());
+}
+
+#[test]
+fn invalid_condition_wire_never_silently_removes_or_changes_a_rule() {
+    let mut raw = serde_json::to_value(battery()).unwrap();
+    raw["layers"][0]["enabled"] = json!(false);
+    let invalid = |doc: &Value| {
+        assert!(
+            serde_json::from_value::<SetupDocument>(doc.clone())
+                .map_or(true, |doc| doc.validate().is_err()),
+            "{doc}"
+        );
+    };
+    for group in [
+        Value::Null,
+        json!({}),
+        json!({"match":"all","conditions":[]}),
+        json!({"match":"and","conditions":[{"signal_id":"charging","op":"is-on"}]}),
+        json!({"match":"all","extra":true,"conditions":[{"signal_id":"charging","op":"is-on"}]}),
+    ] {
+        raw["layers"][0]["show_when"] = group;
+        invalid(&raw);
+    }
+    for condition in [
+        json!({"signal_id":"charge","op":"gt"}),
+        json!({"signal_id":"charge","op":"lt","value_milli":null}),
+        json!({"signal_id":"charge","op":"eq","value_milli":10.0}),
+        json!({"signal_id":"charge","op":"ne","value_milli":-10}),
+        json!({"signal_id":"charge","op":"lt","value_milli":1000000000001i64}),
+        json!({"signal_id":"charging","op":"is-off","value_milli":null}),
+        json!({"signal_id":"charging","op":"is-on","value_milli":0}),
+        json!({"signal_id":"charging","op":"is-on","extra":"ignored?"}),
+        json!({"signal_id":"charging","op":"maybe"}),
+    ] {
+        raw["layers"][0]["show_when"] = json!({"match":"all","conditions":[condition]});
+        invalid(&raw);
+    }
+}
+
+#[test]
+fn preview_evidence_preserves_order_health_and_activation_with_bounded_size() {
+    let mut doc = battery();
+    let mut rt = compile();
+    capture(&mut rt, ready(2200), MetricSample::STALE);
+    let frame = json!(rt.visualizations());
+    let low = &frame[LOW];
+    assert_eq!(low["health"], "ready");
+    assert_eq!(low["active"], false);
+    assert_eq!(low["activation_active"], true);
+    assert_eq!(
+        low["show_when"],
+        json!({"result":"unknown","rows":[
+            {"index":0,"signal_id":"charging","health":"stale","value_milli":null,"result":"unknown"},
+            {"index":1,"signal_id":"charge","health":"ready","value_milli":22000,"result":"pass"},
+            {"index":2,"signal_id":"charge","health":"ready","value_milli":22000,"result":"pass"}
+        ]})
+    );
+    let mut layer = doc.layers.pop().unwrap();
+    let id = "x".repeat(128);
+    doc.signals[1].id = id.clone();
+    layer.show_when.as_mut().unwrap().conditions = vec![row(&id, Comparison::IsOn); 8];
+    doc.layers = (0..underglow::setup::MAX_LAYERS)
+        .map(|i| {
+            let mut next = layer.clone();
+            next.id = format!("{i:0128}");
+            next
+        })
+        .collect();
+    let mut rt = CompiledSetup::compile(&doc).unwrap();
+    capture(&mut rt, ready(10000), ready(10000));
+    let bytes = serde_json::to_vec(&rt.visualizations()).unwrap();
+    assert!(bytes.len() < underglow::control::MAX_FRAME_BYTES as usize / 2);
 }

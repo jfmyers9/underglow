@@ -110,6 +110,7 @@ pub fn starter(starter: Starter, id: String, name: String) -> Result<SetupDocume
             brightness: crate::DEFAULT_BRIGHTNESS,
             target: Target::Whole {},
             activation: Activation::Always {},
+            show_when: None,
             variants: vec![],
         });
     }

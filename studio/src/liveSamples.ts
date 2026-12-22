@@ -52,8 +52,9 @@ export function advanceField(previous:FieldReading|undefined, elapsed:number, wa
   return {...(next??previous),age_ms};
 }
 
-export function fieldTokens(generation:string|null, fields:FieldReading[]) {
-  return fields.filter(f=>f.health==="ready").map(f=>[
+export function fieldTokens(generation:string|null, fields:FieldReading[], includeHealth=false) {
+  return fields.filter(f=>f.health==="ready" || (includeHealth && (f.health==="warming" || f.health==="stale")))
+    .map(f=>(f.health==="stale" ? "stale:" : "") + [
     f.provider??f.key.provider??"api",generation,f.key.connection_id,f.key.field_id,f.revision,f.sequence
   ].join(":"));
 }

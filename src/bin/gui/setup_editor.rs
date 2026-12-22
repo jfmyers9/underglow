@@ -954,6 +954,7 @@ impl Editor {
                 brightness: underglow::DEFAULT_BRIGHTNESS,
                 target: Target::Whole {},
                 activation: Activation::Always {},
+                show_when: None,
                 variants: vec![],
             },
         })?;
