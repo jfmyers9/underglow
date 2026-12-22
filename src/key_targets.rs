@@ -27,6 +27,19 @@ pub fn validate_device(info: &DeviceInfo) -> Result<(), String> {
 /// Case-insensitive physical key names. No whitespace, ranges, or aliases.
 pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
     let name = name.to_ascii_lowercase();
+    if let Some(suffix) = name.strip_prefix("lightbar") {
+        if suffix.is_empty() {
+            return Some(LIGHT_BAR);
+        }
+        if suffix.starts_with('0') || !suffix.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let coord = MatrixCoord {
+            column: suffix.parse().ok()?,
+            ..LIGHT_BAR
+        };
+        return coord.light_bar_index().map(|_| coord);
+    }
     if name.len() == 1 {
         let code = match name.as_bytes()[0] {
             b'a'..=b'z' => 0x04 + u16::from(name.as_bytes()[0] - b'a'),
@@ -72,7 +85,6 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
         return typing_coord(hid);
     }
     let (row, column) = match name.as_str() {
-        "lightbar" => return Some(LIGHT_BAR),
         "escape" => (0, 0),
         "mode" => (0, 14),
         "printscreen" => (0, 15),

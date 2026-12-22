@@ -634,11 +634,13 @@ impl Scene {
         for name in names {
             let coord = canonical_coord(name)
                 .ok_or_else(|| format!("unknown or unsupported key {name:?}"))?;
-            if coord == crate::layout::LIGHT_BAR && self.kind == SceneKind::Effect {
+            if coord.is_bar() && self.kind == SceneKind::Effect {
                 return Err("LightBar requires a solid, pulse or sweep scene".into());
             }
-            if !coords.contains(&coord) {
-                coords.push(coord);
+            for pixel in coord.expand() {
+                if !coords.contains(&pixel) {
+                    coords.push(pixel);
+                }
             }
         }
         if !zones.is_empty() {

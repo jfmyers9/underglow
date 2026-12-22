@@ -76,6 +76,11 @@ pub enum Edit {
     },
     New,
     Dashboard,
+    LightBarDashboard,
+    AddSolid {
+        keys: Vec<String>,
+        color: [u8; 3],
+    },
     BatteryStatus {
         new_setup: bool,
         level: Option<String>,
@@ -211,6 +216,9 @@ pub enum Destination {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
+    SetSolid {
+        color: [u8; 3],
+    },
     SetConditions {
         group: ConditionGroup,
         #[serde(default)]
@@ -443,6 +451,8 @@ struct LayerView {
     enabled: bool,
     brightness: u8,
     opaque: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    solid: Option<[u8; 3]>,
     visualization: Option<Visualization>,
     target: Option<LayerTarget>,
 }
@@ -481,8 +491,7 @@ fn meter_template() -> Result<SetupDocument, String> {
         .map_err(|_| "Meter template is invalid.".into())
 }
 
-fn dashboard() -> Result<SetupDocument, String> {
-    let mut doc = meter_template()?;
+fn dashboard(mut doc: SetupDocument) -> Result<SetupDocument, String> {
     doc.id = blank().id;
     doc.revision = 0;
     for signal in &mut doc.signals {
@@ -490,9 +499,12 @@ fn dashboard() -> Result<SetupDocument, String> {
     }
     for layer in &mut doc.layers {
         layer.id = format!("{}-{}", doc.id, layer.id);
-        if let Renderer::GradientMeter { signal_id, .. } = &mut layer.renderer {
-            *signal_id = format!("{}-{signal_id}", doc.id);
-        }
+        let signal_id = match &mut layer.renderer {
+            Renderer::GradientMeter { signal_id, .. }
+            | Renderer::ThresholdIndicator { signal_id, .. } => signal_id,
+            _ => return Err("Unsupported dashboard layer.".into()),
+        };
+        *signal_id = format!("{}-{signal_id}", doc.id);
     }
     Ok(doc)
 }
@@ -785,7 +797,32 @@ impl Draft {
         let mut doc = self.doc.clone();
         match edit {
             Edit::New => return Ok(blank()),
-            Edit::Dashboard => return dashboard(),
+            Edit::Dashboard => return dashboard(meter_template()?),
+            Edit::LightBarDashboard => {
+                return dashboard(
+                    serde_json::from_str(include_str!(
+                        "../../../examples/light-bar-dashboard.json"
+                    ))
+                    .map_err(|_| "Invalid light bar dashboard.")?,
+                );
+            }
+            Edit::AddSolid { keys, color } => {
+                let (id, index) = fresh("solid", |id| doc.layers.iter().any(|l| l.id == id));
+                doc.layers.push(Layer {
+                    id,
+                    name: format!("Solid color {index}"),
+                    enabled: true,
+                    brightness: 255,
+                    opacity: 255,
+                    blend: Default::default(),
+                    target: LayerTarget::Selection { keys: keys.clone() }.target(),
+                    renderer: Renderer::Solid { color: *color },
+                    activation: Default::default(),
+                    show_when: None,
+                    variants: vec![],
+                    transition: Default::default(),
+                });
+            }
             Edit::BatteryStatus {
                 new_setup,
                 level,
@@ -1227,7 +1264,23 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
         .position(|l| l.id == id)
         .ok_or("Layer no longer exists.")?;
     if doc.layers[i].renderer.signal_id().is_none() {
-        return Err("This layer is read-only.".into());
+        let can_edit = visualization::simple_solid(&doc.layers[i]).is_some()
+            && matches!(
+                change,
+                Change::SetSolid { .. }
+                    | Change::SetTarget {
+                        target: LayerTarget::Selection { .. }
+                    }
+                    | Change::Name { .. }
+                    | Change::Enable { .. }
+                    | Change::Move { .. }
+                    | Change::MoveToBottom
+                    | Change::Remove
+                    | Change::Brightness { .. }
+            );
+        if !can_edit {
+            return Err("This layer is read-only.".into());
+        }
     }
     // Even if every reference lives on this layer, use the shared control
     // or a reviewed unlink to change its values.
@@ -1235,6 +1288,12 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
         thresholds::check_conditions(doc, &doc.layers[i], group)?;
     }
     match change {
+        Change::SetSolid { color } => {
+            let Renderer::Solid { color: current } = &mut doc.layers[i].renderer else {
+                return Err("Choose a solid color layer.".into());
+            };
+            *current = *color;
+        }
         Change::ClearCondition => doc.layers[i].show_when = None,
         Change::SetConditions { group, create } => {
             for input in create {

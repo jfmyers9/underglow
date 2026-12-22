@@ -375,7 +375,11 @@ target = { kind = "selection", keys = ["LightBar"] }
     h.start(profile.to_str().unwrap());
     h.cli(&["control", "resume"]);
     h.wait_frame(1, |_| true);
-    assert!(h.log().lines().any(|line| line == "bar 145096"));
+    assert!(
+        h.log()
+            .lines()
+            .any(|line| line == format!("bar {}", "145096".repeat(10)))
+    );
 
     let result = control::request(
         &h.dir.join("runtime"),
@@ -394,6 +398,39 @@ target = { kind = "selection", keys = ["LightBar"] }
     let log = h.log();
     assert_eq!(log.matches("bar reset").count(), 1);
     assert_eq!(log.matches("open").count(), 1);
+}
+
+#[test]
+fn studio_writes_ten_distinct_rgb_triples_in_led_order() {
+    let mut h = Harness::new();
+    let profile = h.dir.join("leds.toml");
+    let mut setup = String::from(
+        "schema_version=1\nbrightness=255\n[setup]\nschema_version=1\nid='leds'\nname='LEDs'\n",
+    );
+    let mut expected = String::from("bar ");
+    for n in 1..=10 {
+        setup.push_str(&format!(
+            r#"
+[[setup.layers]]
+id = "led-{n}"
+name = "LED {n}"
+renderer = {{kind="solid",color=[{n},20,150]}}
+target = {{kind="selection",keys=["LightBar{n}"]}}
+"#
+        ));
+        expected.push_str(&format!("{n:02x}1496"));
+    }
+    fs::write(&profile, setup).unwrap();
+    h.start(profile.to_str().unwrap());
+    h.cli(&["control", "resume"]);
+    h.wait_frame(2, |bytes| bytes.iter().all(|&b| b == 0));
+    assert!(h.log().lines().any(|line| line == expected));
+    let preview = h.cli(&["control", "preview"]);
+    assert_eq!(
+        preview["preview"]["light_bar_leds"][9],
+        serde_json::json!([10, 20, 150])
+    );
+    h.stop();
 }
 
 #[test]

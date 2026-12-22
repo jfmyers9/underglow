@@ -8,8 +8,9 @@ Analog SDK for key-travel effects such as Ripples.
 ## Build the RGB SDK
 
 Underglow loads the RGB SDK at runtime. The pinned [RGB SDK fork](https://github.com/jfmyers9/wooting-rgb-sdk)
-provides `wooting_rgb_direct_set_lightbar` and `wooting_rgb_direct_reset_lightbar`.
-Studio uses these to control all ten LEDs as one target. The upstream RGB SDK
+provides `wooting_rgb_direct_set_lightbar_colors` and `wooting_rgb_direct_reset_lightbar`.
+Studio sends ten RGB triples in SDK order in one 30-byte call. LED 1 maps to
+SDK index 0 and LED 10 to index 9. The upstream RGB SDK
 continues to support key-only setups.
 
 If you already initialized the submodule before the switch to the fork, run
@@ -92,6 +93,12 @@ restore lighting and close the SDK on pause, normal shutdown and runtime
 errors. Crashes and force-kill can prevent cleanup.
 
 ### Hardware findings
+
+On a macOS 80HE ANSI, a live Studio test lit LEDs 1 through 10 individually
+at brightness 96, then displayed ten distinct colors together. The observed
+order was left to right, from red on LED 1 to pink on LED 10. SDK index 0
+is the left end. Pausing the test released the bar and the previous setup
+resumed without a reported SDK error.
 
 Updating the RGB SDK to the pinned revision restored ANSI layout detection
 after an earlier timeout persisted with Wootility and its Background Service

@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { ThresholdEditor } from "./ThresholdEditor";
 import { ScaleEditor } from "./ScaleEditor";
 import { UnitReview } from "./VisualizationPicker";
-import { needsUnitReview, usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
+import { parseHex, needsUnitReview, usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
 import { canMatch, conditionInputs } from "./conditions";
 import { ShowWhen } from "./ShowWhen";
 import { presets, layerInputs, labels, metrics, range } from "./signals";
@@ -125,6 +125,43 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
   </>;
 }
 
+export function SolidInspector({layer, color, edit}: {
+  layer: Layer; color: RGB; edit: (edit:Edit, group?:string)=>void;
+}) {
+  const gesture = useRef<string | undefined>(undefined);
+  const [invalid,setInvalid] = useState(false);
+  const change = (change:Change, group?:string) => edit({kind:"layer", id:layer.id, change},group);
+  function apply(text:string, group?:string) {
+    const value = parseHex(text);
+    setInvalid(!value);
+    if (value) change({kind:"set-solid",color:value},group);
+  }
+  return <aside className="inspector">
+    <div className="block">
+      <div className="line"><b>Solid color</b>
+        <button role="switch" aria-label="Enable layer" aria-checked={layer.enabled}
+          onClick={()=>change({kind:"enable",enabled:!layer.enabled})}><i/></button>
+      </div>
+      <Field name="Layer name" value={layer.name} commit={name=>change({kind:"name",name})}/>
+      <div className="line"><b>Target</b><span>{coverage(layer.target!)}</span></div>
+    </div>
+    <div className="block">
+      <label>Color<input aria-label="Solid color" type="color" value={hex(color)}
+        onClick={()=>gesture.current=String(performance.now())}
+        onChange={e=>apply(e.target.value,gesture.current)}/></label>
+      <Field name="Solid hex" value={hex(color)} commit={value=>apply(value)}/>
+      {invalid && <p role="alert">Enter a six-digit hex color.</p>}
+    </div>
+    <div className="block">
+      <label>Layer brightness · {Math.round(layer.brightness/255*100)}%
+        <input type="range" min="0" max="255" value={layer.brightness}
+          onPointerDown={()=>gesture.current=String(performance.now())} onPointerUp={()=>gesture.current=undefined}
+          onChange={e=>change({kind:"brightness",brightness:e.currentTarget.valueAsNumber},gesture.current)}/></label>
+    </div>
+    <div className="block"><button className="link remove" onClick={()=>change({kind:"remove"})}>Remove layer</button></div>
+  </aside>;
+}
+
 export function Inspector({ draft, layer, edit, sources, namedKeys, value, band, visibility, parent, selectGroup }: {
   parent?:LayerGroup; selectGroup:(id:string)=>void;
   visibility: Pick<React.ComponentProps<typeof ShowWhen>, "open" | "inspect" | "result" | "openThreshold">;
@@ -197,6 +234,7 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
       {!locked && view.kind!=="gradient-meter" && (whole ? <>
         <p>Editing named keys excludes unnamed keyboard positions.</p>
         <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:namedKeys}})}>Edit named keys</button>
+        <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:["LightBar"]}})}>Light bar</button>
       </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>)}
       {!!overlap.length && <p>Overlaps {overlap.map(l=>l.name).join(", ")}</p>}
       {!!hidden.length && <div className="shared">

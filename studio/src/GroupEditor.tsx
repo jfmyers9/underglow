@@ -8,7 +8,7 @@ import { Keyboard } from "./Keyboard";
 import { layerReason } from "./conditions";
 import { adjacent, enabledState, parentOf, sharedTarget, type LayerGroup } from "./groups";
 import { coverage, covers, overlaps } from "./scale";
-import type { Draft, Edit, Key, Layer, Target, VisualizationReading, useDraft } from "./draft";
+import type { Draft, Edit, Key, Layer, RGB, Target, VisualizationReading, useDraft } from "./draft";
 
 type EditorEdit = ReturnType<typeof useDraft>["edit"];
 export type Review = {kind:"create"|"convert-battery"|"duplicate"|"remove"|"ungroup"} | {kind:"target"; target?:Target};
@@ -17,7 +17,6 @@ export type GroupReview = Review & {generation:string};
 function describe(target?:Target) {
   if (!target) return "Mixed";
   if (target.kind==="whole") return "Entire keyboard";
-  if (target.keys.length===1 && target.keys[0].toLowerCase()==="lightbar") return "Light bar";
   if (!target.keys.length) return "Choose keys";
   return coverage(target);
 }
@@ -56,7 +55,7 @@ export function GroupInspector({draft,group,layers,edit,select,readings,review,o
       {layers.map(layer=>{
         const reading = readings?.[layer.id];
         const covering = reading?.active && draft.layers.slice(0,draft.layers.indexOf(layer))
-          .find(above=>readings?.[above.id]?.active && covers(above,layer));
+          .find(above=>(above.solid || readings?.[above.id]?.active) && covers(above,layer));
         return <button className="member-detail" key={layer.id} onClick={()=>select(layer.id)}>
           <span>{layer.name}<small>{describe(layer.target!)}</small>
             <small>{layerReason(draft,layer,reading) || (covering ? "Covered by "+covering.name :
@@ -72,8 +71,8 @@ export function GroupInspector({draft,group,layers,edit,select,readings,review,o
   </aside>;
 }
 
-export function GroupDialog({draft,action,group,layers,keys,selected,edit,error,close}:{
-  draft:Draft; action:GroupReview; group?:LayerGroup; layers:Layer[]; keys:Key[]; selected:string;
+export function GroupDialog({draft,action,group,layers,keys,selected,edit,error,close,lightBarLeds}:{
+  lightBarLeds?: RGB[]; draft:Draft; action:GroupReview; group?:LayerGroup; layers:Layer[]; keys:Key[]; selected:string;
   edit:EditorEdit; error:string; close:()=>void;
 }) {
   const [pending,setPending] = useState(false);
@@ -150,7 +149,7 @@ export function GroupDialog({draft,action,group,layers,keys,selected,edit,error,
         {meter && <p>Gradient meters need an ordered selection.</p>}
         {target.kind==="whole" ? <p>Includes unnamed positions. The indicator light bar stays separate.</p> :
           <div className="group-picker">
-            <Keyboard keys={keys} scale={!meter} preserveOrder={meter} target={target.keys} whole={false}
+            <Keyboard keys={keys} lightBarLeds={lightBarLeds} scale={!meter} preserveOrder={meter} target={target.keys} whole={false}
               setTarget={setPicks}/>
             <p>New target · {target.keys.join(", ") || "Choose at least one key"}</p>
           </div>}

@@ -8,7 +8,7 @@ use crate::device::DeviceInfo;
 use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
-use crate::layout::{LIGHT_BAR, MatrixCoord, Zone, target_order};
+use crate::layout::{MatrixCoord, Zone, target_order};
 use crate::meter::{
     FieldBatch, FieldProvider, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot,
     ReadingSample, Readings, SignalReading, SignalSlot,
@@ -155,8 +155,7 @@ impl CompiledSetup {
         for layer in &mut layers {
             layer.covers = ctx
                 .layout
-                .keys()
-                .iter()
+                .targets()
                 .find(|key| key.coord == coord)
                 .is_some_and(|key| layer.target_mask.contains(key));
         }
@@ -297,8 +296,10 @@ impl CompiledSetup {
                     .chain(groups.iter().flat_map(|id| document.groups[id].iter()))
                 {
                     let coord = canonical_coord(name).expect("validated key");
-                    if !coordinates.contains(&coord) {
-                        coordinates.push(coord);
+                    for pixel in coord.expand() {
+                        if !coordinates.contains(&pixel) {
+                            coordinates.push(pixel);
+                        }
                     }
                 }
                 if matches!(definition.renderer, Renderer::GradientMeter { .. }) {
@@ -306,7 +307,7 @@ impl CompiledSetup {
                     coordinates.sort_by_key(|&coord| target_order(coord));
                 }
                 requirements.named_targets |= !coordinates.is_empty();
-                requirements.light_bar |= coordinates.contains(&LIGHT_BAR);
+                requirements.light_bar |= coordinates.iter().any(|c| c.is_bar());
             }
             if let Some(rule) = activation_rule(&definition.id, &definition.activation) {
                 conditions.rules.push(rule);
@@ -864,7 +865,7 @@ impl CompiledSetup {
                     .targets()
                     .filter(|key| {
                         layer.coordinates.contains(&key.coord)
-                            || (key.coord != LIGHT_BAR
+                            || (!key.coord.is_bar()
                                 && (matches!(definition.target, Target::Whole {})
                                     || layer.zones.contains(&key.zone)))
                     })
@@ -1014,7 +1015,7 @@ impl CompiledLayer {
                     .targets()
                     .filter(|key| {
                         self.coordinates.contains(&key.coord)
-                            || (key.coord != LIGHT_BAR && self.zones.contains(&key.zone))
+                            || (!key.coord.is_bar() && self.zones.contains(&key.zone))
                     })
                     .map(|key| key.coord)
                     .collect(),
@@ -1234,8 +1235,8 @@ fn render_appearance(
                 Frame::black()
             };
             for (index, key) in keys.into_iter().enumerate() {
-                if !transparent && key.coord == LIGHT_BAR {
-                    frame.set_alpha_coord(LIGHT_BAR, 255);
+                if !transparent && key.coord.is_bar() {
+                    frame.set_alpha_coord(key.coord, 255);
                 }
                 let amount = if let Renderer::Sweep { period_ms, .. } = renderer {
                     let head = (elapsed.as_secs_f64() * (count as f64 * 1000.0 / *period_ms as f64))

@@ -18,9 +18,9 @@ __attribute__((constructor)) static void loaded(void) { record("load"); }
 bool wooting_rgb_kbd_connected(void) { record("open"); return true; }
 bool wooting_rgb_close(void) { record("close"); return true; }
 bool wooting_rgb_direct_set_key(uint8_t r, uint8_t c, uint8_t red, uint8_t green, uint8_t blue) { return true; }
-bool wooting_rgb_direct_set_lightbar(uint8_t red, uint8_t green, uint8_t blue) {
-    char line[32];
-    snprintf(line, sizeof(line), "bar %02x%02x%02x", red, green, blue);
+bool wooting_rgb_direct_set_lightbar_colors(const uint8_t *colors) {
+    char line[65] = "bar ";
+    for (int i = 0; i < 30; ++i) snprintf(line + 4 + 2 * i, 3, "%02x", colors[i]);
     record(line);
     return true;
 }

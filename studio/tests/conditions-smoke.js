@@ -228,6 +228,10 @@
     // Undo remounts the keyboard, so read the current element on each check.
     const barColor=()=>find(".indicator-bar")?.style.getPropertyValue("--rgb").replace(/\s/g,"");
     (await see(".indicator-bar")).click();
+    const led = await see(".bar-pads button");
+    led.dispatchEvent(new MouseEvent("click",{bubbles:true, shiftKey:true}));
+    await wait("first LED selected",()=>led.getAttribute("aria-pressed")==="true" &&
+      count('.bar-pads [aria-pressed="true"]')===1);
     await wait("low battery on arrows and light bar",()=>amber() && barColor()==="255,170,0");
     await preset("30% · Off");
     await wait("hidden arrows and light bar",()=>!colors().length && barColor()==="0,0,0" &&

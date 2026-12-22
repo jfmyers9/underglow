@@ -1,4 +1,6 @@
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { LightBarEditor } from "./LightBarEditor";
+import { expandBar, isBar, leds } from "./lightBar";
 import { presets } from "./signals";
 import type { Key, RGB } from "./draft";
 
@@ -35,11 +37,12 @@ function capStyle(row: number, left: number, width: number, height = .89): CSSPr
   };
 }
 
-type Props = { keys: Key[]; rgb?: RGB[]; lightBarRgb?: RGB; target?: string[]; scale: boolean; whole: boolean; preserveOrder?:boolean; setTarget: (keys: string[]) => void };
+type Props = { keys: Key[]; rgb?: RGB[]; lightBarLeds?: RGB[]; target?: string[]; scale: boolean; whole: boolean; editWholeBar?:boolean; createBar?:boolean; preserveOrder?:boolean; setTarget: (keys: string[]) => void };
 
-export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserveOrder, setTarget }: Props) {
+export function Keyboard({ keys, rgb, lightBarLeds, target, scale, whole, editWholeBar, createBar, preserveOrder, setTarget }: Props) {
   const stroke = useRef<{ x: number; y: number; remove: boolean; keys: Set<string> } | null>(null);
   const [preview, setPreview] = useState<Set<string> | null>(null);
+  const [expanded, setExpanded] = useState(() => !!target?.some(isBar));
   const [replace, setReplace] = useState(false);
   const [focus, setFocus] = useState(0);
   const [hover, setHover] = useState("");
@@ -56,12 +59,18 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
     return [{ name, row, left, width, frameIndex }];
   }).sort((a, b) => a.row - b.row || a.left - b.left);
   const all = visibleKeys.filter(key => key.name !== "LightBar").map(key => key.name);
-  const current = normalize(whole ? all : target ?? []);
+  const canEditBar = !!target || editWholeBar || createBar;
+  const current = normalize(whole ? all : expandBar(target ?? []));
   const chosen = preview ?? current;
 
   function submit(selection: Set<string>) {
     setReplace(false);
-    const names = targets.map(k => k[0]);
+    const names = [...keys.map(k => k[0]), ...leds];
+    if (selection.has("lightbar")) {
+      setExpanded(true);
+      setTarget(["LightBar"]);
+      return;
+    }
     if (preserveOrder) {
       const canonical = new Map(names.map(name => [name.toLowerCase(), name]));
       setTarget([...selection].map(key => canonical.get(key) ?? key));
@@ -69,7 +78,8 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
   }
 
   function hit(x: number, y: number) {
-    return document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-key]")?.dataset.key;
+    const name = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-key]")?.dataset.key;
+    return name === "lightbar" ? undefined : name;
   }
 
   function extend(event: PointerEvent) {
@@ -96,7 +106,8 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
     setPreview(null);
   }
   // Meter fill always follows the physical matrix, regardless of saved key order.
-  const order = targets.slice().sort(([,r,c], [,s,d]) => r-s || c-d)
+  const orderedLeds: Key[] = leds.map((name, i) => [name, 3, 18 + i]);
+  const order = [...keys, ...orderedLeds].sort(([,r,c], [,s,d]) => r-s || c-d)
     .map(([name]) => name).filter(name => chosen.has(name.toLowerCase()));
   function keyLabel(name: string) {
     const label = name === "LightBar" ? "Indicator light bar" : name;
@@ -106,7 +117,7 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
   }
   const [focused, setFocused] = useState("");
   const detail = hover || focused;
-  const color = detail === "LightBar" ? lightBarRgb : rgb?.[keys.findIndex(([name]) => name === detail)];
+  const color = detail === "LightBar" ? undefined : rgb?.[keys.findIndex(([name]) => name === detail)];
   return <>
     <div className="board" role="group" aria-label="Wooting 80HE ANSI keyboard"
       onPointerDown={event => {
@@ -128,15 +139,15 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
       }}>
       {visibleKeys.map(({ name, row, left, width, frameIndex }, index) => {
         const isBar = name === "LightBar";
-        const color = (isBar ? lightBarRgb : rgb?.[frameIndex]) ?? [0,0,0];
-        const lit = color.some(n => n > 0);
-        const selected = chosen.has(name.toLowerCase());
+        const color = (isBar ? lightBarLeds?.[0] : rgb?.[frameIndex]) ?? [0,0,0];
+        const lit = isBar ? lightBarLeds?.some(rgb=>rgb.some(n=>n>0)) : color.some(n => n > 0);
+        const selected = isBar ? leds.some(n=>chosen.has(n.toLowerCase())) : chosen.has(name.toLowerCase());
         const style = {
           ...capStyle(row, left, width, isBar ? .18 : .89),
           "--rgb": color.join(","),
         } as CSSProperties;
         return <button key={name} data-key={name.toLowerCase()} aria-label={isBar ? "Indicator light bar" : name}
-          tabIndex={focus === index ? 0 : -1} onFocus={() => {setFocus(index);setFocused(name);}} onBlur={() => setFocused("")}
+          tabIndex={createBar ? (isBar ? 0 : -1) : focus === index ? 0 : -1} onFocus={() => {setFocus(index);setFocused(name);}} onBlur={() => setFocused("")}
           onKeyDown={event => {
             const direction = event.key;
             if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(direction)) return;
@@ -158,33 +169,40 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserv
             const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button[data-key]");
             buttons?.[next]?.focus();
           }}
-          aria-description={"RGB " + color.join(", ")} aria-pressed={target ? selected : undefined}
-          disabled={!target && !whole} style={style}
-          className={(isBar ? "indicator-bar" : "cap") + (lit ? " lit" : "")} title={keyLabel(name) + " · RGB " + color.join(", ")}
+          aria-expanded={isBar && canEditBar ? expanded : undefined}
+          aria-description={isBar ? "Edit individual LEDs" : "RGB " + color.join(", ")} aria-pressed={target ? selected : undefined}
+          disabled={!target && !whole && !(isBar && createBar)} style={style}
+          className={(isBar ? "indicator-bar" : "cap") + (lit ? " lit" : "")} title={isBar ? "Edit light bar LEDs" : keyLabel(name) + " · RGB " + color.join(", ")}
           onPointerEnter={() => setHover(name)} onPointerLeave={() => setHover("")}
           onClick={event => {
             // Pointer gestures commit once on release. Enter, Space and assistive clicks use click.
+            if (isBar && canEditBar) { setExpanded(!expanded); setReplace(false); return; }
             if (!target || event.detail !== 0) return;
             if (replace) { submit(new Set([name.toLowerCase()])); return; }
             if (selected) chosen.delete(name.toLowerCase());
             else chosen.add(name.toLowerCase());
             submit(chosen);
-          }}>{isBar ? null : legends[name] ?? name}</button>;
+          }}>{isBar ? leds.map((led,i) => {
+            const value = lightBarLeds?.[i] ?? [0,0,0];
+            return <i key={led} style={{background: "rgb("+value.join(",")+")"}}/>;
+          }) : legends[name] ?? name}</button>;
       })}
     </div>
-    {(target || whole) && <div className="target-tools">
-      <div className="line"><b>{whole ? "Entire keyboard" : "Target keys"}</b>
+    {(target || whole || (createBar && expanded)) && <div className="target-tools">
+      {!createBar && <div className="line"><b>{whole ? "Entire keyboard" : "Target keys"}</b>
         <span>{detail ? keyLabel(detail) + (color ? " · RGB " + color.join(", ") : "") :
-          whole ? "Hover or focus a key to inspect its color" : chosen.size + " selected"}</span></div>
+          whole ? "Hover or focus a key to inspect its color" : chosen.size + " selected"}</span></div>}
       {target && <>
       <div className="shortcuts">
         {Object.entries({ ...presets, "Light bar": ["LightBar"], "All keys": all }).map(([label, names]) =>
-          <button key={label} aria-pressed={chosen.size === names.length && names.every(n => chosen.has(n.toLowerCase()))}
+          <button key={label} aria-pressed={chosen.size === expandBar(names).length && expandBar(names).every(n => chosen.has(n.toLowerCase()))}
             onClick={() => submit(normalize(names))}>{label}</button>)}
         <button aria-pressed={replace} onClick={() => setReplace(!replace)}>{replace ? "Cancel pick" : "Pick new keys"}</button>
       </div>
-      <p>{replace ? "Click or drag to replace this selection." :
-        scale ? "Click or drag to toggle keys." : "Click or drag to toggle keys. Fill runs left to right, then down."}</p></>}
+      {(!expanded || replace) && <p>{replace ? "Click or drag to replace this selection." :
+        scale ? "Click or drag to toggle keys." : "Click or drag to toggle keys. Fill runs left to right, then down."}</p>}</>}
+      {expanded && canEditBar && <LightBarEditor colors={lightBarLeds} target={target ?? []} creating={createBar} close={()=>setExpanded(false)}
+        commit={names=>{setReplace(false);setTarget(names);}}/>}
     </div>}
   </>;
 }

@@ -1,5 +1,6 @@
 import type { Draft, Layer, VisualizationReading } from "./draft";
 import type { BatteryGroup } from "./groups";
+import { barSummary } from "./lightBar.ts";
 import { covers, overlaps } from "./scale.ts";
 
 export type BatteryState = readonly [string,number|null,number|null];
@@ -44,8 +45,8 @@ export function batteryOutput(draft:Draft, group:BatteryGroup, readings?:Record<
       return layer.name+" active"+(period ? " · "+period/1000+" s per breath" : "");
     }
     if (members.includes(layer.id)) continue;
-    if (!layer.visualization) break;
-    if (!readings[layer.id]?.active || !overlaps(target,layer)) continue;
+    if (!layer.visualization && !layer.solid) break;
+    if ((!layer.solid && !readings[layer.id]?.active) || !overlaps(target,layer)) continue;
     if (!covers(layer,enabled[0])) break;
     if (active) return active.name+" covered by "+layer.name+".";
     return prefix+"Showing "+layer.name+".";
@@ -58,7 +59,8 @@ export function statusTarget(layer:Layer) {
   const target=layer.target;
   if (target?.kind==="whole") return "Entire keyboard";
   const keys=target?.keys??[];
-  if (keys.length===1 && keys[0].toLowerCase()==="lightbar") return "Light bar";
+  const bar=barSummary(keys);
+  if (bar) return bar;
   if (keys.length===4 && keys.every(k=>k.toLowerCase().startsWith("arrow"))) return "Arrow keys";
   return keys.join(", ");
 }

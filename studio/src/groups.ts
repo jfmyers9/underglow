@@ -44,7 +44,7 @@ export function selectionAfter(old: Draft | undefined, next: Draft, selected: Se
     const neighbor = next.layers[Math.min(index, next.layers.length - 1)];
     if (neighbor) return {kind:"layer", id:neighbor.id};
   }
-  const id=next.layers.find(l=>l.visualization)?.id ?? next.layers[0]?.id ?? "";
+  const id=next.layers.find(l=>l.visualization || l.solid)?.id ?? next.layers[0]?.id ?? "";
   const parent=parentOf(next,id);
   return parent?.kind==="battery-status" ? {kind:"group",id:parent.id} : {kind:"layer",id};
 }

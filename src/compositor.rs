@@ -3,7 +3,7 @@
 //! Callers own animation clocks, event identity and activation. Submit persistent
 //! layers only while their state is active; timed layers use the caller's monotonic
 //! clock. Composition never caches frames, queues alerts, or writes to hardware.
-use crate::layout::{KeyPosition, KeyboardLayout, LIGHT_BAR, MatrixCoord, Zone};
+use crate::layout::{KeyPosition, KeyboardLayout, MatrixCoord, Zone};
 use crate::render::{Color, Frame};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -20,8 +20,8 @@ pub enum KeyMask {
 impl KeyMask {
     pub fn contains(&self, key: &KeyPosition) -> bool {
         match self {
-            Self::Whole => key.coord != LIGHT_BAR,
-            Self::Zones(zones) => key.coord != LIGHT_BAR && zones.contains(&key.zone),
+            Self::Whole => !key.coord.is_bar(),
+            Self::Zones(zones) => !key.coord.is_bar() && zones.contains(&key.zone),
             Self::Coordinates(coords) => coords.contains(&key.coord),
         }
     }
@@ -147,7 +147,7 @@ pub fn compose(mut base: Frame, layout: &KeyboardLayout, layers: &[Layer], now: 
     // contribution, transparent backdrop positions are off, not stale pixels.
     for key in layout.targets() {
         let alpha = base.alpha_coord(key.coord);
-        if key.coord == LIGHT_BAR && alpha == 0 {
+        if key.coord.is_bar() && alpha == 0 {
             base.set_coord(key.coord, Color::BLACK);
             continue;
         }
@@ -178,6 +178,10 @@ pub fn compose(mut base: Frame, layout: &KeyboardLayout, layers: &[Layer], now: 
                         layer.blend,
                     ),
                 );
+                base.set_alpha_coord(key.coord, 255);
+            } else if key.coord.is_bar() && layer.mask.contains(key) {
+                // An empty but active meter still owns the bar. Keep lower colors
+                // visible and send black in gaps instead of restoring the profile.
                 base.set_alpha_coord(key.coord, 255);
             }
         }

@@ -30,7 +30,7 @@ pub enum SdkLoadError {
 
 type KbdConnected = unsafe extern "C" fn() -> bool;
 type Close = unsafe extern "C" fn() -> bool;
-type SetLightBar = unsafe extern "C" fn(u8, u8, u8) -> bool;
+type SetLightBar = unsafe extern "C" fn(*const u8) -> bool;
 type ResetLightBar = unsafe extern "C" fn() -> bool;
 type ArrayUpdateKeyboard = unsafe extern "C" fn() -> bool;
 type ArrayAutoUpdate = unsafe extern "C" fn(bool);
@@ -78,7 +78,7 @@ impl RgbSdk {
         let array_set_full = load_symbol(&library, b"wooting_rgb_array_set_full\0")?;
         let device_info = load_symbol(&library, b"wooting_rgb_device_info\0")?;
         let device_layout = load_symbol(&library, b"wooting_rgb_device_layout\0")?;
-        let light_bar = load_symbol(&library, b"wooting_rgb_direct_set_lightbar\0")
+        let light_bar = load_symbol(&library, b"wooting_rgb_direct_set_lightbar_colors\0")
             .ok()
             .zip(load_symbol(&library, b"wooting_rgb_direct_reset_lightbar\0").ok());
 
@@ -115,10 +115,10 @@ impl RgbSdk {
         self.light_bar.is_some()
     }
 
-    pub fn set_light_bar(&self, r: u8, g: u8, b: u8) -> bool {
-        // SAFETY: Both optional function pointers come from the fork's public C ABI.
+    pub fn set_light_bar(&self, colors: &[[u8; 3]; crate::layout::LIGHT_BAR_LEN]) -> bool {
+        // SAFETY: The ABI reads 30 consecutive RGB bytes synchronously.
         self.light_bar
-            .is_some_and(|(set, _)| unsafe { set(r, g, b) })
+            .is_some_and(|(set, _)| unsafe { set(colors.as_flattened().as_ptr()) })
     }
 
     pub fn reset_light_bar(&self) -> bool {

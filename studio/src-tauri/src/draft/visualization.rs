@@ -53,6 +53,21 @@ pub(super) enum Visualization {
     },
 }
 
+// Only expose targets the editor can round-trip without dropping selectors.
+pub(super) fn simple_solid(layer: &Layer) -> Option<[u8; 3]> {
+    let Renderer::Solid { color } = layer.renderer else {
+        return None;
+    };
+    if !layer.variants.is_empty()
+        || layer.show_when.is_some()
+        || !matches!(layer.activation, underglow::setup::Activation::Always {})
+        || !matches!(&layer.target, Target::Selection { zones, groups, .. } if zones.is_empty() && groups.is_empty())
+    {
+        return None;
+    }
+    Some(color)
+}
+
 impl From<&Layer> for LayerView {
     fn from(layer: &Layer) -> Self {
         let visualization = match &layer.renderer {
@@ -77,7 +92,8 @@ impl From<&Layer> for LayerView {
             }),
             _ => None,
         };
-        let target = visualization.as_ref().map(|_| match &layer.target {
+        let solid = simple_solid(layer);
+        let target = (solid.is_some() || visualization.is_some()).then(|| match &layer.target {
             Target::Whole {} => LayerTarget::Whole,
             Target::Selection { keys, .. } => LayerTarget::Selection { keys: keys.clone() },
         });
@@ -91,6 +107,7 @@ impl From<&Layer> for LayerView {
             enabled: layer.enabled,
             brightness: layer.brightness,
             opaque: layer.opacity == 255 && layer.blend == underglow::compositor::BlendMode::Normal,
+            solid,
             visualization,
             target,
         }
