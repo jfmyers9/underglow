@@ -64,10 +64,10 @@ confirmed that the idle arrows reveal the wash while the CPU meter moves.
 Keep charging transitions, low-battery colors, hardware recovery, physical
 Linux and first-use checks on the [test plan](studio-testing.md#battery-status-trial).
 
-**Phase 12.1 · Layer group storage.** The [Rust v10 format](setup-format.md#layer-groups-in-v10)
-validates custom groups and grouped Battery status. Existing setups keep
-their original format. Phase 12.2 will add a visual group editor to move
-and retarget layers together. Later steps will add shared thresholds and
+**Phase 12.2 · Visual layer groups.** Studio can [group adjacent layers](../studio/README.md#group-layers-and-change-their-target),
+collapse, reorder, duplicate and retarget them in one edit. The
+[Rust v10 format](setup-format.md#layer-groups-in-v10) preserves flat setups
+until you group their layers. Later steps will add shared thresholds and
 reusable [Battery status presets](studio-phase-12-design.md#first-use). See the [six-step plan](studio-phase-12-design.md#implementation-sequence).
 
 ### 1. Make the system dashboard easy to try and run

@@ -571,6 +571,7 @@ def check_scale_editors(folder, home, env):
     """Exercise each editor with a fresh library, separate from rollback tests."""
     for mode, marker in [('scale', 'Studio color scale editor passed'),
                          ('wash', 'Studio temperature wash passed'),
+                         ('groups', 'Studio layer groups passed'),
                          ('conditions', 'Studio Show when editor passed')]:
         state = home / (mode + '-ui')
         state.mkdir(mode=0o700)
@@ -589,7 +590,14 @@ def check_scale_editors(folder, home, env):
         with paused_engine(folder, home, simulation):
             probe(mode, marker)
             saved = studio_weather.request(state, 'setup-show')['setup']['document']
-            if mode == 'conditions':
+            if mode == 'groups':
+                group, = saved['layer_groups']
+                check(saved['schema_version'] == 10 and group['kind'] == 'custom'
+                      and group['members'] == [layer['id'] for layer in saved['layers']]
+                      and len(group['members']) == 3 and len(saved['signals']) == 2
+                      and all(layer['target']['keys'] == ['LightBar'] for layer in saved['layers']),
+                      'incorrect saved custom group')
+            elif mode == 'conditions':
                 ids = {s['metric']: s['id'] for s in saved['signals']}
                 level, charging = ids['battery.level'], ids['battery.charging']
                 low, critical, pulse = saved['layers']

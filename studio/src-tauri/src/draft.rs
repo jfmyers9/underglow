@@ -4,6 +4,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 use underglow::control::api::FieldKey;
 use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
+use underglow::layer_groups::{
+    LayerGroup,
+    edit::{self as groups, Direction, GroupChange},
+};
 use underglow::meter::{
     FieldProvider, FieldSample, FieldSignal, MetricSample, Milli, NumericRange, ReadingSample,
 };
@@ -42,6 +46,14 @@ pub enum PreviewValue {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
+    CreateGroup {
+        name: String,
+        members: Vec<String>,
+    },
+    Group {
+        id: String,
+        change: GroupChange,
+    },
     New,
     Dashboard,
     BatteryStatus {
@@ -395,6 +407,7 @@ pub struct View {
     // Absent means Live, null is a simulated unavailable observation.
     overrides: BTreeMap<String, Option<i64>>,
     layers: Vec<LayerView>,
+    layer_groups: Vec<LayerGroup>,
     animated: bool,
 }
 
@@ -489,6 +502,7 @@ impl Draft {
         let layers = self.doc.layers.iter().rev().map(LayerView::from).collect();
         View {
             schema_version: self.doc.schema_version,
+            layer_groups: self.doc.layer_groups.clone(),
             generation: self.generation.to_string(),
             name: self.doc.name.clone(),
             dirty: self.doc != self.base,
@@ -783,6 +797,8 @@ impl Draft {
                 stops,
                 temperature,
             } => add_scale(&mut doc, signal, target, stops.clone(), *temperature)?,
+            Edit::CreateGroup { name, members } => groups::create(&mut doc, name, members)?,
+            Edit::Group { id, change } => groups::change(&mut doc, id, change)?,
             Edit::Layer { id, change } => edit_layer(&mut doc, id, change)?,
             Edit::WeatherDashboard {
                 connection_id,
@@ -1193,10 +1209,7 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
             };
             *current = *colors;
         }
-        Change::MoveToBottom => {
-            let layer = doc.layers.remove(i);
-            doc.layers.insert(0, layer);
-        }
+        Change::MoveToBottom => groups::move_layer(doc, i, Direction::Bottom)?,
         Change::InsertStop { after } => visualization::insert_stop(&mut doc.layers[i], *after)?,
         Change::SetPulse { pulse } => {
             let Renderer::SignalPulse { pulse: current, .. } = &mut doc.layers[i].renderer else {
@@ -1229,19 +1242,9 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
             doc.layers[i].target = LayerTarget::Selection { keys: keys.clone() }.target()
         }
         Change::Enable { enabled } => doc.layers[i].enabled = *enabled,
-        Change::Remove => {
-            doc.layers.remove(i);
-        }
+        Change::Remove => groups::remove_layer(doc, i)?,
         Change::Move { up } => {
-            let j = if *up {
-                i + 1
-            } else {
-                i.checked_sub(1).ok_or("Already at bottom.")?
-            };
-            if j >= doc.layers.len() {
-                return Err("Already at top.".into());
-            }
-            doc.layers.swap(i, j);
+            groups::move_layer(doc, i, if *up { Direction::Up } else { Direction::Down })?
         }
     }
     Ok(())

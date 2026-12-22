@@ -321,3 +321,38 @@ dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--
 .monitor > .line:first-child > div:first-child { overflow-wrap:anywhere; min-width:0 }
 .monitor .modes { flex-wrap:wrap; max-width:100% }
 .preview-banner { flex-wrap:wrap; row-gap:4px }
+
+/* Layer groups use the same top-first order in both layouts. */
+.layer-actions, .group-actions { display:flex; gap:6px; flex:none }
+.editor .layer-actions button { padding-inline:8px }
+.layer-actions .primary, .group-actions button { flex:1 }
+.group-header { display:flex; align-items:center; border:1px solid var(--line); background:#24242e; border-radius:9px }
+.group-header[data-selected=true] { background:#352c4b; border-color:#8670b5 }
+.editor .group-header button { border:none; background:none; color:var(--ink) }
+.editor .group-header .fold { padding:8px 6px; color:var(--accent); font-size:16px; flex:none }
+.editor .group-title { flex:1; justify-content:start; padding:8px 5px 8px 0; text-align:left; font-weight:600 }
+.group-title span, .layer-group, .layer { min-width:0 }
+.group-children { margin:4px 0 6px 11px; padding-left:4px; border-left:2px solid #514569 }
+.group-children .layer button:first-child { padding:6px; gap:7px }
+.group-inspector .badge { display:inline-block }
+.group-inspector .block { grid-template-columns:minmax(0,1fr) }
+.editor .member-detail { justify-content:start; text-align:left; overflow-wrap:anywhere }
+.editor .member-detail span { min-width:0 }
+.group-list { display:grid; gap:4px; max-height:36vh; overflow:auto; margin-top:12px; overflow-wrap:anywhere }
+.group-list label, .group-list .line { display:flex; align-items:center; gap:10px; padding:8px; background:var(--soft); border-radius:7px }
+.group-list .line span:last-child { text-align:right }
+.group-list label { cursor:pointer }
+.group-list label:has(:checked), .group-actions button[aria-pressed=true] { background:#3c3254; color:#eadfff }
+.group-list label:has(:disabled) { opacity:.6; cursor:default }
+.group-list input { accent-color:var(--accent); flex:none }
+.editor dialog:has(.group-picker), .editor dialog[aria-label="Shared target"] { width:min(750px,94vw) }
+.group-picker .board { margin:22px 12px 28px }
+.editor dialog:has(.group-list) .actions { position:sticky; bottom:-22px; padding:10px 0; background:var(--surface) }
+.editor dialog:has(.group-list) [role=alert] { color:#ffb8ad }
+@media (max-width:1080px) {
+  .layer-group, .group-children { display:flex; align-items:center }
+  .group-children { border-left:0; border-bottom:2px solid #514569; margin:0; padding:0 }
+  .editor .group-title { padding-block:3px }
+  .editor .group-title small { display:block; font-size:11px }
+  .editor .layer-actions .primary { flex:none }
+}

@@ -1,5 +1,6 @@
 //! Layer groups organize a contiguous part of the existing render stack.
 //! The children own every render value, including linked condition operands.
+pub mod edit;
 use crate::{
     setup::{
         Activation, BlendMode, Layer, MAX_LAYERS, Metric, Renderer, SetupDocument, label, token,

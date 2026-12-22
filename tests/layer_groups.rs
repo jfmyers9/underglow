@@ -340,3 +340,55 @@ fn battery_thresholds_have_exact_percentage_precision_and_a_nonempty_warning_ban
         }
     }
 }
+
+use underglow::layer_groups::edit::{self, Direction, GroupChange};
+
+#[test]
+fn move_swaps_whole_blocks_and_keeps_linked_ids_attached() {
+    let mut doc = valid(custom());
+    let original = doc.clone();
+    edit::change(&mut doc, "warnings", &GroupChange::Duplicate).unwrap();
+    doc.validate().unwrap();
+    let duplicate = doc.layer_groups[1].id().to_owned();
+    assert_ne!(duplicate, "warnings");
+    let cloned = doc.layers[2..4].to_vec();
+    let parameters = json!(&doc.layer_groups[1])["parameters"].clone();
+    for (i, layer) in cloned.iter().enumerate() {
+        assert_ne!(layer.id, original.layers[i].id);
+        assert_eq!(parameters[0]["comparisons"][i]["layer_id"], layer.id);
+        assert_eq!(layer.renderer, original.layers[i].renderer);
+    }
+    assert_eq!(doc.signals, original.signals);
+    edit::change(&mut doc, &duplicate, &GroupChange::Move { up: false }).unwrap();
+    assert_eq!(doc.layers[..2], cloned);
+    assert_eq!(doc.layer_groups[0].id(), duplicate);
+    edit::move_layer(&mut doc, 4, Direction::Down).unwrap();
+    assert_eq!(doc.layers[2].id, "battery-charging");
+    edit::move_layer(&mut doc, 2, Direction::Down).unwrap();
+    assert_eq!(doc.layers[0].id, "battery-charging");
+    edit::move_layer(&mut doc, 0, Direction::Up).unwrap();
+    edit::change(&mut doc, "warnings", &GroupChange::Move { up: false }).unwrap();
+    doc.validate().unwrap();
+    assert_eq!(doc.layers[4].id, "battery-charging");
+    edit::move_layer(&mut doc, 0, Direction::Up).unwrap();
+    assert_eq!(doc.layer_groups[0].member_ids()[1], cloned[0].id);
+    doc.validate().unwrap();
+    assert!(edit::move_layer(&mut doc, 1, Direction::Up).is_err());
+    assert!(edit::remove_layer(&mut doc, 0).is_err());
+    edit::change(&mut doc, &duplicate, &GroupChange::Remove).unwrap();
+    assert_eq!(doc, original);
+}
+
+#[test]
+fn duplicate_battery_roles_are_independent_and_respect_layer_limit() {
+    let mut doc = document();
+    assert!(edit::move_layer(&mut doc, 1, Direction::Up).is_err());
+    assert!(edit::remove_layer(&mut doc, 1).is_err());
+    for _ in 1..21 {
+        edit::change(&mut doc, "battery-status", &GroupChange::Duplicate).unwrap();
+        doc.validate().unwrap();
+    }
+    let full = doc.clone();
+    assert!(edit::change(&mut doc, "battery-status", &GroupChange::Duplicate).is_err());
+    assert_eq!(doc, full);
+}

@@ -1379,3 +1379,125 @@ fn grouped_v10_draft_preserves_metadata_and_rejects_partial_target_edits() {
     edit(&mut editor, json!({"kind":"undo"})).unwrap();
     assert_eq!(editor.draft.doc, doc);
 }
+
+#[test]
+fn custom_group_edits_are_atomic_and_undo_restores_flat_v9() {
+    let mut editor = Editor::new().unwrap();
+    let flat = edit(
+        &mut editor,
+        json!({"kind":"battery-status","new_setup":true}),
+    )
+    .unwrap();
+    let members = flat["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].clone())
+        .collect::<Vec<_>>();
+    let create = |ids: Value| json!({"kind":"create-group","members":ids,"name":"Warnings"});
+    for ids in [
+        json!([members[0], members[2]]),
+        json!([members[0], members[0]]),
+        json!([]),
+    ] {
+        assert!(edit(&mut editor, create(ids)).is_err());
+        assert_eq!(json!(editor.draft.view()), flat);
+    }
+    let start = editor.start;
+    let grouped = edit(&mut editor, create(json!(members))).unwrap();
+    let group = |change: Value| json!({"kind":"group","id":grouped["layer_groups"][0]["id"],"change":change});
+    let layer = |i: usize, change: Value| json!({"kind":"layer","id":members[i],"change":change});
+    let undo = json!({"kind":"undo"});
+    assert_eq!(grouped["schema_version"], 10);
+    assert_eq!(grouped["layers"], flat["layers"]);
+    assert_eq!(editor.start, start);
+    assert!(edit(&mut editor, create(json!(members))).is_err());
+    let rename = group(json!({"kind":"name","name":"Charge"}));
+    let renamed = edit(&mut editor, rename.clone()).unwrap();
+    assert_eq!(editor.start, start);
+    assert!(
+        editor
+            .edit(
+                grouped["generation"].as_str().unwrap(),
+                serde_json::from_value(rename).unwrap(),
+                None
+            )
+            .is_err()
+    );
+    let target =
+        |keys: Value| group(json!({"kind":"set-target","target":{"kind":"selection","keys":keys}}));
+    for keys in [json!([]), json!(["F1", "f1"]), json!(["NoSuchKey"])] {
+        assert!(edit(&mut editor, target(keys)).is_err());
+        assert_eq!(json!(editor.draft.view()), renamed);
+    }
+    let changed = edit(&mut editor, target(json!(["LightBar"]))).unwrap();
+    assert!(
+        changed["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["target"]["keys"] == json!(["LightBar"]))
+    );
+    let restored = edit(&mut editor, undo.clone()).unwrap();
+    assert_eq!(restored["layers"], flat["layers"]);
+    let mixed = edit(
+        &mut editor,
+        layer(0, json!({"kind":"enable","enabled":false})),
+    )
+    .unwrap();
+    let disabled = edit(&mut editor, group(json!({"kind":"enable","enabled":false}))).unwrap();
+    assert!(
+        disabled["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["enabled"] == false)
+    );
+    assert_eq!(
+        edit(&mut editor, undo.clone()).unwrap()["layers"],
+        mixed["layers"]
+    );
+    edit(&mut editor, undo.clone()).unwrap();
+    let ungrouped = edit(&mut editor, group(json!({"kind":"ungroup"}))).unwrap();
+    assert_eq!(ungrouped["schema_version"], 9);
+    assert_eq!(ungrouped["layers"], flat["layers"]);
+    edit(&mut editor, undo).unwrap();
+    edit(&mut editor, layer(1, json!({"kind":"remove"}))).unwrap();
+    let last = edit(&mut editor, layer(0, json!({"kind":"remove"}))).unwrap();
+    assert_eq!(last["layer_groups"], json!([]));
+    assert_eq!(last["signals"], flat["signals"]);
+    assert_eq!(last["layers"], json!([flat["layers"][2]]));
+}
+
+#[test]
+fn dashboard_group_requires_keys_and_restores_mixed_targets() {
+    let mut editor = Editor::new().unwrap();
+    let flat = edit(&mut editor, json!({"kind":"dashboard"})).unwrap();
+    let ids: Vec<_> = flat["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].clone())
+        .collect();
+    let grouped = edit(
+        &mut editor,
+        json!({"kind":"create-group","name":"Meters","members":ids}),
+    )
+    .unwrap();
+    let target = |target: Value| json!({"kind":"group","id":grouped["layer_groups"][0]["id"],"change":{"kind":"set-target","target":target}});
+    assert!(edit(&mut editor, target(json!({"kind":"whole"}))).is_err());
+    assert_eq!(json!(editor.draft.view()), grouped);
+    let keys = json!({"kind":"selection","keys":["F3","F1","F2"]});
+    let view = edit(&mut editor, target(keys.clone())).unwrap();
+    assert!(
+        view["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["target"] == keys)
+    );
+    assert_eq!(
+        edit(&mut editor, json!({"kind":"undo"})).unwrap()["layers"],
+        flat["layers"]
+    );
+}

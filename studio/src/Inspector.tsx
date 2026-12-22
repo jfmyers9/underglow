@@ -1,3 +1,4 @@
+import { parentOf, type LayerGroup } from "./groups";
 import { PulseEditor } from "./PulseEditor";
 import { useRef, useState } from "react";
 import { ThresholdEditor } from "./ThresholdEditor";
@@ -123,7 +124,8 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
   </>;
 }
 
-export function Inspector({ draft, layer, edit, sources, namedKeys, value, band, visibility }: {
+export function Inspector({ draft, layer, edit, sources, namedKeys, value, band, visibility, parent, selectGroup }: {
+  parent?:LayerGroup; selectGroup:(id:string)=>void;
   visibility: Pick<React.ComponentProps<typeof ShowWhen>, "open" | "inspect" | "result">;
   band:number|null;
   value:number|null;
@@ -132,6 +134,9 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
 }) {
   const gesture = useRef<string | undefined>(undefined);
   const [relink, setRelink] = useState("");
+  const locked = parent?.kind==="battery-status";
+  const linked = parent?.kind==="custom" && parent.parameters?.some(p=>p.comparisons.some(c=>c.layer_id===layer.id));
+  const [removing,setRemoving] = useState(false);
   const view = layer.visualization!;
   const signal = draft.signals.find(s => s.id === view.signal);
   const fields = [...draft.api_signals, ...draft.command_signals];
@@ -157,18 +162,21 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
         <button role="switch" aria-label="Enable layer" aria-checked={layer.enabled}
           onClick={() => change({ kind:"enable", enabled: !layer.enabled })}><i/></button>
       </div>
+      {parent && <button className="link" onClick={()=>selectGroup(parent.id)}>↑ {parent.name}</button>}
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
-    <ShowWhen draft={draft} layer={layer} {...visibility}/>
+    {locked ? <div className="block"><b>Battery status member</b>
+      <p>Select the group to change its target. Ungroup to edit roles and conditions independently.</p>
+    </div> : <ShowWhen draft={draft} layer={layer} {...visibility}/>}
     {view.kind==="signal-pulse" && <PulseEditor key={view.signal} id={layer.id}
       pulse={view.pulse} signal={signal} field={field} edit={edit}/>}
     {view.kind==="threshold-indicator" && <ThresholdEditor key={view.signal} id={layer.id} signal={view.signal}
       unit={field?.unit??"%"} metric={signal?.metric} threshold={view.threshold} band={band} edit={edit}/>}
-    {view.kind==="color-scale" && <ScaleEditor key={view.signal} id={layer.id} signal={view.signal}
+    {!locked && view.kind==="color-scale" && <ScaleEditor key={view.signal} id={layer.id} signal={view.signal}
       unit={field?.unit??"%"} metric={signal?.metric} stops={view.stops} value={value} edit={edit}/>}
     <div className="block">
       <div className="line"><b>Signal</b><button className="link" onClick={() => sources(false)}>Sources</button></div>
-      <select aria-label="Linked signal" value={view.signal} onChange={e => bind(e.currentTarget.value)}>
+      <select disabled={locked} aria-label="Linked signal" value={view.signal} onChange={e => bind(e.currentTarget.value)}>
         {draft.signals.map(s => <option key={s.id} value={s.id}>{s.name}{s.name !== labels[s.metric] && " · " + labels[s.metric]}</option>)}
         {draft.api_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Web API</option>)}
         {draft.command_signals.map(s=><option key={s.id} value={s.id}>{s.name} · Command</option>)}
@@ -179,25 +187,26 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
           change({kind:policy==="keep"?"bind-keeping-stops":"bind-resetting-stops",signal:relink});
           setRelink("");
         }}/>}
-      {signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}
+      {!locked && signal && <SignalFields key={fieldKey(signal)} draft={draft} signal={signal} edit={edit}/>}
       {field && <EditFieldSignal key={field.id} signal={field} draft={draft} edit={edit}/>}
     </div>
     <div className="block">
       <div className="line"><b>Target</b><span>{coverage(layer.target!)}</span></div>
-      {view.kind!=="gradient-meter" && (whole ? <>
+      {!locked && view.kind!=="gradient-meter" && (whole ? <>
         <p>Editing named keys excludes unnamed keyboard positions.</p>
         <button onClick={()=>change({kind:"set-target",target:{kind:"selection",keys:namedKeys}})}>Edit named keys</button>
       </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>)}
       {!!overlap.length && <p>Overlaps {overlap.map(l=>l.name).join(", ")}</p>}
       {!!hidden.length && <div className="shared">
         <p>This layer hides {hidden.map(l=>l.name).join(", ")} when active.</p>
-        <button onClick={()=>change({kind:"move-to-bottom"})}>Move to bottom</button>
+        {!parent && <button onClick={()=>change({kind:"move-to-bottom"})}>Move to bottom</button>}
       </div>}
       {above.map(l=><div key={l.id} className="shared">
         <p>{l.name} covers this layer when active.</p>
-        <button onClick={()=>edit({kind:"layer",id:l.id,change:{kind:"move-to-bottom"}})}>Move {l.name} to bottom</button>
+        {!parentOf(draft,l.id) && <button onClick={()=>edit({kind:"layer",id:l.id,change:{kind:"move-to-bottom"}})}>Move {l.name} to bottom</button>}
       </div>)}
     </div>
+    {!locked && <>
     <div className="block">
       {view.kind!=="signal-pulse" && <button onClick={()=>change({kind:"convert",visualization:"signal-pulse"})}>
         Convert to signal pulse</button>}
@@ -229,7 +238,14 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
         onPointerUp={() => gesture.current = undefined}
         onChange={e => change({kind:"brightness", brightness:e.currentTarget.valueAsNumber}, gesture.current)}/>
     </div>
-    <div className="block"><button className="link remove" onClick={() => change({kind:"remove"})}>Remove layer</button></div>
+    <div className="block">
+      {linked ? <p>Ungroup to remove this linked layer.</p> : removing ? <>
+        <p>Remove {layer.name}? {parent?.kind==="custom" && parent.members.length===2 &&
+          "The remaining layer will be ungrouped."} Signals stay in this setup.</p>
+        <button onClick={()=>setRemoving(false)}>Cancel</button>
+        <button className="remove" onClick={()=>change({kind:"remove"})}>Confirm removal</button>
+      </> : <button className="link remove" onClick={() => parent ? setRemoving(true) : change({kind:"remove"})}>Remove layer</button>}
+    </div></>}
   </aside>;
 }
 

@@ -4,7 +4,7 @@
 
 A user should be able to change **Critical below** from 15% to 20% once,
 move the whole indicator from the arrows to the light bar and reuse it in
-another setup. Today that takes two condition edits and three target edits.
+another setup. At the start of Phase 12 this took two condition edits and three target edits.
 Missing one can leave a gap, overlapping warnings or a stray pulse on the arrows.
 
 Start with the [existing Battery status starter](../examples/battery-context.json).
@@ -16,10 +16,13 @@ on F1–F12. The saved v9 setup is the compatibility case for this work.
 - [Edit and expected results](phase-12/battery-edits.json) exercise 20% and 35% cutoffs on the light bar.
 - [Implementation sequence](#implementation-sequence) lists six independently testable steps.
 
-**12.1 implemented.** The Rust engine reads v1–v10. See the
-[storage contract](setup-format.md#layer-groups-in-v10) and
-[tests](../tests/layer_groups.rs). The editor workflows below are planned.
-The current Battery status starter continues to create a flat v9 setup.
+**12.1 and 12.2 implemented.** The Rust engine reads v1–v10. Studio now
+[groups adjacent layers](../studio/README.md#group-layers-and-change-their-target)
+and edits a shared target. See the [storage contract](setup-format.md#layer-groups-in-v10),
+[block operations](../src/layer_groups/edit.rs) and
+[desktop test](../studio/tests/groups-smoke.js). The current Battery status
+starter creates a flat v9 setup. Group its three layers manually for now.
+The role recognition, linked controls and reusable presets below are planned.
 
 ## First use
 

@@ -35,9 +35,9 @@ function capStyle(row: number, left: number, width: number, height = .89): CSSPr
   };
 }
 
-type Props = { keys: Key[]; rgb?: RGB[]; lightBarRgb?: RGB; target?: string[]; scale: boolean; whole: boolean; setTarget: (keys: string[]) => void };
+type Props = { keys: Key[]; rgb?: RGB[]; lightBarRgb?: RGB; target?: string[]; scale: boolean; whole: boolean; preserveOrder?:boolean; setTarget: (keys: string[]) => void };
 
-export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, setTarget }: Props) {
+export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, preserveOrder, setTarget }: Props) {
   const stroke = useRef<{ x: number; y: number; remove: boolean; keys: Set<string> } | null>(null);
   const [preview, setPreview] = useState<Set<string> | null>(null);
   const [replace, setReplace] = useState(false);
@@ -61,7 +61,11 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, setTarg
 
   function submit(selection: Set<string>) {
     setReplace(false);
-    setTarget(targets.map(k => k[0]).filter(name => selection.has(name.toLowerCase())));
+    const names = targets.map(k => k[0]);
+    if (preserveOrder) {
+      const canonical = new Map(names.map(name => [name.toLowerCase(), name]));
+      setTarget([...selection].map(key => canonical.get(key) ?? key));
+    } else setTarget(names.filter(name => selection.has(name.toLowerCase())));
   }
 
   function hit(x: number, y: number) {
@@ -91,6 +95,7 @@ export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, setTarg
     stroke.current = null;
     setPreview(null);
   }
+  // Meter fill always follows the physical matrix, regardless of saved key order.
   const order = targets.slice().sort(([,r,c], [,s,d]) => r-s || c-d)
     .map(([name]) => name).filter(name => chosen.has(name.toLowerCase()));
   function keyLabel(name: string) {

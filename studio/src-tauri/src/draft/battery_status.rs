@@ -73,6 +73,9 @@ pub(super) fn insert(
         serde_json::from_str(include_str!("../../../../examples/battery-context.json"))
             .map_err(|_| "Invalid Battery status template.")?;
     if let Some(id) = replace {
+        if groups::parent(doc, id).is_some() {
+            return Err("Ungroup the pulse before replacing it.".into());
+        }
         let index = doc
             .layers
             .iter()

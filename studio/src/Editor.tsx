@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLiveSamples } from "./useLiveSamples";
-import { hex, ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
+import { blocks, sharedTarget } from "./groups";
+import { LayerStack } from "./LayerStack";
+import { GroupDialog, GroupInspector, type GroupReview, type Review } from "./GroupEditor";
+import { hex, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
@@ -22,18 +25,24 @@ type Props = { refresh: () => void; output: Output | null; visible: boolean; gen
 type Modal = "battery-add" | "battery-new" | "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
-  const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
+  const { draft, documentRevision, keys, selected, select, selectedGroup, selectGroup, edit, loading, error, setError, formEpoch, stackEpoch } = useDraft(active, refresh);
   const [modal, setModal] = useState<Modal>(null);
   const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean; wash?:boolean }>({});
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
+  const [groupReview, setGroupReview] = useState<GroupReview>();
+  const stack = draft ? blocks(draft) : [];
+  const block = stack.find(b => b.group?.id===selectedGroup);
+  const parent = layer && stack.find(b=>b.layers.includes(layer))?.group;
+  const locked = parent?.kind==="battery-status";
+  const ordered = block?.layers.some(l=>l.visualization?.kind==="gradient-meter");
   const visualization = layer?.visualization;
   const pulse = visualization?.kind==="signal-pulse" ? visualization : undefined;
   const hasPulses = draft?.layers.some(l=>l.enabled && l.visualization?.kind==="signal-pulse");
   const [steady,setSteady] = useState(()=>window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const indicator = visualization?.kind==="threshold-indicator" ? visualization : undefined;
   const scale = visualization?.kind === "color-scale" ? visualization : undefined;
-  const target = layer?.target;
+  const target = block ? sharedTarget(block.layers) : layer?.target;
   const selection = target?.kind === "selection" ? target.keys : undefined;
   const meter = visualization?.kind === "gradient-meter" ? visualization : undefined;
   const signal = draft?.signals.find(s => s.id === visualization?.signal);
@@ -89,6 +98,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const review = (action:Review)=>{
+    setError("");
+    setGroupReview({...action,generation:draft.generation});
+  };
   const reason=layer && visualization && layerReason(draft,layer,result);
   const covering=layer && result?.active && draft.layers.slice(0,draft.layers.indexOf(layer)).find(l=>
     evidence?.visualizations[l.id]?.active && covers(l,layer));
@@ -142,30 +155,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     <div className="workspace" inert={loading}>
       <aside className="sidebar">
         <div className="line"><b>Layers</b><span>{draft.layers.length}</span></div>
-        <button className="primary" onClick={() => sources()}>＋ Add layer</button>
-        <div className="layers">
-          {draft.layers.map((item, index) => <div key={item.id} className="layer" data-selected={selected === item.id}>
-            <button onClick={() => select(item.id)} aria-pressed={item.id === selected}>
-              <i style={{ background: item.visualization?.kind === "gradient-meter" ? ramp(item.visualization.colors)
-                : item.visualization?.kind === "signal-pulse" ? hex(item.visualization.pulse.color)
-                : item.visualization?.kind === "threshold-indicator" ? hex(item.visualization.threshold.bands[0].color)
-                : item.visualization?.kind === "color-scale" ? "linear-gradient(90deg," + item.visualization.stops.map(s=>hex(s.color)).join(",") + ")" : "#666478" }}/>
-              <span>{item.name}<small>{!item.enabled ? "Disabled" : item.visualization?.kind==="signal-pulse"
-                ? "Pulse · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.length===1?"1 key":item.target?.keys.length+" keys")
-                : item.visualization?.kind==="threshold-indicator"
-                ? "Threshold · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.join(", "))
-                : item.visualization?.kind === "color-scale"
-                ? item.target?.kind === "whole" ? "Color scale · Entire keyboard" : "Color scale"
-                : item.target?.kind === "selection" ? item.target.keys.length + (item.target.keys.length === 1 ? " key" : " keys") : "Read-only"}</small></span>
-            </button>
-            {item.visualization && item.id === selected && draft.layers.length > 1 && <div className="order">
-              {[true,false].map(up => <button key={String(up)} aria-label={up ? "Move layer up" : "Move layer down"}
-                disabled={up ? index === 0 : index === draft.layers.length - 1}
-                onClick={() => edit({ kind:"layer", id:item.id, change:{kind:"move",up} })}>{up ? "↑" : "↓"}</button>)}
-            </div>}
-          </div>)}
-          {!draft.layers.length && <p>Add a layer to start lighting keys.</p>}
+        <div className="layer-actions">
+          <button className="primary" onClick={() => sources()}>＋ Add layer</button>
+          <button onClick={()=>review({kind:"create"})} disabled={draft.layers.length<2}
+            title="Group adjacent layers">Group</button>
         </div>
+        <LayerStack key={stackEpoch} stack={stack} selected={selected} select={select}
+          selectedGroup={selectedGroup} selectGroup={selectGroup} edit={edit} readings={evidence?.visualizations}/>
         <div className="line"><b>Signals</b><button className="link" onClick={() => sources()}>Sources</button></div>
         {draft.signals.map(s => {
           const bp = override(draft, s.id);
@@ -218,7 +214,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
-            <span className="count">{hidden ?? (pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
+            <span className="count">{block ? block.layers.length+" layers · "+(target?"Shared target":"Mixed targets") : hidden ?? (pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
               : breath.period_ms/1000+" s per breath" : indicator ? !layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading"
               : alert.band==null ? "Idle" : "Threshold "+(alert.band+1) : scale ? !layer?.enabled ? "Layer off" : !result?.active ? "Layer inactive"
               : target?.kind === "whole" ? "Entire keyboard" : selection?.length + " selected"
@@ -226,8 +222,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
                 reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview")}</span>
           </div>
-          <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb} lightBarRgb={frame?.light_bar_rgb}
-            target={selection} whole={target?.kind === "whole"} scale={!!scale || !!indicator || !!pulse} setTarget={next => {
+          <Keyboard key={JSON.stringify([formEpoch,selected,selectedGroup,target?.kind])} keys={keys} rgb={frame?.rgb} lightBarRgb={frame?.light_bar_rgb}
+            target={locked ? undefined : block && !target ? [] : selection} whole={target?.kind === "whole"}
+            scale={block ? !ordered : !!scale || !!indicator || !!pulse} preserveOrder={ordered || (!!parent && !!meter)} setTarget={next => {
+            if (block) return review({kind:"target",target:{kind:"selection",keys:next}});
             if (!next.length) { setError("Choose at least one target key. You can also switch the layer off."); return; }
             void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});
           }}/>
@@ -273,7 +271,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             onChange={e => setBrightness(e.currentTarget.valueAsNumber)}/>
           <output>{brightness} / 255</output></div>
       </div>
-      {layer && visualization ? <Inspector key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
+      {block?.group ? <GroupInspector key={formEpoch+":"+selectedGroup} draft={draft} edit={edit} select={select}
+        group={block.group} layers={block.layers} readings={evidence?.visualizations} review={review}/>
+        : layer && visualization ? <Inspector parent={parent} selectGroup={selectGroup} key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
         value={result?.value_milli ?? (result?.value_bp!=null ? result.value_bp*10 : null)}
         visibility={{result, inspect:id=>sources(id), open:()=>{setError("");setModal("condition");}}}
         band={alert?.band??null} namedKeys={keys.map(([name]) => name)}
@@ -284,6 +284,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
+    {groupReview && <GroupDialog action={groupReview} draft={draft} keys={keys} selected={selected}
+      group={block?.group} layers={block?.layers??[]} edit={edit} error={error}
+      close={()=>{setGroupReview(undefined);setError("");}}/>}
     {modal === "condition" && layer && <ConditionDialog layer={layer} draft={draft}
       sample={sample} apiSample={apiSample} commandSample={commandSample} edit={edit}
       error={error} close={close} sources={()=>sources()}/>}

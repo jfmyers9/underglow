@@ -235,12 +235,36 @@ above your existing ones. Select **Low battery → Show when → Edit** to chang
 the amber interval. To move the red boundary too, edit **Critical battery**
 separately.
 
-The engine also accepts [v10 layer groups](../docs/setup-format.md#layer-groups-in-v10).
-Studio preserves those groups when saving a copy. A change that breaks a
-group, such as moving just one member of [grouped Battery status](../docs/phase-12/battery-status.v10.json)
-to a different key, is rejected before the draft changes. The starter
-continues to create v9 layers until the group editor is available.
-Opening an existing setup leaves its format unchanged.
+### Group layers and change their target
+
+Choose **Group** next to **Add layer**. Enter a name, check at least two
+adjacent signal layers, then choose **Create group**. For example, select
+**Charging pulse**, **Critical battery** and **Low battery** in your existing
+Battery status setup. Leave the CPU meter and Temperature wash unchecked.
+Grouping keeps the current colors, conditions, targets and stacking order.
+
+- Select the group name to edit it. Use the chevron or Left and Right arrow
+  keys to collapse and expand. Folding only changes the list in this window.
+- Use the header arrows to move the whole group above or below its neighbor.
+  Select a child to move it within a custom group. Higher rows render on top.
+- Choose **Edit shared target → Light bar → Apply target** to move all three
+  layers together. **Undo** restores all previous targets, even when the
+  group started with **Mixed** targets. The light bar is separate from
+  **Entire keyboard**. Groups containing meters require named keys. The
+  selection order is saved and meters still fill in physical keyboard order.
+- **On**, **Off** and **Mixed** describe the switches. An enabled layer may
+  still be hidden by a condition. Select the header to see each reason.
+  **Enable all** and **Disable all** change every member together.
+- **Duplicate group** places independent copies above the originals using
+  the same signals. **Ungroup** keeps the layers and removes shared links.
+  **Delete group** removes its layers and keeps the signals.
+
+Saving a grouped setup requires an engine with [v10 layer groups](../docs/setup-format.md#layer-groups-in-v10).
+The first upgrade backs up the library. Opening a flat setup preserves its
+format. The Battery status starter still uses v9 until you group it. Removing the last
+group restores the setup’s minimum format. Other grouped setups in the
+library can still require v10. Imported [Battery status groups](../docs/phase-12/battery-status.v10.json)
+have fixed roles. Ungroup them to change roles independently.
 
 ### Try a battery state
 

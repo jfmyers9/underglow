@@ -1,3 +1,4 @@
+import { selectionAfter, type Selection, type LayerGroup } from "./groups";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
@@ -57,6 +58,7 @@ export type VisualizationReading = {
 );
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
+  layer_groups: LayerGroup[];
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   overrides: Record<string, number | null>;
@@ -86,7 +88,11 @@ export type Destination = {kind:"signal-pulse"; target:Target} | {kind:"threshol
 export type PreviewInput = {id:string; value:
   | {kind:"system"; value_bp:number} | {kind:"field"; value_milli:number}
   | {kind:"unavailable"} | {kind:"live"}};
+export type GroupChange = Extract<Change,{kind:"move"|"enable"|"name"|"set-target"|"remove"}> |
+  {kind:"duplicate"|"ungroup"};
 export type Edit =
+  | { kind:"create-group"; name:string; members:string[] }
+  | { kind:"group"; id:string; change:GroupChange }
   | {kind:"simulate-batch"; inputs:PreviewInput[]}
   | { kind:"battery-status"; new_setup:boolean; level?:string; charging?:string; replace?:string }
   | { kind:"add-pulse"; signal:string; target:Target }
@@ -128,8 +134,13 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   const [keys, setKeys] = useState<Key[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stackEpoch, resetStack] = useState(0);
   const [formEpoch, resetForms] = useState(0);
-  const [selected, select] = useState("");
+  const [selection, setSelection] = useState<Selection>({kind:"layer",id:""});
+  const selected = selection.kind==="layer" ? selection.id : "";
+  const selectedGroup = selection.kind==="group" ? selection.id : "";
+  const select = (id:string) => setSelection({kind:"layer",id});
+  const selectGroup = (id:string) => setSelection({kind:"group",id});
   const current = useRef<Draft | undefined>(undefined);
   const chain = useRef<Promise<Draft | undefined>>(Promise.resolve(undefined));
   const [documentRevision, setDocumentRevision] = useState("0");
@@ -137,14 +148,15 @@ export function useDraft(active: Origin | null, refresh: () => void) {
   const queuedInput = useRef<Extract<Edit, {kind:"simulate"|"simulate-field"}> | null>(null);
 
   function accept(next: Draft, first: boolean) {
+    if (first) resetStack(n=>n+1);
+    const previous = first ? undefined : current.current;
     current.current = next;
     setDraft(next);
-    select(id => !first && next.layers.some(l => l.id === id)
-      ? id : next.layers.find(l => l.visualization)?.id ?? next.layers[0]?.id ?? "");
+    setSelection(previousSelection => selectionAfter(previous, next, previousSelection));
   }
 
   // Serialize edits so even consecutive keystrokes use the accepted generation.
-  function edit(edit: Edit, group?: string) {
+  function edit(edit: Edit, group?: string, reviewed?: string) {
     // Once a user starts a draft, a late first connection must never replace it.
     if (edit.kind !== "start") started.current = true;
     // A drag can outpace host round trips. Replace the last unsent position
@@ -165,6 +177,8 @@ export function useDraft(active: Origin | null, refresh: () => void) {
       if (generation === undefined) return;
       try {
         setError("");
+        if (reviewed !== undefined && reviewed !== generation)
+          throw new Error("The draft has changed. Close this review and try again.");
         let next: Draft;
         switch (edit.kind) {
           case "start":
@@ -224,8 +238,11 @@ export function useDraft(active: Origin | null, refresh: () => void) {
         const added = edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
             ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
+        const newGroup = (edit.kind==="create-group" || (edit.kind==="group" && edit.change.kind==="duplicate")) &&
+          next.layer_groups.find(g => !current.current?.layer_groups.some(old => old.id===g.id));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
         accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));
+        if (newGroup) selectGroup(newGroup.id);
         if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-batch" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
@@ -257,7 +274,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
     if (draft.generation === "0") void edit({ kind: "load" });
   }, [active, draft]);
 
-  return { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch };
+  return { draft, documentRevision, keys, selected, select, selectedGroup, selectGroup, edit, loading, error, setError, formEpoch, stackEpoch };
 }
 
 type Frame = {

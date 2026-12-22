@@ -1,3 +1,4 @@
+import { parentOf } from "./groups";
 import { useState } from "react";
 import type { Draft, Edit, Layer, Signal } from "./draft";
 import { Dialog } from "./Dialog";
@@ -34,7 +35,7 @@ export function BatteryStatus({draft,layer,newSetup,edit,close,error}:{
   const [pending,setPending]=useState(false);
   const keys=layer?.target?.kind==="selection"?layer.target.keys:[];
   const view=layer?.visualization;
-  const pulse=!newSetup && view?.kind==="signal-pulse" && keys.length===4 &&
+  const pulse=!newSetup && layer && !parentOf(draft,layer.id) && view?.kind==="signal-pulse" && keys.length===4 &&
     presets.Arrows.every(name=>keys.some(k=>k.toLowerCase()===name.toLowerCase())) &&
     draft.signals.some(s=>s.id===view.signal && s.metric==="battery.level");
   const remove=pulse && replace ? layer?.id : undefined;

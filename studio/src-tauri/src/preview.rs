@@ -142,8 +142,18 @@ impl Editor {
         let next = self.draft.candidate(&edit)?;
         if next != self.draft.doc || matches!(edit, Edit::Undo | Edit::Discard) {
             let runtime = compile(&next, &self.info)?;
+            // Grouping, ungrouping and renaming leave the render graph intact.
+            // Preserve pulse phase and threshold state, including on Undo.
+            let old = &self.draft.doc;
+            let unchanged = old.id == next.id
+                && old.layers == next.layers
+                && old.signals == next.signals
+                && old.field_signals == next.field_signals
+                && old.groups == next.groups;
             self.draft.commit(next, &edit, group);
-            if matches!(
+            if unchanged {
+                self.sync_preview();
+            } else if matches!(
                 edit,
                 Edit::Layer {
                     change: draft::Change::SetPulse { .. },
