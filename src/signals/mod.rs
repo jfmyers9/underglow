@@ -17,7 +17,7 @@ use crate::sdk::rgb::DeviceInfo;
 use crate::toys::{RippleConfig, RippleSignal};
 pub use app_aura::{AppAuraConfig, AppAuraSignal};
 use clap::ValueEnum;
-pub use command_pulse::{CommandPulseConfig, CommandPulseOutput, CommandPulseSignal};
+pub use command_pulse::{CommandPulseConfig, CommandPulseSignal};
 pub use fixture::{FixtureConfig, FixtureSignal};
 pub use focus::{FocusConfig, FocusSignal};
 pub use github::{GitHubCiConfig, GitHubCiSignal};

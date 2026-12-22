@@ -33,9 +33,9 @@ pulse animations still use their existing timing.
 
 Older configs without `speed` use 100%. Explicit FPS values are preserved, but
 no longer act as speed controls for decorative effects. To slow one down, lower
-Speed rather than FPS; 50% takes twice as long. Foreground `effect`, `rainbow`,
-`signal run`, and `preview effect` accept `--speed`; `preview effect --fps`
-samples deterministic frames at `tick / fps` seconds without opening an SDK.
+Speed rather than FPS; 50% takes twice as long. Both `control settings` and
+`preview effect` accept `--speed`. Offline previews sample deterministic
+frames at `tick / fps` seconds without opening an SDK.
 
 Constellation, Heatmap, and Afterimage use the same single-keyboard 80HE ANSI
 typing-key mapping as Ripples. Their input SDK can be overridden with
@@ -75,10 +75,9 @@ to the keyboard simultaneously. Do not rename or delete live lock files.
 - Directory mode 0700, socket/state mode 0600. Keep it on a local filesystem
   with advisory locking and atomic rename support. Avoid very long paths:
   Unix socket address lengths are OS-limited.
-- One engine per user/namespace. Foreground hardware commands refuse while the
-  engine owns hardware. Pausing releases both SDK resources and the hardware
-  lock, so foreground diagnostics can run. These locks cannot arbitrate with
-  Wootility, other users, or third-party RGB writers.
+- One engine per user/namespace. The engine acquires the hardware lock when it
+  opens the SDK and releases both when lighting pauses. These locks cannot
+  arbitrate with Wootility, other users, or third-party RGB writers.
 - Explicit pause/stop persists disabled state. Closing a client does not stop
   the engine. SIGINT/SIGTERM/SIGHUP restore/release but retain enabled intent for
   the next service start. Force-kill cannot guarantee physical restoration.

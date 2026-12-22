@@ -185,7 +185,7 @@ def main():
         if (not (sdk / '.git').exists() or release.run('git', '-C', sdk, 'rev-parse', 'HEAD')
                 != release.run('git', '-C', ROOT, 'rev-parse', 'HEAD:external/wooting-rgb-sdk')):
             parser.error('initialize the pinned RGB SDK submodule before packaging')
-        check_exports(args.rgb_sdk, 'wooting_rgb_', ['kbd_connected', 'close', 'direct_set_key',
+        check_exports(args.rgb_sdk, 'wooting_rgb_', ['kbd_connected', 'close',
                       'array_update_keyboard', 'array_auto_update', 'array_set_full', 'device_info', 'device_layout'])
         check_exports(args.analog_sdk, 'wooting_analog_', ['version_semver', 'initialise', 'uninitialise',
                       'set_keycode_mode', 'get_connected_devices_info', 'read_full_buffer_device'])

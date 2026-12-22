@@ -1,38 +1,11 @@
-use crate::effects::EffectKind;
 use crate::layout::KeyboardLayout;
 use crate::render::{PaletteName, RenderContext};
 use crate::sdk::rgb::WootingRgb;
-use crate::signals::{ProgramResult, SignalProgram, StaticEffectSignal};
+use crate::signals::{ProgramResult, SignalProgram};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 use underglow::animation::{AnimationClock, DEFAULT_SPEED};
-
-#[derive(Clone, Debug)]
-pub struct RunOptions {
-    pub speed: u32,
-    pub effect: EffectKind,
-    pub palette: PaletteName,
-    pub brightness: u8,
-    pub fps: u32,
-    pub seconds: Option<u64>,
-    pub continuous: bool,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        Self {
-            speed: DEFAULT_SPEED,
-            effect: EffectKind::Rainbow,
-            palette: PaletteName::Wooting,
-            brightness: underglow::DEFAULT_BRIGHTNESS,
-            fps: 30,
-            seconds: Some(10),
-            continuous: false,
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct SignalRunOptions {
@@ -46,27 +19,13 @@ pub struct SignalRunOptions {
 
 impl Default for SignalRunOptions {
     fn default() -> Self {
-        let run = RunOptions::default();
         Self {
-            palette: run.palette,
-            brightness: run.brightness,
-            fps: run.fps,
-            speed: run.speed,
-            seconds: run.seconds,
-            continuous: run.continuous,
-        }
-    }
-}
-
-impl From<&RunOptions> for SignalRunOptions {
-    fn from(options: &RunOptions) -> Self {
-        Self {
-            palette: options.palette,
-            brightness: options.brightness,
-            fps: options.fps,
-            speed: options.speed,
-            seconds: options.seconds,
-            continuous: options.continuous,
+            palette: PaletteName::Wooting,
+            brightness: underglow::DEFAULT_BRIGHTNESS,
+            fps: 30,
+            speed: DEFAULT_SPEED,
+            seconds: Some(10),
+            continuous: false,
         }
     }
 }
@@ -210,43 +169,6 @@ impl Session {
         }
     }
 }
-/// Own the complete lifecycle for every live mode. Preview paths never call this.
-pub fn run_session(
-    sdk_path: Option<&Path>,
-    options: &SignalRunOptions,
-    signal: &mut dyn SignalProgram,
-    warn_on_close_error: bool,
-    interrupted: &AtomicBool,
-) -> ProgramResult {
-    if interrupted.load(Ordering::SeqCst) {
-        return signal.shutdown(true);
-    }
-    let mut session = Session::open(sdk_path, options, signal)?;
-    let frame_time = Duration::from_secs_f64(1.0 / f64::from(options.fps));
-    let result = (|| -> ProgramResult {
-        loop {
-            let start = Instant::now();
-            if !session.step(signal, interrupted)? {
-                break;
-            }
-            if let Some(remaining) = frame_time.checked_sub(start.elapsed()) {
-                sleep_interruptibly(remaining, interrupted);
-            }
-        }
-        Ok(())
-    })();
-    if let Err(error) = session.close(
-        signal,
-        interrupted.load(Ordering::SeqCst) || result.is_err(),
-    ) && warn_on_close_error
-    {
-        eprintln!(
-            "warning: lighting restoration was not acknowledged, or input shutdown failed: {error}; stop other RGB writers or reconnect the keyboard if needed"
-        );
-    }
-    result
-}
-
 fn render_frame(
     keyboard: &WootingRgb,
     options: &SignalRunOptions,
@@ -270,77 +192,6 @@ fn render_frame(
     keyboard.set_frame(&frame)?;
     keyboard.update()?;
     Ok(())
-}
-
-pub fn run_effect(
-    keyboard: &WootingRgb,
-    options: &RunOptions,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut signal = StaticEffectSignal::new(options.effect);
-    run_frames(
-        keyboard,
-        &SignalRunOptions::from(options),
-        &mut signal,
-        interrupted,
-    )
-}
-
-fn run_frames(
-    keyboard: &WootingRgb,
-    options: &SignalRunOptions,
-    signal: &mut dyn SignalProgram,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let fps = options.fps.max(1);
-    let frame_time = Duration::from_secs_f64(1.0 / f64::from(fps));
-    let deadline = options
-        .seconds
-        .filter(|_| !options.continuous)
-        .map(|seconds| {
-            Instant::now()
-                .checked_add(Duration::from_secs(seconds))
-                .ok_or("run duration is too large")
-        })
-        .transpose()?;
-    let layout = KeyboardLayout::for_device(keyboard.info());
-    let mut tick = 0;
-    let epoch = Instant::now();
-
-    while !interrupted.load(Ordering::SeqCst)
-        && !signal.finished()
-        && deadline.is_none_or(|deadline| Instant::now() < deadline)
-    {
-        let started = Instant::now();
-        signal.tick(interrupted)?;
-        let ctx = RenderContext {
-            animation_seconds: epoch.elapsed().as_secs_f64() * f64::from(options.speed) / 100.0,
-            info: keyboard.info(),
-            layout: &layout,
-            brightness: options.brightness,
-            palette: options.palette,
-            tick,
-        };
-        signal.prepare_render(&ctx);
-        let frame = signal.render(&ctx);
-        keyboard.set_frame(&frame)?;
-        keyboard.update()?;
-        tick += 1;
-
-        if let Some(remaining) = frame_time.checked_sub(started.elapsed()) {
-            sleep_interruptibly(remaining, interrupted);
-        }
-    }
-
-    Ok(())
-}
-
-pub fn sleep_interruptibly(duration: Duration, interrupted: &AtomicBool) {
-    let deadline = Instant::now() + duration;
-    while Instant::now() < deadline && !interrupted.load(Ordering::SeqCst) {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        thread::sleep(remaining.min(Duration::from_millis(25)));
-    }
 }
 
 #[cfg(test)]
@@ -387,14 +238,13 @@ mod tests {
                 initialized: false,
                 stopped: false,
             };
-            let error = run_session(
+            let error = Session::open(
                 Some(Path::new("/missing-test-sdk")),
                 &SignalRunOptions::default(),
                 &mut signal,
-                true,
-                &AtomicBool::new(false),
             )
-            .unwrap_err();
+            .err()
+            .expect("the test session must fail to open");
             assert!(signal.initialized && signal.stopped);
             if fail_initialize {
                 assert!(error.to_string().contains("input initialization failed"));

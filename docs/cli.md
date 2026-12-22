@@ -1,7 +1,7 @@
 # Underglow CLI guide
 
-Use the CLI to control the persistent engine, preview effects, or run a
-foreground profile. Examples using `cargo run --` start from a source checkout.
+Use the CLI to control the persistent engine, validate profiles, and preview
+lighting offline. Examples using `cargo run --` start from a source checkout.
 With an installed build, use `underglow` in place of `cargo run --`. See
 [installation](install.md) for packages and compatibility aliases.
 
@@ -16,8 +16,8 @@ cargo run -- control settings --brightness 180 --fps 30
 cargo run -- control pause
 ```
 
-A fresh engine starts paused. Pause releases the keyboard and lets you run
-foreground diagnostics or effects. Studio and the optional
+A fresh engine starts paused. Pause releases the keyboard so other apps can
+write lighting. Studio and the optional
 [native controller](gui.md) share the same engine and saved setup library.
 See [engine controls and recovery](engine.md) for details.
 
@@ -57,6 +57,8 @@ another process. Underglow's existing controls handle selection and activation.
 | `preview_setup` | Renders the proposal at a simulated value and returns a PNG and a list of lit keys. |
 | `save_setup_copy` | Saves the reviewed proposal as a new library entry after the user asks to save. |
 | `delete_setup` | Deletes one inactive saved setup by ID after an explicit request. |
+| `inspect_engine` | Discovers and runs read-only commands from `underglow control`. |
+| `change_engine` | Runs the requested engine mutation using the same command parser and validation as `underglow control`. |
 
 To inspect the active setup, pass `current_setup_id` from `list_setups` as
 `setup_id` to `get_setup`. The `layers` array includes each layer's ID, name,
@@ -74,6 +76,31 @@ selection, and lighting state.
 `delete_setup` takes an exact `setup_id` from `list_setups`. It rejects the
 active setup and unknown IDs. The engine checks the library revision and
 current selection again before committing a deletion.
+
+### Use the same operations from MCP and the terminal
+
+Pass each argument after `underglow control` as a separate entry in the MCP
+tool's `arguments` array. For example, use `inspect_engine` with
+`{"arguments":["--help"]}` to list engine commands or
+`{"arguments":["library","--help"]}` for a command group. Use
+`change_engine` with `{"arguments":["settings","--brightness","180"]}` to
+set brightness. For commands that read JSON on stdin, supply that JSON as
+`payload`. Both tools use the engine configured for the MCP session.
+
+From a terminal, the same tool catalog and results are available through
+`underglow tools`:
+
+```sh
+underglow tools list
+underglow tools call list_setups
+underglow tools call get_setup '{"setup_id":"cpu-meter"}'
+```
+
+Use `underglow tools session` for a multi-step proposal. Send one
+`{"name":"get_setup","arguments":{"setup_id":"cpu-meter"}}` request per
+line and read one JSON result line. Keep the process open across
+`propose_edit`, `preview_setup`, and `save_setup_copy` so they can refer to
+the same proposal.
 
 ### Verify the workflow with Studio closed
 
@@ -117,24 +144,9 @@ restarted. Claude Code 2.1.207 reported the same stdio server connected using an
 isolated configuration. Its signed-in editing flow remains unverified. The
 stdio protocol and engine integration tests passed.
 
-## Common commands
+## Preview lighting offline
 
 ```sh
-# Device and layout
-cargo run -- info
-cargo run -- layout-info
-
-# Effects
-cargo run -- rainbow --brightness 128 --seconds 10 --fps 30
-cargo run -- effect comet --palette cyberpunk --brightness 128 --seconds 10 --fps 30
-
-# Direct signals
-cargo run -- signal run static-effect --effect comet --palette cyberpunk --seconds 10
-cargo run -- signal run focus-cockpit --focus-minutes 25 --break-minutes 5 --cycles 4 --dim
-cargo run -- signal run github-ci --repo owner/repo --branch main
-cargo run -- signal run app-aura --profile terminal --dim
-
-# Offline previews: no keyboard SDK, network, or token required.
 cargo run -- preview effect comet --ticks 3 --format ansi
 cargo run -- preview effect comet --ticks 3 --format json
 cargo run -- run --config examples/fixture-replay.toml --dry-run --preview --preview-format svg
@@ -158,7 +170,7 @@ Constellation, Heatmap and Afterimage use the same input backend. See
 [reactive effects](gui.md#new-effect-choices) and [engine settings](engine.md)
 for supported effects, brightness and timing.
 
-## Run from a profile
+## Use a profile with the engine
 
 Profiles are TOML files that let you save a signal, brightness, FPS, timing
 and integration settings. Ripples uses the same runtime and configuration as
@@ -167,14 +179,15 @@ animations and status modes.
 ```sh
 cargo run -- run --config examples/ripples.toml --dry-run
 cargo run -- run --config examples/ripples.toml --preview --preview-format json
-# Live keyboard input; Ctrl-C restores/releases lighting:
-cargo run -- run --config examples/ripples.toml
+# Select the profile and run it in the persistent engine.
+cargo run -- control select --config examples/ripples.toml
+cargo run -- control resume
 ```
 
 The example selects `[signal] kind = "ripples"`, brightness 255 (100%), palette `ocean`,
 30 FPS, and continuous operation. Set `[signal.ripples] analog_sdk_path` to
-override `WOOTING_ANALOG_SDK_PATH`. RGB-only modes never initialize analog input.
-`toy ripples` remains available and shares the same renderer and lifecycle.
+override `WOOTING_ANALOG_SDK_PATH`. RGB-only modes never initialize analog
+input. The offline Ripples preview uses the engine's renderer with synthetic key travel.
 
 ### Configuration compatibility
 
@@ -189,9 +202,8 @@ override `WOOTING_ANALOG_SDK_PATH`. RGB-only modes never initialize analog input
 - Dry-run validates configuration and constructs the selected mode without
   loading SDKs, polling APIs, or starting commands. Preview uses synthetic input.
   JSON/SVG stdout contains only the requested preview.
-- Foreground `run` reads configuration once. For live selection/settings,
-  persisted pause, and atomic configuration snapshots, use the engine controls.
-  Invalid engine selections leave its previous configuration and mode intact.
+- Use `control select` and `control resume` for live lighting. Invalid engine
+  selections leave the previous configuration in place.
 
 ### Validate and preview offline
 
@@ -208,32 +220,7 @@ cargo run -- run --config examples/fixture-replay.toml --dry-run --preview --pre
 cargo run -- run --config examples/fixture-replay.toml --dry-run --preview --preview-format svg > preview.svg
 ```
 
-### Run a profile
-
-```sh
-cargo run -- run --config examples/underglow.toml
-```
-
-This minimal Command Pulse profile wraps `make check`.
-
-```toml
-palette = "wooting"
-brightness = 128
-fps = 30
-continuous = true
-
-[signal]
-kind = "command-pulse"
-command = ["make", "check"]
-output = "inherit"
-summary = true
-timeout_seconds = 600
-success_hold_seconds = 3
-failure_hold_seconds = 6
-interrupted_hold_seconds = 2
-```
-
-See [`examples/`](../examples/) for ready-to-edit profiles.
+See [the examples directory](../examples/) for ready-to-edit profiles.
 
 The legacy sample paths `examples/wooting-signals.toml`,
 `examples/wooting-extension.toml` and `examples/wooting-hack.toml` remain usable.
@@ -253,16 +240,14 @@ To try the showcase profiles offline, use the same preview flags with
 
 ### Command Pulse
 
-Use this around local work that has a clear exit code: tests, builds, linters, deploy scripts, or long-running commands.
+Command Pulse uses the exit status of a local command, such as a build or
+test, as a lighting signal. Use
+[reviewed command sources in Studio](command-sources.md) to configure live
+command-backed lighting. The example profile can be validated offline.
 
 ```sh
-cargo run -- signal run command-pulse -- make check
-cargo run -- signal run command-pulse --cwd "$PWD" --env RUST_LOG=info --summary -- cargo test
-cargo run -- signal run command-pulse --timeout-seconds 120 -- cargo test
+cargo run -- run --config examples/command-pulse.toml --dry-run
 ```
-
-The command inherits output by default. Use `--summary` for a short
-completion line or `--output quiet` for lighting feedback alone.
 
 The command reports these lighting states.
 
@@ -277,9 +262,7 @@ The command reports these lighting states.
 Poll GitHub and show Actions / PR state on keyboard zones.
 
 ```sh
-export GITHUB_TOKEN=ghp_... # optional for public repos; recommended for private repos/rate limits
-cargo run -- signal run github-ci --repo owner/repo --branch main
-cargo run -- signal run github-ci --repo owner/repo --pull-request 123 --poll-seconds 60
+cargo run -- run --config examples/github-ci.toml --dry-run
 ```
 
 Dry-run output shows only the names of token environment variables.
@@ -289,8 +272,8 @@ Dry-run output shows only the names of token environment variables.
 Render focus and break progress on the function row, with paused, dim, meeting-safe, and overtime modes.
 
 ```sh
-cargo run -- signal run focus-cockpit --focus-minutes 25 --break-minutes 5 --cycles 4 --dim
-cargo run -- signal run focus-cockpit --meeting-safe --dim
+cargo run -- control select --preset focus-cockpit
+cargo run -- control resume
 ```
 
 ### Market Pulse and Sports / Racing Alerts
@@ -340,14 +323,13 @@ The sports or racing response uses this shape.
 App Aura uses manual profiles and requires no macOS Accessibility permission.
 
 ```sh
-cargo run -- signal run app-aura --profile terminal --dim
-cargo run -- signal run app-aura --profile meeting --dim
+cargo run -- run --config examples/app-aura.toml --preview
 ```
 
 Soundwave uses manual levels and requires explicit opt-in.
 
 ```sh
-cargo run -- signal run soundwave --enabled --level 0.7 --bass 0.4
+cargo run -- run --config examples/soundwave.toml --preview
 ```
 
 Use the [hardware-free disk utilization preview](command-sources.md) to render

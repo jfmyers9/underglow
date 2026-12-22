@@ -1,5 +1,5 @@
 use super::rgb_ffi::{RgbSdk, SdkLoadError};
-use crate::render::{Color, Frame, MAX_COLUMNS, MAX_ROWS};
+use crate::render::{Frame, MAX_COLUMNS, MAX_ROWS};
 use std::ffi::CStr;
 use std::path::Path;
 
@@ -13,15 +13,6 @@ pub enum WootingError {
     NoKeyboard,
     #[error("Wooting RGB SDK returned no device info")]
     MissingDeviceInfo,
-    #[error(
-        "coordinate ({row}, {column}) outside connected device bounds {max_rows}x{max_columns}"
-    )]
-    OutOfBounds {
-        row: u8,
-        column: u8,
-        max_rows: u8,
-        max_columns: u8,
-    },
     #[error("Wooting RGB SDK call failed: {0}")]
     SdkCall(&'static str),
 }
@@ -65,18 +56,6 @@ impl WootingRgb {
         &self.info
     }
 
-    pub fn direct_set_key(&self, row: u8, column: u8, color: Color) -> Result<(), WootingError> {
-        self.check_bounds(row, column)?;
-        if self
-            .sdk
-            .direct_set_key(row, column, color.red, color.green, color.blue)
-        {
-            Ok(())
-        } else {
-            Err(WootingError::SdkCall("wooting_rgb_direct_set_key"))
-        }
-    }
-
     pub fn set_frame(&self, frame: &Frame) -> Result<(), WootingError> {
         if self.sdk.array_set_full(frame.as_bytes()) {
             Ok(())
@@ -103,19 +82,6 @@ impl WootingRgb {
             Ok(())
         } else {
             Err(WootingError::SdkCall("wooting_rgb_close"))
-        }
-    }
-
-    fn check_bounds(&self, row: u8, column: u8) -> Result<(), WootingError> {
-        if row < self.info.max_rows && column < self.info.max_columns {
-            Ok(())
-        } else {
-            Err(WootingError::OutOfBounds {
-                row,
-                column,
-                max_rows: self.info.max_rows,
-                max_columns: self.info.max_columns,
-            })
         }
     }
 }

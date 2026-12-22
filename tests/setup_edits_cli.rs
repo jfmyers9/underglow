@@ -1086,6 +1086,66 @@ fn current_stdio_mcp_previews_and_stores_a_copy_without_studio_or_hardware() {
     mcp_round_trip(true);
 }
 
+#[test]
+fn terminal_tool_session_preserves_proposals() {
+    use std::io::{BufRead, BufReader};
+
+    let mut engine = Harness::new(include_str!("../examples/layers-profile.toml"));
+    engine.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(include_str!("../examples/cpu-meter.json")),
+        true,
+    );
+    let initial = engine.disk();
+    let mut client = engine
+        .command()
+        .args(["tools", "session"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = client.stdin.take().unwrap();
+    let mut output = BufReader::new(client.stdout.take().unwrap());
+    let mut call = |name: &str, arguments: Value| {
+        writeln!(input, "{}", json!({"name": name, "arguments": arguments})).unwrap();
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).unwrap() > 0);
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_ne!(reply["isError"], true, "{reply}");
+        reply
+    };
+    let inspected = call("get_setup", json!({"setup_id": "cpu-meter"}));
+    let proposal = call(
+        "propose_edit",
+        json!({
+            "setup_id": "cpu-meter",
+            "revision_token": inspected["structuredContent"]["revision_token"],
+            "edits": [{"layer_id": "meter", "keys": ["W"]}]
+        }),
+    );
+    let preview = call(
+        "preview_setup",
+        json!({
+            "proposal_id": proposal["structuredContent"]["proposal_id"],
+            "signal_id": "load",
+            "value_bp": 10000
+        }),
+    );
+    assert_eq!(preview["structuredContent"]["lit_keys"], json!(["W"]));
+    assert_eq!(engine.disk(), initial);
+    let saved = call(
+        "save_setup_copy",
+        json!({
+            "proposal_id": proposal["structuredContent"]["proposal_id"],
+            "name": "Terminal copy"
+        }),
+    );
+    assert_eq!(saved["structuredContent"]["name"], "Terminal copy");
+    drop(input);
+    assert!(client.wait().unwrap().success());
+    engine.stop();
+}
+
 fn mcp_round_trip(current: bool) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use std::io::{BufRead, BufReader};
@@ -1194,8 +1254,11 @@ fn mcp_round_trip(current: bool) {
         );
     }
     let tools = rpc("tools/list", json!({}));
+    let terminal_catalog = engine.command().args(["tools", "list"]).output().unwrap();
+    assert!(terminal_catalog.status.success());
+    let terminal_catalog: Value = serde_json::from_slice(&terminal_catalog.stdout).unwrap();
+    assert_eq!(terminal_catalog["tools"], tools["tools"]);
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 7);
     let delete = tools
         .iter()
         .find(|tool| tool["name"] == "delete_setup")
@@ -1210,6 +1273,27 @@ fn mcp_round_trip(current: bool) {
     }
     let mut call =
         |name: &str, args: Value| rpc("tools/call", json!({"name": name, "arguments": args}));
+    if current {
+        let help = call(
+            "inspect_engine",
+            json!({"arguments": ["library", "--help"]}),
+        );
+        assert!(
+            help["structuredContent"]["help"]
+                .as_str()
+                .unwrap()
+                .contains("update")
+        );
+        let shown = call("inspect_engine", json!({"arguments": ["setup", "show"]}));
+        assert_eq!(shown["structuredContent"]["setup"], original);
+        let forbidden = call("inspect_engine", json!({"arguments": ["stop"]}));
+        assert_eq!(forbidden["isError"], true);
+        let bad_state_dir = call(
+            "inspect_engine",
+            json!({"arguments": ["--state-dir", "/unused", "status"]}),
+        );
+        assert_eq!(bad_state_dir["isError"], true);
+    }
     let listed = call("list_setups", json!({}));
     let library = &listed["structuredContent"];
     let active_id = &library["current_setup_id"];
@@ -1349,11 +1433,11 @@ fn mcp_round_trip(current: bool) {
     assert_eq!(saved_doc, expected);
     assert_eq!(call("propose_edit", plans(json!(["W"])))["isError"], true);
 
-    let current = call("get_setup", json!({"setup_id": "cpu-meter"}));
+    let current_setup = call("get_setup", json!({"setup_id": "cpu-meter"}));
     let stale = call(
         "propose_edit",
         json!({
-            "setup_id": "cpu-meter", "revision_token": current["structuredContent"]["revision_token"],
+            "setup_id": "cpu-meter", "revision_token": current_setup["structuredContent"]["revision_token"],
             "edits": [{"layer_id": "meter", "keys": ["W"]}]
         }),
     );
@@ -1361,7 +1445,7 @@ fn mcp_round_trip(current: bool) {
     let fresh = call(
         "propose_edit",
         json!({
-            "setup_id": "cpu-meter", "revision_token": current["structuredContent"]["revision_token"],
+            "setup_id": "cpu-meter", "revision_token": current_setup["structuredContent"]["revision_token"],
             "edits": [{"layer_id": "meter", "keys": ["A"]}]
         }),
     );
@@ -1427,6 +1511,23 @@ fn mcp_round_trip(current: bool) {
             .contains("Unknown saved setup")
     );
     assert_eq!(engine.disk(), after_delete_bytes);
+
+    if current {
+        let library = engine.call(&["library", "list"], None, true);
+        let revision = library["library"]["revision"].as_u64().unwrap();
+        let rename = |revision: u64| {
+            json!({
+                "arguments": ["library", "update", "--expected-revision", revision.to_string()],
+                "payload": {"op": "rename", "id": id, "name": "CPU Amber renamed"}
+            })
+        };
+        let stale = call("change_engine", rename(revision - 1));
+        assert_eq!(stale["isError"], true);
+        assert_eq!(engine.disk(), after_delete_bytes);
+        let changed = call("change_engine", rename(revision));
+        assert_eq!(changed["structuredContent"]["ok"], true, "{changed}");
+        expected["name"] = json!("CPU Amber renamed");
+    }
 
     engine.stop();
     let offline = call("list_setups", json!({}));

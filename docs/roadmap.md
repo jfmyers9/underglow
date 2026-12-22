@@ -100,10 +100,9 @@ results. [Local test package guide](studio-testing.md) · [Release requirements]
 
 ## Engine and compatibility
 
-Studio, the native companion and the CLI use one local engine. One Underglow
-process owns the keyboard session at a time. On pause or shutdown, the engine
-attempts to restore the keyboard's normal lighting and reports release
-failures. Foreground hardware commands coordinate with that ownership.
+Studio, the native companion, the CLI, and MCP use one local engine. The
+engine owns the keyboard session. On pause or shutdown, it attempts to
+restore the keyboard's normal lighting and reports release failures.
 [Engine behavior](engine.md) · [Hardware diagnostics](hardware.md)
 
 The engine validates versioned setups and saves them atomically. Keep legacy

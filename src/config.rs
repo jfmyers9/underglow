@@ -1,6 +1,6 @@
 use crate::effects::EffectKind;
 use crate::render::PaletteName;
-use crate::runner::{RunOptions, SignalRunOptions};
+use crate::runner::SignalRunOptions;
 use crate::signals::{
     AppAuraConfig, CommandPulseConfig, FixtureConfig, FocusConfig, GitHubCiConfig, MarketConfig,
     SignalConfig, SoundwaveConfig, SportsConfig,
@@ -167,17 +167,17 @@ impl RuleConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        let run = RunOptions::default();
+        let run = SignalRunOptions::default();
         Self {
             schema_version: 1,
             sdk_path: None,
-            effect: run.effect,
+            effect: EffectKind::Rainbow,
             palette: run.palette,
             brightness: run.brightness,
             fps: run.fps,
             speed: run.speed,
             seconds: run.seconds,
-            continuous: false,
+            continuous: run.continuous,
             warn_on_close_error: true,
             signal: None,
             setup: None,

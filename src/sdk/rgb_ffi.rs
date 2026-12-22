@@ -30,7 +30,6 @@ pub enum SdkLoadError {
 
 type KbdConnected = unsafe extern "C" fn() -> bool;
 type Close = unsafe extern "C" fn() -> bool;
-type DirectSetKey = unsafe extern "C" fn(u8, u8, u8, u8, u8) -> bool;
 type ArrayUpdateKeyboard = unsafe extern "C" fn() -> bool;
 type ArrayAutoUpdate = unsafe extern "C" fn(bool);
 type ArraySetFull = unsafe extern "C" fn(*const u8) -> bool;
@@ -41,7 +40,6 @@ pub struct RgbSdk {
     _library: Library,
     kbd_connected: KbdConnected,
     close: Close,
-    direct_set_key: DirectSetKey,
     array_update_keyboard: ArrayUpdateKeyboard,
     array_auto_update: ArrayAutoUpdate,
     array_set_full: ArraySetFull,
@@ -72,7 +70,6 @@ impl RgbSdk {
     fn from_library(library: Library) -> Result<Self, SdkLoadError> {
         let kbd_connected = load_symbol(&library, b"wooting_rgb_kbd_connected\0")?;
         let close = load_symbol(&library, b"wooting_rgb_close\0")?;
-        let direct_set_key = load_symbol(&library, b"wooting_rgb_direct_set_key\0")?;
         let array_update_keyboard = load_symbol(&library, b"wooting_rgb_array_update_keyboard\0")?;
         let array_auto_update = load_symbol(&library, b"wooting_rgb_array_auto_update\0")?;
         let array_set_full = load_symbol(&library, b"wooting_rgb_array_set_full\0")?;
@@ -83,7 +80,6 @@ impl RgbSdk {
             _library: library,
             kbd_connected,
             close,
-            direct_set_key,
             array_update_keyboard,
             array_auto_update,
             array_set_full,
@@ -101,12 +97,6 @@ impl RgbSdk {
     pub fn close(&self) -> bool {
         // SAFETY: See `kbd_connected`.
         unsafe { (self.close)() }
-    }
-
-    pub fn direct_set_key(&self, row: u8, column: u8, red: u8, green: u8, blue: u8) -> bool {
-        // SAFETY: See `kbd_connected`. Scalar arguments are range-checked by
-        // the safe wrapper before this is called.
-        unsafe { (self.direct_set_key)(row, column, red, green, blue) }
     }
 
     pub fn array_update_keyboard(&self) -> bool {

@@ -34,8 +34,8 @@ git submodule update --init --recursive
 Linux may also need udev rules or permissions for access to the keyboard's HID
 interface.
 
-If SDK discovery fails, pass `--sdk-path` for a foreground command or set
-`WOOTING_RGB_SDK_PATH` before starting the engine. For example, on macOS use
+If SDK discovery fails, pass `--sdk-path` when starting the engine or set
+`WOOTING_RGB_SDK_PATH` in its environment. For example, on macOS use
 
 ```sh
 export WOOTING_RGB_SDK_PATH="$PWD/external/wooting-rgb-sdk/mac/libwooting-rgb-sdk.dylib"
@@ -45,13 +45,10 @@ Use the matching `.so` path on Linux.
 
 ## Check the keyboard
 
-Pause lighting in Studio or run `underglow control pause` before opening a
-foreground RGB session. Then run these commands from the repository root.
-
-```sh
-cargo run -- info
-cargo run -- test --brightness 96 --seconds 3
-```
+Use the Studio keyboard status or run `underglow control status` against
+the running engine. To test lighting, select a saved effect in Studio,
+resume, then pause to verify that the keyboard returns to its previous
+lighting.
 
 ## Analog SDK for Ripples
 
@@ -70,13 +67,12 @@ check udev permissions for the keyboard's HID interfaces.
 
 ```sh
 export WOOTING_ANALOG_SDK_PATH="/absolute/path/to/release/libwooting_analog_sdk_dist.dylib"
-cargo run -- toy ripples --palette ocean
-# To stop automatically after 20 seconds:
-cargo run -- toy ripples --seconds 20 --brightness 180 --fps 30
+# Start the engine with this environment, then select Ripples in Studio.
+cargo run -- engine
 ```
 
-Pass `--analog-sdk-path` to set the path for a single command. Use the matching
-`.so` path on Linux.
+For a specific Ripples profile, set `analog_sdk_path` under
+`[signal.ripples]`. Use the matching `.so` path on Linux.
 
 ### Keyboard and input coverage
 
@@ -90,8 +86,8 @@ firmware remaps and layers on the keyboard. Typing still reaches the focused app
 
 Wootility handles keyboard configuration. Underglow owns the RGB frame while
 active. Pause lighting to release it before editing lighting in Wootility.
-Avoid simultaneous writes from competing RGB apps. Foreground commands attempt
-to restore lighting and close the SDK on normal exit, Ctrl-C and runtime
+Avoid simultaneous writes from competing RGB apps. The engine attempts to
+restore lighting and close the SDK on pause, normal shutdown and runtime
 errors. Crashes and force-kill can prevent cleanup.
 
 ### Hardware findings
@@ -110,64 +106,24 @@ dashboard mapping, reconnect, sleep/wake and handoff on the platforms you test.
 
 ## Repeatable coexistence checks
 
-Use `doctor` to check SDK access and cleanup, then observe the keyboard to
-verify restoration.
-
-```sh
-# Open/check/close RGB, without painting an animation. Analog SDK is not required.
-cargo run -- doctor
-
-# Explicit three-second comet probe at low brightness, followed by restore/close.
-cargo run -- doctor --probe-rgb --seconds 3 --brightness 48
-
-# Also test the ripple analog backend while the RGB session is open.
-# Set WOOTING_ANALOG_SDK_PATH first, or pass --analog-sdk-path.
-cargo run -- doctor --probe-rgb --analog --json
-```
-
-Opening the RGB SDK initializes a lighting session, and closing it requests
-restoration, even without `--probe-rgb`. Pause the engine before running
-`doctor`. The optional analog check uses the single-80HE backend and omits
-key activity from its report. RGB-only checks require only the RGB SDK.
-
-The report separates enumeration, usable metadata, optional frame writes,
-optional analog access, and SDK cleanup acknowledgements. `--json` emits the
-report on stdout. Application diagnostics go to stderr. Failure or interruption
-exits nonzero, with cleanup attempted before the report. Verify visual
-restoration and access separately from SDK reset acknowledgements. SDK calls
-may have their own timeout, which can delay interruption. An invalid explicit
-`--sdk-path` or `WOOTING_RGB_SDK_PATH` causes the command to fail.
-
-For a coexistence test, repeat the same probe under each condition below.
-Start with Wootility idle, then test live lighting edits, App Linking and
-profile switches. Manage Wootility and its Background Service manually and
-verify which processes are running.
+Use the [Studio hardware checklist](studio-testing.md#test-the-installed-pair)
+for a full run. Resume a low-brightness effect, check the engine status and
+watch the keyboard. Pause in Studio after each check and verify normal
+lighting returns and Wootility can edit it.
 
 | Scenario | What to observe |
 | --- | --- |
 | Wootility and Background Service stopped | Baseline communication and restoration |
-| Only Wootility running, initially idle | SDK results, stable effect, post-exit editing |
-| Only Background Service running | Stable effect; profile switches as a separate case |
-| Both running, initially idle | Same checks, then live edits/profile changes separately |
-| Ctrl-C during a longer probe | Incomplete probe reported; cleanup acknowledged; normal lighting returns |
-| Unplug during a probe, then reconnect | Clear error and cleanup attempt; a fresh command works after reconnect |
-| Sleep/wake during a longer probe | Record actual behavior; check recovery and whether pause is respected |
+| Wootility or Background Service running | Stable effect and post-pause editing |
+| Unplug and reconnect while lighting is running | Engine status, reconnect, and restoration |
+| Sleep and wake while lighting is running | Recovery and whether the previous pause state is respected |
 
-Use `--seconds 30` for interruption/reconnection checks. Do not force a host to
-sleep or change profiles without coordinating with the person using it. After
-every run, verify both **normal lighting returned** and **Wootility can edit it**.
-Run ripples separately to check physical key alignment and document light-bar
-behavior.
-
-When comparing results, record OS/architecture, keyboard/firmware, RGB SDK
-revision, Wootility version, process state, command/report, and the person's
-observations. Repeat on Linux with appropriate HID permissions before claiming
-Linux compatibility. Keep the SDK response-size fix in place throughout these
-tests.
+Use a Ripples setup to check physical key alignment. Record the host OS,
+firmware, SDK and Wootility versions, engine status, and what you saw.
 
 ## Troubleshooting
 
 - `failed to load Wooting RGB SDK`: build the SDK and pass `--sdk-path`, or set `WOOTING_RGB_SDK_PATH`.
 - `no Wooting RGB keyboard found`: confirm the keyboard is connected and supported by the RGB SDK.
-- No lighting change: try `cargo run -- info`, then a short `test`, and verify OS HID permissions.
-- Close/reset warning after an effect: the SDK did not acknowledge `wooting_rgb_close()`. If lighting is not restored, rerun `cargo run -- info`, try a short `test`, or unplug/replug the keyboard.
+- No lighting change: check `underglow control status` and verify OS HID permissions.
+- Lighting did not restore after pausing: check the engine status for a reset error, then unplug and reconnect the keyboard if needed.
