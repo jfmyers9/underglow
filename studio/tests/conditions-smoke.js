@@ -117,14 +117,21 @@
     const replace = await see('.battery-status input[type="checkbox"]');
     await wait("replacement requires consent",()=>!replace.checked && count(".battery-legend i")===3);
     replace.click();
-    await click("Replace and add layers");
-    await wait("replace pulse",()=>selected("Charging pulse") && count(".layer")===3 && amber());
+    await click("Replace and add group");
+    const grouped=()=>find(".group-title[aria-pressed=true]") && find(".battery-limits") && count(".layer")===3 && amber();
+    const flatten=async()=>{
+      await click("Ungroup");
+      await click("Ungroup","dialog");
+      await wait("flat v9 compatibility",()=>!find(".group-title") && selected("Charging pulse") && amber());
+    };
+    await wait("replace pulse",grouped);
     await click("↶ Undo");
     await wait("replacement undo",()=>count(".layer")===1 && count(".cap.lit")===0);
     await click("New setup");
     (await starter(".starters")).click();
     await click("Create setup");
-    await wait("starter in new setup",()=>selected("Charging pulse") && count(".layer")===3 && amber());
+    await wait("starter in new setup",grouped);
+    await flatten();
     find(".layer:last-child button").click();
     await wait("low battery",()=>selected("Low battery") && find(".condition-state")?.textContent==="Active");
     (await see('[aria-label="Edit Show when"]')).click();
@@ -152,11 +159,14 @@
     await click("↶ Undo");
     await wait("undo mode",()=>find(".condition-summary b")?.textContent==="All" && amber());
     await click("↶ Undo");
+    await wait("undo ungroup",()=>!!find(".group-title"));
+    await click("↶ Undo");
     await wait("undo new starter",()=>count(".layer")===1 && count(".cap.lit")===0);
     await click("New setup");
     (await starter(".starters")).click();
     await click("Create setup");
-    await wait("starter before save",amber);
+    await wait("starter before save",grouped);
+    await flatten();
     await click("Save setup");
     await wait("review all rules",()=>count(".binding-review section")===3 &&
       find(".binding-review")?.textContent.includes("Battery level ≥ 15% and Battery level < 30%"));

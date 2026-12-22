@@ -61,6 +61,11 @@ pub enum Edit {
         convert_battery: bool,
         change: Change,
     },
+    GroupBatteryStatus {
+        name: String,
+        members: Vec<String>,
+        custom_id: Option<String>,
+    },
     CreateGroup {
         name: String,
         members: Vec<String>,
@@ -423,6 +428,7 @@ pub struct View {
     overrides: BTreeMap<String, Option<i64>>,
     layers: Vec<LayerView>,
     layer_groups: Vec<LayerGroup>,
+    battery_candidates: Vec<battery_status::Candidate>,
     animated: bool,
 }
 
@@ -518,6 +524,7 @@ impl Draft {
         View {
             schema_version: self.doc.schema_version,
             layer_groups: self.doc.layer_groups.clone(),
+            battery_candidates: battery_status::candidates(&self.doc),
             generation: self.generation.to_string(),
             name: self.doc.name.clone(),
             dirty: self.doc != self.base,
@@ -848,6 +855,11 @@ impl Draft {
                 )?;
                 edit_layer(&mut doc, id, change)?;
             }
+            Edit::GroupBatteryStatus {
+                name,
+                members,
+                custom_id,
+            } => groups::group_battery(&mut doc, name, members, custom_id.as_deref())?,
             Edit::CreateGroup { name, members } => groups::create(&mut doc, name, members)?,
             Edit::Group { id, change } => groups::change(&mut doc, id, change)?,
             Edit::Layer { id, change } => edit_layer(&mut doc, id, change)?,

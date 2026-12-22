@@ -1,6 +1,8 @@
 //! Mutate a draft candidate only. The caller recomputes the minimum schema
 //! and compiles the complete result before publishing it.
-use super::{ComparisonRef, LayerGroup, MAX_LAYERS, SetupDocument, label, thresholds};
+use super::{
+    BatteryMembers, ComparisonRef, LayerGroup, MAX_LAYERS, SetupDocument, label, thresholds,
+};
 use crate::setup::{Renderer, Target};
 use serde::Deserialize;
 use std::{collections::BTreeMap, ops::Range};
@@ -75,6 +77,62 @@ fn display_name(name: &str) -> Result<String, String> {
         return Err("Enter a group name up to 128 bytes without control characters.".into());
     }
     Ok(name.into())
+}
+
+/// Recognize by stack order and validated behavior. Never rebuild the
+/// layers from the template or infer a role from a display name.
+pub fn recognize_battery(
+    doc: &SetupDocument,
+    layers: &[crate::setup::Layer],
+) -> Result<BatteryMembers, String> {
+    super::validate_battery(doc, layers)?;
+    Ok(BatteryMembers {
+        low: layers[0].id.clone(),
+        critical: layers[1].id.clone(),
+        charging: layers[2].id.clone(),
+    })
+}
+
+pub fn group_battery(
+    doc: &mut SetupDocument,
+    name: &str,
+    ids: &[String],
+    custom_id: Option<&str>,
+) -> Result<(), String> {
+    let layers = doc
+        .layers
+        .windows(3)
+        .find(|layers| ids.len() == 3 && layers.iter().all(|l| ids.contains(&l.id)))
+        .ok_or("Choose three adjacent battery layers.")?;
+    let members = recognize_battery(doc, layers)?;
+    let name = display_name(name)?;
+    if let Some(id) = custom_id {
+        let original = doc
+            .layer_groups
+            .iter_mut()
+            .find(|g| g.id() == id)
+            .ok_or("Group no longer exists.")?;
+        if !matches!(original,LayerGroup::Custom{members,..} if members.len()==3 && members.iter().all(|m|ids.contains(m)))
+        {
+            return Err("Review the three members of this custom group again.".into());
+        }
+        *original = LayerGroup::BatteryStatus {
+            id: id.into(),
+            name,
+            members,
+        };
+    } else {
+        if ids.iter().any(|id| parent(doc, id).is_some()) {
+            return Err("These layers already belong to a group.".into());
+        }
+        doc.layer_groups.push(LayerGroup::BatteryStatus {
+            id: fresh_id(doc),
+            name,
+            members,
+        });
+        sort_groups(doc);
+    }
+    Ok(())
 }
 
 /// Accept a checklist in any order. Never rearrange the layers to make it fit.

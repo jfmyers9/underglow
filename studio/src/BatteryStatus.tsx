@@ -1,6 +1,6 @@
 import { parentOf } from "./groups";
 import { useState } from "react";
-import type { Draft, Edit, Layer, Signal } from "./draft";
+import type { Draft, Layer, Signal, useDraft } from "./draft";
 import { Dialog } from "./Dialog";
 import { display, labels, override, presets } from "./signals";
 import { overlaps } from "./scale";
@@ -23,9 +23,10 @@ function Choice({draft, metric, options, value, select}:{
 }
 
 export function BatteryStatus({draft,layer,newSetup,edit,close,error}:{
-  draft:Draft; layer?:Layer; newSetup:boolean; edit:(edit:Edit)=>Promise<Draft|undefined>;
+  draft:Draft; layer?:Layer; newSetup:boolean; edit:ReturnType<typeof useDraft>["edit"];
   close:()=>void; error:string;
 }) {
+  const [generation]=useState(draft.generation);
   const matches=(metric:Signal["metric"])=>newSetup?[]:draft.signals.filter(s=>
     s.metric===metric && s.min_bp===0 && s.max_bp===10000);
   const levels=matches("battery.level"), chargers=matches("battery.charging");
@@ -49,13 +50,13 @@ export function BatteryStatus({draft,layer,newSetup,edit,close,error}:{
   async function apply() {
     if (blocked) return;
     setPending(true);
-    if (await edit({kind:"battery-status",new_setup:newSetup,level,charging,replace:remove})) close();
+    if (await edit({kind:"battery-status",new_setup:newSetup,level,charging,replace:remove},undefined,generation)) close();
     else setPending(false);
   }
   return <Dialog title="Battery status" close={close}>
     <div className="battery-status">
       <div className="battery-review">
-        <p>{newSetup?"Start a new draft with":"Add"} three editable layers on the four arrow keys.</p>
+        <p>{newSetup?"Start a new draft with":"Add"} a group of three layers on the arrow keys. Edit both cutoffs together after adding it.</p>
         <div className="battery-legend">
           <span><i style={{background:"#00ff00"}}/><b>Charging pulse</b>Charging · faster at lower levels</span>
           <span><i style={{background:"#ff2323"}}/><b>Critical battery</b>Off charge · below 15%</span>
@@ -78,7 +79,7 @@ export function BatteryStatus({draft,layer,newSetup,edit,close,error}:{
       <div className="actions">
         <button disabled={pending} onClick={close}>Cancel</button>
         <button className="primary" disabled={blocked} onClick={apply}>
-          {newSetup?"Create setup":remove?"Replace and add layers":"Add 3 layers"}
+          {newSetup?"Create setup":remove?"Replace and add group":"Add group"}
         </button>
       </div>
     </div>

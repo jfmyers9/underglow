@@ -64,7 +64,8 @@ export function coverage(target: Target) {
 export function overlaps(target: Target, layer: Layer) {
   const other = layer.target;
   if (!layer.enabled || !other) return false;
-  if (other.kind==="whole" || target.kind==="whole") return true;
+  if (other.kind==="whole") return target.kind==="whole" || target.keys.some(k=>k.toLowerCase()!=="lightbar");
+  if (target.kind==="whole") return other.keys.some(k=>k.toLowerCase()!=="lightbar");
   const names = new Set(target.keys.map(k=>k.toLowerCase()));
   return other.keys.some(k=>names.has(k.toLowerCase()));
 }
@@ -72,7 +73,8 @@ export function overlaps(target: Target, layer: Layer) {
 export function covers(upper: Layer, lower: Layer) {
   if (!upper.opaque || (upper.visualization?.kind!=="color-scale" && upper.visualization?.kind!=="signal-pulse") ||
       !upper.enabled || !lower.enabled || !upper.target || !lower.target) return false;
-  if (upper.target.kind==="whole") return true;
+  if (upper.target.kind==="whole") return lower.target.kind==="whole" ||
+    lower.target.keys.every(k=>k.toLowerCase()!=="lightbar");
   if (lower.target.kind==="whole") return false;
   const names = new Set(upper.target.keys.map(k=>k.toLowerCase()));
   return lower.target.keys.every(k=>names.has(k.toLowerCase()));

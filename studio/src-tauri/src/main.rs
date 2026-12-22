@@ -225,6 +225,11 @@ fn main() {
                 return;
             }
             if smoke {
+                // A fully occluded WebKit view pauses live samples and frame requests.
+                #[cfg(target_os = "macos")]
+                if groups_smoke || conditions_smoke {
+                    let _ = view.window().set_always_on_top(true);
+                }
                 let _ = view.window().show();
                 let _ = view.window().set_focus();
                 // Hidden WebKit windows can suspend JS timers entirely.

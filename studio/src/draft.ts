@@ -59,6 +59,7 @@ export type VisualizationReading = {
 export type Origin = { generation: string; id: string; revision: string; library_revision: string };
 export type Draft = {
   layer_groups: LayerGroup[];
+  battery_candidates: {ids:string[]; problem:string|null}[];
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
   overrides: Record<string, number | null>;
@@ -96,6 +97,7 @@ export type GroupChange = Extract<Change,{kind:"move"|"enable"|"name"|"set-targe
 export type Edit =
   | {kind:"edit-battery-status";id:string;critical_milli:number;warning_milli:number;target?:Target}
   | {kind:"resolve-layer";id:string;group_id:string;unlink:string[];convert_battery:boolean;change:Change}
+  | { kind:"group-battery-status"; members:string[]; name:string; custom_id?:string }
   | { kind:"create-group"; name:string; members:string[] }
   | { kind:"group"; id:string; change:GroupChange }
   | {kind:"simulate-batch"; inputs:PreviewInput[]}
@@ -243,7 +245,9 @@ export function useDraft(active: Origin | null, refresh: () => void) {
         const added = edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
             ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
-        const newGroup = (edit.kind==="create-group" || (edit.kind==="group" && edit.change.kind==="duplicate")) &&
+        const newGroup = edit.kind==="battery-status" ? next.layer_groups.at(-1) :
+          (edit.kind==="create-group" || edit.kind==="group-battery-status" ||
+            (edit.kind==="group" && edit.change.kind==="duplicate")) &&
           next.layer_groups.find(g => !current.current?.layer_groups.some(old => old.id===g.id));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
         accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));

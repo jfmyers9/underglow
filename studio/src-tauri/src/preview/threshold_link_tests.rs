@@ -267,3 +267,99 @@ fn changing_both_rows_on_one_layer_cannot_bypass_a_shared_control() {
     edit(&mut editor, update(17000)).unwrap();
     assert_eq!(rule, json!(editor.draft.doc.layers[0].show_when));
 }
+
+#[test]
+fn flat_battery_recognition_is_opt_in_atomic_and_rechecks_the_review() {
+    let flat: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/battery-context.json")).unwrap();
+    let mut editor = editor_with(flat.clone());
+    let view = json!(editor.draft.view());
+    assert_eq!(view["schema_version"], 9);
+    assert_eq!(view["layer_groups"], json!([]));
+    assert!(view["battery_candidates"][0]["problem"].is_null());
+    let request = json!({"kind":"group-battery-status","name":"Alerts","members":view["battery_candidates"][0]["ids"]});
+    let reviewed = view["generation"].as_str().unwrap();
+    let mut rule = view["layers"][1]["show_when"].clone();
+    rule["conditions"][1]["value_milli"] = json!(20000);
+    let mismatch = edit(
+        &mut editor,
+        json!({"kind":"layer","id":"battery-critical",
+        "change":{"kind":"set-conditions","group":rule}}),
+    )
+    .unwrap();
+    assert!(
+        mismatch["battery_candidates"][0]["problem"]
+            .as_str()
+            .unwrap()
+            .contains("20%")
+    );
+    assert!(
+        editor
+            .edit(
+                reviewed,
+                serde_json::from_value(request.clone()).unwrap(),
+                None
+            )
+            .is_err()
+    );
+    reject(&mut editor, request.clone());
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    let clock = editor.start;
+    let grouped = edit(&mut editor, request.clone()).unwrap();
+    assert_eq!(grouped["schema_version"], 10);
+    assert_eq!(grouped["layer_groups"][0]["kind"], "battery-status");
+    assert_eq!(grouped["layers"], view["layers"]);
+    assert_eq!(editor.start, clock);
+    reject(&mut editor, request);
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, flat);
+}
+
+#[test]
+fn repeated_starters_and_upgraded_custom_links_have_independent_controls() {
+    let mut editor = Editor::new().unwrap();
+    let add = |new_setup| json!({"kind":"battery-status","new_setup":new_setup});
+    edit(&mut editor, add(true)).unwrap();
+    let both = edit(&mut editor, add(false)).unwrap();
+    assert_eq!(both["signals"].as_array().unwrap().len(), 2);
+    let groups = &both["layer_groups"];
+    assert_eq!(groups.as_array().unwrap().len(), 2);
+    assert_ne!(groups[0]["id"], groups[1]["id"]);
+    let edited=edit(&mut editor,json!({"kind":"edit-battery-status","id":groups[1]["id"],"critical_milli":20000,"warning_milli":35000})).unwrap();
+    assert_eq!(
+        edited["layers"][1]["show_when"]["conditions"][1]["value_milli"],
+        20000
+    );
+    assert_eq!(
+        edited["layers"][4]["show_when"]["conditions"][1]["value_milli"],
+        15000
+    );
+    let id = groups[1]["id"].clone();
+    edit(
+        &mut editor,
+        json!({"kind":"group","id":id,"change":{"kind":"ungroup"}}),
+    )
+    .unwrap();
+    let ids: Vec<_> = editor.draft.doc.layers[3..]
+        .iter()
+        .map(|l| l.id.clone())
+        .collect();
+    let custom = edit(
+        &mut editor,
+        json!({"kind":"create-group","members":ids,"name":"Custom"}),
+    )
+    .unwrap();
+    let id = &custom["layer_groups"][1]["id"];
+    let linked=edit(&mut editor,json!({"kind":"group","id":id,"change":{"kind":"link-thresholds","name":"Red",
+        "signal_id":custom["layers"][1]["visualization"]["signal"],"comparisons":[{"layer_id":ids[0],"op":"gte"},
+        {"layer_id":ids[1],"op":"lt"}]}})).unwrap();
+    let converted = edit(
+        &mut editor,
+        json!({"kind":"group-battery-status","members":ids,"custom_id":id,"name":"Custom"}),
+    )
+    .unwrap();
+    assert_eq!(linked["layers"], converted["layers"]);
+    assert_eq!(converted["layer_groups"][1]["kind"], "battery-status");
+    let undone = edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(undone["layer_groups"], linked["layer_groups"]);
+}

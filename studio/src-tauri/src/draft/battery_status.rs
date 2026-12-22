@@ -1,4 +1,4 @@
-//! Instantiate the same three ordinary layers as the published v9 example.
+//! Instantiate the v9 layers and attach validated Battery status roles.
 use super::*;
 use underglow::setup::{MAX_LAYERS, MAX_SIGNALS};
 
@@ -102,6 +102,7 @@ pub(super) fn insert(
             .clone();
         Ok(())
     };
+    let mut ids = Vec::new();
     for mut layer in template.layers {
         layer.id = fresh(&layer.id, |id| {
             doc.layers.iter().any(|l| l.id == id) || replace == Some(id)
@@ -120,7 +121,34 @@ pub(super) fn insert(
         for row in &mut group.conditions {
             bind(&mut row.signal_id)?;
         }
+        ids.push(layer.id.clone());
         doc.layers.push(layer);
     }
-    Ok(())
+    groups::group_battery(doc, "Battery status", &ids, None)
+}
+
+#[derive(Serialize)]
+pub(super) struct Candidate {
+    ids: Vec<String>,
+    problem: Option<String>,
+}
+
+// Offer a review for potential trios only. The edit resolves the submitted
+// IDs again on the generation-checked candidate before adding metadata.
+pub(super) fn candidates(doc: &SetupDocument) -> Vec<Candidate> {
+    doc.layers
+        .windows(3)
+        .filter(|layers| {
+            layers.iter().all(|l| {
+                doc.signals.iter().any(|s| {
+                    s.metric == Metric::BatteryLevel
+                        && Some(s.id.as_str()) == l.renderer.signal_id()
+                })
+            })
+        })
+        .map(|layers| Candidate {
+            ids: layers.iter().map(|l| l.id.clone()).collect(),
+            problem: groups::recognize_battery(doc, layers).err(),
+        })
+        .collect()
 }

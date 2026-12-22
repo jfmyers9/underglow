@@ -392,3 +392,71 @@ fn duplicate_battery_roles_are_independent_and_respect_layer_limit() {
     assert!(edit::change(&mut doc, "battery-status", &GroupChange::Duplicate).is_err());
     assert_eq!(doc, full);
 }
+
+#[test]
+fn recognize_customized_battery_trio_by_behavior_and_reject_mismatched_limits() {
+    let mut data: Value = serde_json::from_str(FLAT).unwrap();
+    for (i, l) in data["layers"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        l["name"] = json!(format!("Travel {i}"));
+        l["id"] = json!(format!("custom-{i}"));
+        l["show_when"]["conditions"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        l["target"] = json!({"kind":"selection","keys":["LightBar"]});
+    }
+    data["layers"][0]["enabled"] = json!(false);
+    for stop in data["layers"][0]["renderer"]["stops"]
+        .as_array_mut()
+        .unwrap()
+    {
+        stop["color"] = json!([35, 190, 155]);
+    }
+    data["layers"][2]["renderer"]["pulse"]["period_at_max_ms"] = json!(8500);
+    let original = valid(data.clone());
+    let mut doc = original.clone();
+    let ids = ["custom-1".into(), "custom-2".into(), "custom-0".into()];
+    edit::group_battery(&mut doc, "Travel", &ids, None).unwrap();
+    doc.schema_version = doc.minimum_schema_version();
+    doc.validate().unwrap();
+    assert_eq!(doc.layers, original.layers);
+    assert_eq!(doc.signals, original.signals);
+    assert_eq!(
+        doc.layer_groups[0].member_ids(),
+        ["custom-0", "custom-1", "custom-2"]
+    );
+    assert!(edit::group_battery(&mut doc, "Twice", &ids, None).is_err());
+    data["layers"][1]["show_when"]["conditions"][0]["value_milli"] = json!(20000);
+    let mut mismatch = valid(data);
+    let before = mismatch.clone();
+    let err = edit::group_battery(&mut mismatch, "Wrong", &ids, None).unwrap_err();
+    assert!(err.contains("15%") && err.contains("20%"), "{err}");
+    assert_eq!(mismatch, before);
+}
+
+#[test]
+fn reviewing_custom_conversion_preserves_ids_and_rejects_partial_groups() {
+    let mut doc: SetupDocument = serde_json::from_str(FLAT).unwrap();
+    let ids: Vec<_> = doc.layers.iter().map(|l| l.id.clone()).collect();
+    edit::create(&mut doc, "Alerts", &ids).unwrap();
+    doc.schema_version = doc.minimum_schema_version();
+    let original = doc.clone();
+    for (selected, existing) in [
+        (&ids[..2], Some("group-1")),
+        (&ids[..], None),
+        (&ids[..], Some("missing")),
+    ] {
+        assert!(edit::group_battery(&mut doc, "Bad", selected, existing).is_err());
+        assert_eq!(doc, original);
+    }
+    edit::group_battery(&mut doc, "Alerts", &ids, Some("group-1")).unwrap();
+    doc.validate().unwrap();
+    assert_eq!(doc.layers, original.layers);
+    assert_eq!(doc.layer_groups[0].id(), "group-1");
+    assert_eq!(json!(&doc.layer_groups[0])["kind"], "battery-status");
+}

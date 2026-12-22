@@ -981,7 +981,12 @@ fn manual_conditions_and_battery_starter_paint_identical_frames() {
     )
     .unwrap();
     assert_eq!(view["layers"][0]["name"], "Charging pulse");
-    assert_eq!(view["schema_version"], 9);
+    assert_eq!(view["schema_version"], 10);
+    assert_eq!(view["layer_groups"][0]["kind"], "battery-status");
+    assert_eq!(
+        view["layer_groups"][0]["members"]["charging"],
+        view["layers"][0]["id"]
+    );
     assert_eq!(view["signals"].as_array().unwrap().len(), 2);
 
     let mut manual = Editor::new().unwrap();
@@ -1383,9 +1388,14 @@ fn grouped_v10_draft_preserves_metadata_and_rejects_partial_target_edits() {
 #[test]
 fn custom_group_edits_are_atomic_and_undo_restores_flat_v9() {
     let mut editor = Editor::new().unwrap();
-    let flat = edit(
+    edit(
         &mut editor,
         json!({"kind":"battery-status","new_setup":true}),
+    )
+    .unwrap();
+    let flat = edit(
+        &mut editor,
+        json!({"kind":"group","id":"group-1","change":{"kind":"ungroup"}}),
     )
     .unwrap();
     let members = flat["layers"]

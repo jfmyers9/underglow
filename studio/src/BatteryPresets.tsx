@@ -1,9 +1,12 @@
 import { useState } from "react";
+import type { BatteryGroup } from "./groups";
+import { batteryOutput, boundaryStates, type BatteryState } from "./batteryGroup";
+import { batteryBounds } from "./thresholdLinks";
 import { layerReason, visibility } from "./conditions";
 import type { Draft, Edit, Layer, PreviewInput, Signal, VisualizationReading } from "./draft";
 import { display, labels, layerInputs, override, type Metric, type SourceReading } from "./signals";
 
-const states = [
+const defaults:BatteryState[] = [
   ["10% · Charging",1000,10000],
   ["10% · Off",1000,0],
   ["15% · Off",1500,0],
@@ -42,12 +45,15 @@ function Reading({draft,options,signal,pick,sample}:{
   </div>;
 }
 
-export function BatteryPresets({draft,layer,edit,sample,readings,select}:{
+export function BatteryPresets({draft,layer,edit,sample,readings,select,group,selected}:{
+  group?:BatteryGroup; selected:string;
   draft:Draft; layer:Layer; edit:(edit:Edit)=>void; sample:(metric:Metric)=>SourceReading;
   readings?:Record<string,VisualizationReading>; select:(id:string)=>void;
 }) {
   const [levelId,pickLevel]=useState<string>();
   const [chargingId,pickCharger]=useState<string>();
+  const bounds=group && batteryBounds(group,draft);
+  const states=bounds ? boundaryStates(bounds.critical,bounds.warning) : defaults;
   const levels=batteryChoices(draft,layer,"battery.level");
   const chargers=batteryChoices(draft,layer,"battery.charging");
   const inputs=layerInputs(layer);
@@ -70,6 +76,7 @@ export function BatteryPresets({draft,layer,edit,sample,readings,select}:{
       <Reading draft={draft} options={levels} signal={level} pick={pickLevel} sample={sample("battery.level")}/>
       <Reading draft={draft} options={chargers} signal={charging} pick={pickCharger} sample={sample("battery.charging")}/>
     </div>
+    {group && <p className="battery-output" role="status">{batteryOutput(draft,group,readings)}</p>}
     <div className="shortcuts">
       {states.map(([name,bp,on])=><button key={name} disabled={!level || !charging}
         aria-pressed={capacity===bp && power===on} onClick={()=>apply(bp,on)}>{name}</button>)}
@@ -80,7 +87,7 @@ export function BatteryPresets({draft,layer,edit,sample,readings,select}:{
         const current=readings?.[l.id];
         const active=current?.active;
         const status=l.enabled && !current ? "Updating…" : visibility(l,current);
-        return <button key={l.id} className="link" data-active={active} aria-pressed={layer.id===l.id}
+        return <button key={l.id} className="link" data-active={active} aria-pressed={selected===l.id}
           title={layerReason(draft,l,current)??status} onClick={()=>select(l.id)}>
           {l.name} · {status}</button>;
       })}

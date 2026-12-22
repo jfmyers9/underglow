@@ -18,8 +18,8 @@
       .find(b=>b.offsetWidth && !b.disabled && b.textContent.trim()===label))).click();
   }
   const press = async selector=>(await wait(selector,()=>find(selector))).click();
-  async function input(label,value) {
-    const field=await wait(label,()=>find('dialog [aria-label="'+label+'"]'));
+  async function input(label,value,scope="dialog") {
+    const field=await wait(label,()=>find(scope+' [aria-label="'+label+'"]'));
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,value);
     field.dispatchEvent(new Event("input",{bubbles:true}));
   }
@@ -61,7 +61,85 @@
     await click("New setup");
     (await wait("Battery status",()=>all(".starters button").find(b=>b.textContent.startsWith("Battery status")))).click();
     await click("Create setup");
-    await wait("flat starter",()=>arrows() && all(".layer").length===3);
+    const pair=(c,w)=>find('.battery-limits [aria-label="Critical below"]')?.value===c &&
+      find('.battery-limits [aria-label="Warning below"]')?.value===w;
+    const preset=name=>click(name,".battery-presets");
+    const barIs=rgb=>!find(".cap.lit") && find(".indicator-bar")?.style.getPropertyValue("--rgb").replace(/\s/g,"")===rgb;
+    const ungroup=async()=>{
+      await click("Ungroup");
+      await click("Ungroup","dialog");
+      await wait("flat battery",()=>!find(".layer-group") && all(".layer").length===3);
+    };
+    await wait("auto-grouped starter",()=>arrows() && find(".group-title[aria-pressed=true]") && pair("15","30"));
+    await input("Critical below","30",".battery-limits");
+    await wait("invalid pair",()=>find(".battery-limits [role=alert]") && find(".battery-limits .primary").disabled);
+    await input("Critical below","20",".battery-limits");
+    await input("Warning below","35",".battery-limits");
+    await wait("preview band",()=>find(".battery-intervals").textContent.includes("20% to below 35%") &&
+      find(".battery-presets").textContent.includes("14.99%"));
+    await click("Apply cutoffs");
+    await wait("updated examples",()=>find(".battery-presets").textContent.includes("34.99%") &&
+      find(".battery-presets").textContent.includes("19.99%"));
+    await click("↶ Undo");
+    await wait("undo both limits",()=>pair("15","30"));
+    await input("Critical below","20",".battery-limits");
+    await input("Warning below","35",".battery-limits");
+    await click("Apply cutoffs");
+    await wait("edited limits",()=>!find(".battery-limits .primary") && pair("20","35"));
+    await apply();
+    await preset("19.99% · Off");
+    await wait("below critical",()=>barIs("255,35,35"));
+    await preset("20% · Off");
+    await wait("at critical",bar);
+    await preset("34.99% · Off");
+    await wait("below warning",bar);
+    await preset("35% · Off");
+    await wait("at warning",()=>barIs("0,0,0"));
+    await preset("20% · Charging");
+    await wait("charging",()=>find(".battery-output")?.textContent.includes("2.4 s per breath") &&
+      find(".indicator-bar.lit") && !find(".cap.lit"));
+    await preset("Missing level");
+    await wait("unknown level",()=>barIs("0,0,0") && find(".battery-output")?.textContent.includes("Waiting"));
+    await preset("Missing charging");
+    await wait("unknown charging",()=>barIs("0,0,0"));
+    await preset("Return battery to Live");
+    await wait("restore battery",bar);
+    const lowHex=find('[aria-label="Low hex"]');
+    lowHex.focus();
+    await input("Low hex","#22AA44",".group-inspector");
+    lowHex.blur();
+    await wait("recolored both endpoints",()=>barIs("34,170,68"));
+    await click("↶ Undo");
+    await wait("restore amber",bar);
+    await click("Save setup");
+    await click("Save and select");
+    await wait("saved battery",()=>find(".toolbar .badge")?.textContent==="Saved");
+    await click("New setup");
+    await press(".starters .starter:last-child");
+    await wait("blank before reopening battery",()=>find(".empty"));
+    await click("Library");
+    (await wait("saved typed group",()=>all(".reuse").find(row=>row.querySelector("b")?.textContent==="Battery status")))
+      .querySelector("button").click();
+    await click("Discard and open");
+    await wait("persisted paired controls",()=>pair("20","35") && bar());
+    await ungroup();
+    await click("Group");
+    await wait("choose existing trio",()=>all(".group-list input").length===3);
+    for (const box of all(".group-list input")) if (!box.checked) box.click();
+    await wait("recognition preview",()=>find(".battery-recognition")?.textContent.includes("20% to below 35%") &&
+      find(".battery-recognition").textContent.includes("Light bar"));
+    await click("Group as Battery status","dialog");
+    await wait("recognized without reset",()=>pair("20","35") && bar());
+    await click("New setup");
+    (await wait("second Battery status",()=>all(".starters button").find(b=>b.textContent.startsWith("Battery status")))).click();
+    await click("Create setup");
+    await wait("fresh typed starter",()=>arrows() && pair("15","30"));
+    await ungroup();
+    const setupName=find('.toolbar [aria-label="Setup name"]');
+    setupName.focus();
+    await input("Setup name","Custom battery",".toolbar");
+    setupName.blur();
+    await wait("renamed custom setup",()=>find('.toolbar [aria-label="Setup name"]').value==="Custom battery");
     await click("Group");
     await wait("adjacent checklist",()=>all(".group-list input").length===3);
     for (const box of all(".group-list input")) if (!box.checked) box.click();
@@ -154,7 +232,7 @@
     await press(".starters .starter:last-child");
     await wait("blank",()=>find(".empty"));
     await click("Library");
-    (await wait("saved group",()=>all(".reuse").find(row=>row.querySelector("b")?.textContent==="Battery status")))
+    (await wait("saved group",()=>all(".reuse").find(row=>row.querySelector("b")?.textContent==="Custom battery")))
       .querySelector("button").click();
     await click("Discard and open");
     await wait("reopened",()=>all(".group-children .layer").length===3 &&
@@ -172,6 +250,13 @@
     await wait("flat light bar",()=>!find(".layer-group") && all(".layer").length===3 && bar());
     await click("↶ Undo");
     await wait("restored group",()=>find(".layer-group") && bar());
+    await press(".group-title");
+    await click("Group as Battery status",".group-inspector");
+    await wait("review linked control",()=>find("dialog")?.textContent.includes("Critical below"));
+    await click("Group as Battery status","dialog");
+    await wait("converted custom",()=>pair("20","30") && bar());
+    await click("↶ Undo");
+    await wait("restore custom link",()=>find(control)?.textContent.includes("20%"));
     await finish("passed");
   } catch { await finish(stage); }
 })();

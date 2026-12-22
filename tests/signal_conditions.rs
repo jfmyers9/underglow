@@ -133,9 +133,13 @@ fn battery_cases_preserve_wash_and_cpu_including_unavailable_inputs() {
     base.signals.extend(battery.signals);
     base.schema_version = base.minimum_schema_version();
     let mut rt = CompiledSetup::compile(&base).unwrap();
-    let grouped: SetupDocument =
-        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
-    base.layer_groups = grouped.layer_groups;
+    underglow::layer_groups::edit::group_battery(
+        &mut base,
+        "Battery",
+        &[LOW.into(), CRITICAL.into(), PULSE.into()],
+        None,
+    )
+    .unwrap();
     base.schema_version = base.minimum_schema_version();
     let mut grouped = CompiledSetup::compile(&base).unwrap();
     assert_eq!(rt.requirements(), grouped.requirements());
@@ -590,6 +594,30 @@ fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
     .unwrap();
     assert_eq!(doc, expected);
     let mut grouped = CompiledSetup::compile(&doc).unwrap();
+    let mut mix: SetupDocument =
+        serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
+    let cpu: SetupDocument =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    mix.layers.extend(cpu.layers);
+    mix.signals.extend(cpu.signals);
+    let weather = |id: &str| {
+        (id == "temperature")
+            .then(|| ReadingSample::Field(FieldSample::Ready(Milli::new(4800).unwrap())))
+    };
+    let mut reference = CompiledSetup::compile(&mix).unwrap();
+    reference.set_preview_readings(weather);
+    capture(
+        &mut reference,
+        MetricSample::UNAVAILABLE,
+        MetricSample::UNAVAILABLE,
+    );
+    let baseline = render(&mut reference, 0, 255);
+    mix.layers.extend(doc.layers.clone());
+    mix.signals.extend(doc.signals.clone());
+    mix.layer_groups = doc.layer_groups.clone();
+    mix.schema_version = mix.minimum_schema_version();
+    let mut overlay = CompiledSetup::compile(&mix).unwrap();
+    overlay.set_preview_readings(weather);
     let mut plain = doc.clone();
     plain.layer_groups.clear();
     plain.schema_version = plain.minimum_schema_version();
@@ -602,13 +630,15 @@ fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
                 .as_u64()
                 .map_or(MetricSample::UNAVAILABLE, |n| ready(n as u16))
         };
-        for setup in [&mut grouped, &mut flat] {
+        for setup in [&mut grouped, &mut flat, &mut overlay] {
             capture(setup, sample("level_bp"), sample("charging_bp"));
         }
         for ms in [0, 450, 900] {
             let tick = index as u64 * 1000 + ms;
             let frame = render(&mut grouped, tick, 255);
             assert_eq!(frame, render(&mut flat, tick, 255));
+            let combined = render(&mut overlay, tick, 255);
+            assert_eq!(combined.light_bar(), frame.light_bar(), "{case}");
             let readings = grouped.visualizations();
             for id in [LOW, CRITICAL, PULSE] {
                 assert_eq!(readings[id].active, case["active"] == id, "{case}");
@@ -625,6 +655,7 @@ fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
             for r in 0..6 {
                 for c in 0..21 {
                     assert_eq!(frame.get(r, c), Color::BLACK);
+                    assert_eq!(combined.get(r, c), baseline.get(r, c), "{case} at {r},{c}");
                 }
             }
         }

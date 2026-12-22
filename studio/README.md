@@ -230,9 +230,33 @@ Review the overlaps, then apply. One **Undo** reverses the whole edit.
 | Not charging, 15% to below 30% | Amber |
 | Not charging at 30% or above, or a missing reading | Underlying layer or dark |
 
-The [starter](../examples/battery-context.json) adds three independent layers
-above your existing ones. To adjust the boundary between red and amber in
-one place, [link the two 15% conditions](#link-a-battery-cutoff).
+Studio adds and selects a [Battery status group](../docs/phase-12/battery-status.v10.json)
+above the existing layers. The group header opens **Battery cutoffs**.
+Enter **20** for **Critical below** and **35** for **Warning below**.
+Check the intervals and colors, then choose **Apply cutoffs**. This changes
+all three comparisons in one edit. **Undo** restores both thresholds.
+The critical cutoff must exceed 0% and stay below the warning cutoff.
+The warning cutoff can reach 100%. Both accept two decimal places.
+
+Change **Critical** or **Low** under **Warning colors** to update both
+ends of its constant color scale. **Edit charging pulse** opens the pulse
+editor. Use the group name to return to the shared controls. Disabled
+members stay disabled until you switch them on.
+
+#### Upgrade an existing Battery status setup
+
+Opening a [flat v9 setup](../examples/battery-context.json) leaves it intact.
+Choose **Group** and check just **Charging pulse**, **Critical battery** and
+**Low battery**, adjacent in that order from top to bottom. Leave the CPU
+meter and Temperature wash unchecked. Review the colors, cutoffs, target
+and pulse timing, then choose **Group as Battery status**. Save a copy
+to keep the original. If the red and amber limits disagree, Studio shows
+both values. Match them in **Show when** or choose a custom group instead.
+
+For an existing custom group with matching roles, select its header and
+choose **Group as Battery status**. The review identifies custom links
+that the built-in cutoffs will replace. All layer values and bindings stay
+intact. Saving a grouped copy requires a v10 engine.
 
 ### Group layers and change their target
 
@@ -260,13 +284,15 @@ Grouping keeps the current colors, conditions, targets and stacking order.
 
 Saving a grouped setup requires an engine with [v10 layer groups](../docs/setup-format.md#layer-groups-in-v10).
 The first upgrade backs up the library. Opening a flat setup preserves its
-format. The Battery status starter still uses v9 until you group it. Removing the last
-group restores the setup’s minimum format. Other grouped setups in the
+format. Removing the last group restores the setup’s minimum format. Other grouped setups in the
 library can still require v10. Imported [Battery status groups](../docs/phase-12/battery-status.v10.json)
 have fixed roles. Editing an individual condition that breaks a role requires
 confirmation to convert the group to a custom group.
 
 ### Link a battery cutoff
+
+Use these steps for a custom group. New Battery status groups already have
+both controls.
 
 1. Choose **Group** and select **Charging pulse**, **Critical battery** and
    **Low battery**. Name the group and choose **Create group**.
@@ -295,18 +321,20 @@ cutoffs** to adjust the critical and warning limits together.
 
 ### Try a battery state
 
-Select a Battery status layer and find **Try a state** below the keyboard.
+Select the Battery status group or one of its layers. Find **Try a state**
+below the keyboard. The examples follow the applied cutoffs and include
+one reading 0.01% below each boundary.
 If a setup has several battery signals, Studio follows the selected layer’s
 bindings. Choose the inputs when the pairing is ambiguous. Each preset changes
 both readings together in the private preview.
 
 | Preset | Expected result with the original starter |
 |---|---|
-| 10% · Charging | Green pulse |
-| 10% · Off | Red arrows |
-| 15% · Off | Amber arrows |
+| 15% · Charging | Green pulse |
+| 14.99% · Off | Red arrows |
+| 15% · Off or 29.99% · Off | Amber arrows |
 | 30% · Off | Background shows through |
-| Missing both | Background shows through and conditions are unknown |
+| Missing level, Missing charging or Missing both | Background shows through |
 
 **Off** means the operating system reports no active charging. A plugged-in
 laptop with a full battery can report Off. **Steady preview** holds an active
@@ -566,7 +594,7 @@ engine separately compares all 378 RGB bytes at brightness 180 and clears
 them on revocation. Supply `--previous-v5-bin /path/to/9.6/bin` for an
 actual rollback from a mixed weather and command library.
 
-The v9 checks open **Battery status** in the packaged WebView and compare
+The v9 checks ungroup **Battery status** in the packaged WebView and compare
 all four arrows and the three Low battery verdicts across 25 preset changes.
 The target is p95 below 250 ms. The restarted engine uses real battery
 readings and a capture SDK. A missing battery should leave the keys dark.

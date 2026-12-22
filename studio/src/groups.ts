@@ -8,6 +8,7 @@ export type LayerGroup = { id: string; name: string } & (
   | { kind: "battery-status"; members: { low: string; critical: string; charging: string } }
   | { kind: "custom"; members: string[]; parameters?: Parameter[] }
 );
+export type BatteryGroup = Extract<LayerGroup,{kind:'battery-status'}>;
 export type Selection = {kind:"group" | "layer"; id:string};
 export type Block = { group?: LayerGroup; layers: Layer[] };
 
@@ -43,7 +44,9 @@ export function selectionAfter(old: Draft | undefined, next: Draft, selected: Se
     const neighbor = next.layers[Math.min(index, next.layers.length - 1)];
     if (neighbor) return {kind:"layer", id:neighbor.id};
   }
-  return {kind:"layer", id:next.layers.find(l => l.visualization)?.id ?? next.layers[0]?.id ?? ""};
+  const id=next.layers.find(l=>l.visualization)?.id ?? next.layers[0]?.id ?? "";
+  const parent=parentOf(next,id);
+  return parent?.kind==="battery-status" ? {kind:"group",id:parent.id} : {kind:"layer",id};
 }
 
 export function sharedTarget(layers:Layer[]): Target | undefined {

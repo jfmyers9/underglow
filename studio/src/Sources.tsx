@@ -102,7 +102,7 @@ export function Sources(props: Props) {
         {!props.bind && !props.weather && <>
           <div className="label">Layer starter</div>
           <button className="add-api" onClick={props.battery}>
-            <span>Battery status<small>3 layers · Arrow keys</small></span>
+            <span>Battery status<small>Grouped · Arrow keys</small></span>
           </button>
         </>}
         <div className="label">Commands</div>

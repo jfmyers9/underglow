@@ -68,8 +68,8 @@ separately and restore the matching pre-upgrade state using the
 [rollback procedure](setup-format.md#studio-storage-and-rollback). Restoring
 an earlier snapshot also rolls back edits made after that snapshot.
 
-**Grouped layers require v10.** The regular Battery status starter still
-uses v9. Before saving a [grouped setup](setup-format.md#layer-groups-in-v10),
+**Grouped layers require v10.** New Battery status starters are grouped.
+Existing v9 setups remain flat until explicitly grouped. Before saving a [grouped setup](setup-format.md#layer-groups-in-v10),
 check for v10 and `studio-layer-groups-v1`. Even an inactive copy requires
 the newer reader. Verify the private `state.before-layer-groups.json`
 snapshot and follow the [rollback procedure](setup-format.md#studio-storage-and-rollback)
@@ -87,25 +87,31 @@ Alternatively, select the existing battery pulse on your arrows and choose
 those keys. Choose **Replace this pulse** if the old pulse should disappear
 at normal levels. Undo should restore the previous draft in one step.
 
+Confirm the group header is selected. Set critical to 20% and warning to
+35%, apply both, and try 19.99%, 20%, 34.99% and 35% with charging off.
+Expect red, amber, amber and the underlying layer. At 20% charging, expect
+a 2.4-second green pulse. Choose **Return battery to Live**, then **Undo**
+once to restore the default cutoffs.
+
 Select Low battery. Under **Try a state**, compare the arrows and three
 **Show when** results in order. Off means the system reports no active
 charging. A plugged-in laptop at full capacity can report Off.
 
 | Preset | Four arrows | Low battery results |
 |---|---|---|
-| 10% · Charging | Green pulse | Fail, Fail, Pass |
-| 10% · Off | Red | Pass, Fail, Pass |
+| 15% · Charging | Green pulse | Fail, Pass, Pass |
+| 14.99% · Off | Red | Pass, Fail, Pass |
 | 15% · Off | Amber | Pass, Pass, Pass |
 | 30% · Off | Background | Pass, Pass, Fail |
 | Missing both | Background | Unknown, Unknown, Unknown |
 
 With no background the arrows go dark. A meter on F1–F12 should keep
-updating. Select Charging pulse and try 10% charging, then choose **Missing**
+updating. Select Charging pulse and try 15% charging, then choose **Missing**
 on Battery level. The charging rule passes while the pulse waits for level.
 Check the explanation below the keyboard. Toggle Steady preview, hide and
 reopen the window and repeat with the keyboard alone. Use Tab to reach
 the presets and Space to apply one. Try editing All to Any, cancel, then
-apply and undo. Confirm that the original results return.
+confirm conversion to a custom group, apply and undo. Confirm that the original results return.
 
 Choose **Return all to Live**. On desktops without a battery, expect missing
 readings and no battery colors. Save a new copy, close and reopen Studio

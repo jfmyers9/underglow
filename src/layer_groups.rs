@@ -139,7 +139,9 @@ pub(crate) fn validate(doc: &SetupDocument) -> Result<(), String> {
             ));
         }
         match group {
-            LayerGroup::Custom { parameters, .. } => validate_parameters(layers, parameters),
+            LayerGroup::Custom { parameters, .. } => {
+                validate_parameters(layers, parameters).map_err(String::from)
+            }
             LayerGroup::BatteryStatus { .. } => validate_battery(doc, layers),
         }
         .map_err(|reason| format!("layer group {}: {reason}", group.id()))?;
@@ -224,9 +226,9 @@ fn warning_signal(layer: &Layer) -> Result<&str, &'static str> {
     Err("battery warnings require a constant two-stop scale spanning 0 to 100%")
 }
 
-fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), &'static str> {
+fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), String> {
     let [low, critical, charging] = layers else {
-        return Err("expected three Battery status members");
+        return Err("expected three Battery status members".into());
     };
     for layer in layers {
         if layer.target != low.target
@@ -236,7 +238,8 @@ fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), &'stati
             || layer.brightness != 255
         {
             return Err(
-                "Battery status requires a shared target, always activation and full normal output",
+                "Battery status requires a shared target, always activation and full normal output"
+                    .into(),
             );
         }
         if !layer
@@ -244,20 +247,20 @@ fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), &'stati
             .as_ref()
             .is_some_and(|g| g.mode == MatchMode::All)
         {
-            return Err("Battery status requires All conditions");
+            return Err("Battery status requires All conditions".into());
         }
     }
     let Renderer::SignalPulse {
         signal_id: level, ..
     } = &charging.renderer
     else {
-        return Err("charging requires a signal pulse");
+        return Err("charging requires a signal pulse".into());
     };
     if warning_signal(low)? != level || warning_signal(critical)? != level {
-        return Err("all Battery status renderers must use the same level");
+        return Err("all Battery status renderers must use the same level".into());
     }
     let [on] = rows(charging) else {
-        return Err("expected a single charging condition");
+        return Err("expected a single charging condition".into());
     };
     let full_range = |id: &str, metric| {
         doc.signals
@@ -267,7 +270,7 @@ fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), &'stati
     if !full_range(level, Metric::BatteryLevel)
         || !full_range(&on.signal_id, Metric::BatteryCharging)
     {
-        return Err("Battery status requires full-range battery level and charging signals");
+        return Err("Battery status requires full-range battery level and charging signals".into());
     }
     let off = |layer: &Layer| {
         rows(layer)
@@ -280,12 +283,22 @@ fn validate_battery(doc: &SetupDocument, layers: &[Layer]) -> Result<(), &'stati
         || rows(low).len() != 3
         || rows(critical).len() != 2
     {
-        return Err("expected charging on for the pulse and off for both warnings");
+        return Err("expected charging on for the pulse and off for both warnings".into());
     }
     let boundary = operand(critical, level, Operator::Lt)?;
     let warning = operand(low, level, Operator::Lt)?;
-    if boundary != operand(low, level, Operator::Gte)? || boundary <= 0 || boundary >= warning {
-        return Err("battery cutoffs must agree and satisfy 0 < critical < warning <= 100%");
+    let lower = operand(low, level, Operator::Gte)?;
+    if boundary != lower {
+        return Err(format!(
+            "{} ends at {}%, but {} starts at {}%. Make the two limits match first.",
+            critical.name,
+            boundary as f64 / 1000.,
+            low.name,
+            lower as f64 / 1000.
+        ));
+    }
+    if boundary <= 0 || boundary >= warning {
+        return Err("battery cutoffs must agree and satisfy 0 < critical < warning <= 100%".into());
     }
     Ok(())
 }

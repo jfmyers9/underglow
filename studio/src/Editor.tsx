@@ -10,6 +10,7 @@ import { Field, Inspector } from "./Inspector";
 
 import { BatteryPresets } from "./BatteryPresets";
 import { covers } from "./scale";
+import { BatteryLimits } from "./BatteryControls";
 import { BatteryStatus } from "./BatteryStatus";
 import { TemperatureWash } from "./TemperatureWash";
 import { Sources } from "./Sources";
@@ -37,6 +38,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const block = stack.find(b => b.group?.id===selectedGroup);
   const parent = layer && stack.find(b=>b.layers.includes(layer))?.group;
   const locked = parent?.kind==="battery-status";
+  const battery = block?.group?.kind==="battery-status" ? block.group : locked ? parent : undefined;
+  const presetLayer = layer ?? (battery && draft?.layers.find(l=>l.id===battery.members.low));
   const ordered = block?.layers.some(l=>l.visualization?.kind==="gradient-meter");
   const visualization = layer?.visualization;
   const pulse = visualization?.kind==="signal-pulse" ? visualization : undefined;
@@ -100,6 +103,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const closeThreshold=()=>{setThreshold(undefined);setError("");};
   const openThreshold:OpenThreshold=(group,parameterId)=>{
     setError("");
     close();
@@ -245,7 +249,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {layer && visualization && (reason || covering || brightness===0) &&
           <p className="preview-reason" role="status"><b>{layer.name}</b> · {reason ||
             (brightness===0 ? "Preview brightness is zero." : "Covered by "+(covering && covering.name)+".")}</p>}
-        {layer && visualization && <BatteryPresets key={layer.id} draft={draft} layer={layer}
+        {presetLayer?.visualization && <BatteryPresets key={presetLayer.id} draft={draft} layer={presetLayer}
+          group={battery} selected={selected}
           edit={edit} select={select} sample={sample} readings={evidence?.visualizations}/>}
         {hasPulses && <div className="line scale-reading">
           <button aria-pressed={steady} onClick={()=>setSteady(!steady)}>Steady preview</button>
@@ -291,8 +296,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
-    {threshold && <ThresholdDialog {...threshold} draft={draft} edit={edit} error={error}
-      close={()=>{setThreshold(undefined);setError("");}}/>}
+    {threshold && (threshold.group.kind==="battery-status" ?
+      <Dialog title="Battery cutoffs" close={closeThreshold}>
+        <BatteryLimits draft={draft} group={threshold.group} edit={edit} close={closeThreshold}/>
+        {error && <p role="alert">{error}</p>}
+      </Dialog> :
+      <ThresholdDialog {...threshold} draft={draft} edit={edit} error={error} close={closeThreshold}/>)}
     {groupReview && <GroupDialog action={groupReview} draft={draft} keys={keys} selected={selected}
       group={block?.group} layers={block?.layers??[]} edit={edit} error={error}
       close={()=>{setGroupReview(undefined);setError("");}}/>}
@@ -317,8 +326,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           })}
         </button>
         <button className="starter" onClick={()=>{setError("");setModal("battery-new");}}>
-          <span className="line"><b>Battery status</b><span className="badge">3 layers</span></span>
-          <small>Pulse green while charging and show amber or red when low. Uses just the arrows.</small>
+          <span className="line"><b>Battery status</b><span className="badge">Grouped · 3 layers</span></span>
+          <small>Pulse green while charging and show amber or red when low. Adjust both cutoffs on the group.</small>
         </button>
         <button className="starter" onClick={()=>{setError("");setModal("wash");}}>
           <b>Temperature wash</b><span className="wash-strip" aria-hidden="true"/>
