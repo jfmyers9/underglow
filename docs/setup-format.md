@@ -1,4 +1,4 @@
-# Canonical lighting setup format (v1–v9)
+# Canonical lighting setup format (v1–v10)
 
 `underglow::setup::SetupDocument` is a hardware-independent, typed document.
 It can be embedded as optional `[setup]` in the application config; when absent,
@@ -22,7 +22,7 @@ An empty layer stack is valid and does not create an implicit background.
 
 ## Numeric signals, gradient meters and color scales
 
-Choose the lowest setup version that represents every renderer and signal definition,
+Choose the lowest setup version that represents every layer group, renderer and signal definition,
 including unused definitions and signals on disabled layers. The validator
 rejects a mismatched version. Studio recalculates it on edits. Opening a
 setup preserves its version. The outer config, library, state file and
@@ -39,6 +39,7 @@ control protocol all remain at v1.
 | 7 | At least one threshold indicator | [Thresholds](#threshold-indicators-in-v7) |
 | 8 | At least one signal pulse | [Battery pulse](../examples/battery-pulse.json) |
 | 9 | At least one layer with `show_when`, even if disabled | [Battery status](../examples/battery-context.json) |
+| 10 | At least one layer group, even if all members are disabled | [Grouped Battery status](#layer-groups-in-v10) |
 
 Versions 2 and 3 accept 1–16 system signals. Each has a unique stable `id`, a
 display `name`, `source` set to `system`, a `metric` and integer bounds.
@@ -319,6 +320,51 @@ separately. An enabled layer also includes `show_when.result` and ordered
 null. A disabled layer has no evaluation. Older frames omit both additions.
 MCP lists these groups under `read_only_signal_conditions`.
 
+### Layer groups in v10
+
+The optional `layer_groups` array associates existing layers by stable ID.
+The `layers` array remains the render stack, bottom to top. Key selections
+still use `groups`. Visibility rules still use `show_when`. Group metadata
+adds no enable switch, source demand, pixel transform or animation clock.
+
+```toml
+[[setup.layer_groups]]
+kind = "battery-status"
+id = "battery-status"
+name = "Battery status"
+members = { low = "battery-low", critical = "battery-critical", charging = "battery-charging" }
+```
+
+- Omit the array when empty. Require v10 exactly when present. Reject null,
+  unknown fields and duplicate group IDs. Each group covers 2–64 adjacent
+  signal layers. List groups in stack order. No layer can appear twice.
+  Disabled layers are checked too. The 64-layer cap permits 32 pairs.
+- A `battery-status` group references three layers in low, critical,
+  charging order. They share a target, full-range level and charging
+  inputs, full opacity and brightness, normal blending and always-on
+  activation. Two constant color scales cover the noncharging intervals
+  [critical, warning) and [0, critical). A pulse appears while charging.
+  Use All on each member. Match charging off and both bounds on low,
+  charging off and the upper bound on critical, and charging on for the pulse.
+  The shared cutoff must agree in both rules. Require
+  `0 < critical < warning <= 100000` in steps of 10 thousandths of a percent.
+- A `custom` group lists member IDs in an array. Its optional `parameters`
+  array contains up to eight named links. Each has a unique local `id`,
+  a `name`, a `signal_id` and 2–64 `comparisons` of the form
+  `{"layer_id":"low","op":"gte"}`. Each must select exactly one numeric
+  condition on a member using that signal. All linked values must agree.
+  A row can belong to only one link. For example, link one member’s `lt`
+  and another’s `gte` to keep a warning boundary consistent.
+- Grouped setups require version 10 and `studio-layer-groups-v1` alongside
+  the features used by the children. Saving or resuming a conditional
+  group also requires `studio-signal-conditions-v1`. MCP reports
+  `read_only_layer_groups` and excludes grouped meters from edits.
+  Public sharing remains v1 only.
+
+Opening an older setup never groups layers automatically. Remove the last
+group and recompute the minimum version to return to a flat document.
+The whole library can still require v10 if another grouped copy remains.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on
@@ -419,11 +465,18 @@ snapshots next to `state.json`, including when running in simulation.
 | v6 → v7 | `state.before-thresholds.json` |
 | v7 → v8 | `state.before-signal-pulses.json` |
 | v8 → v9 | `state.before-signal-conditions.json` |
+| v9 → v10 | `state.before-layer-groups.json` |
 | Any skipped versions | One identical copy for each crossed boundary |
 
 A failed backup blocks the state change. A retry can reuse an identical
 backup. A later upgrade with different state preserves the original and
 creates a timestamped copy. A fresh installation has no prior state to copy.
+
+For v10 → v9 stop Studio and the engine, preserve the entire runtime
+privately and restore the matching `state.before-layer-groups.json` or
+timestamped snapshot as `state.json`. A v9 engine cannot read a library
+with even one inactive grouped setup. Later edits remain in the preserved
+runtime. Reopen paused and check the selected setup before resuming.
 
 For v9 → v8 stop the engine and restore the matching
 `state.before-signal-conditions.json` or timestamped snapshot. A v8

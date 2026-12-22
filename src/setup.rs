@@ -30,7 +30,8 @@ pub const COLOR_SCALE_SCHEMA_VERSION: u32 = 6;
 pub const THRESHOLD_SCHEMA_VERSION: u32 = 7;
 pub const SIGNAL_PULSE_SCHEMA_VERSION: u32 = 8;
 pub const SIGNAL_CONDITIONS_SCHEMA_VERSION: u32 = 9;
-pub const SUPPORTED_VERSIONS: [u32; 9] = [
+pub const LAYER_GROUPS_SCHEMA_VERSION: u32 = 10;
+pub const SUPPORTED_VERSIONS: [u32; 10] = [
     SCHEMA_VERSION,
     SIGNAL_SCHEMA_VERSION,
     SYSTEM_METRICS_SCHEMA_VERSION,
@@ -40,6 +41,7 @@ pub const SUPPORTED_VERSIONS: [u32; 9] = [
     THRESHOLD_SCHEMA_VERSION,
     SIGNAL_PULSE_SCHEMA_VERSION,
     SIGNAL_CONDITIONS_SCHEMA_VERSION,
+    LAYER_GROUPS_SCHEMA_VERSION,
 ];
 pub const MAX_SIGNALS: usize = 16;
 pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
@@ -59,6 +61,8 @@ pub struct SetupDocument {
     pub field_signals: Vec<FieldSignal>,
     /// Bottom to top. Higher layers blend over lower layers.
     pub layers: Vec<Layer>,
+    /// Organization and shared controls. Render order is still defined by layers.
+    pub layer_groups: Vec<crate::layer_groups::LayerGroup>,
     pub groups: BTreeMap<String, Vec<String>>,
 }
 
@@ -81,6 +85,12 @@ struct SetupWire {
     layers: Vec<Layer>,
     #[serde(default)]
     groups: BTreeMap<String, Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::layer_groups::nonempty"
+    )]
+    layer_groups: Vec<crate::layer_groups::LayerGroup>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -132,6 +142,7 @@ impl TryFrom<SetupWire> for SetupDocument {
             field_signals,
             layers: w.layers,
             groups: w.groups,
+            layer_groups: w.layer_groups,
         })
     }
 }
@@ -163,6 +174,7 @@ impl From<SetupDocument> for SetupWire {
             signals,
             layers: doc.layers,
             groups: doc.groups,
+            layer_groups: doc.layer_groups,
         }
     }
 }
@@ -520,11 +532,11 @@ impl Default for Activation {
     }
 }
 
-fn label(value: &str) -> bool {
+pub(crate) fn label(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
-fn token(value: &str) -> bool {
+pub(crate) fn token(value: &str) -> bool {
     label(value)
         && value
             .bytes()
@@ -569,6 +581,9 @@ impl SetupDocument {
 
     /// Include unused definitions. Older readers deserialize the entire document.
     pub fn minimum_schema_version(&self) -> u32 {
+        if !self.layer_groups.is_empty() {
+            return LAYER_GROUPS_SCHEMA_VERSION;
+        }
         if self.layers.iter().any(|layer| layer.show_when.is_some()) {
             return SIGNAL_CONDITIONS_SCHEMA_VERSION;
         }
@@ -618,7 +633,7 @@ impl SetupDocument {
     pub(crate) fn validate_with_fields(&self, fields: &[FieldSignal]) -> Result<(), String> {
         if !SUPPORTED_VERSIONS.contains(&self.schema_version) {
             return Err(format!(
-                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6, 7, 8 or 9",
+                "unsupported setup schema_version {}; expected 1, 2, 3, 4, 5, 6, 7, 8, 9 or 10",
                 self.schema_version
             ));
         }
@@ -811,6 +826,7 @@ impl SetupDocument {
             };
             check().map_err(|e: String| format!("layer {}: {e}", layer.id))?;
         }
+        crate::layer_groups::validate(self)?;
         // Also bound documents constructed through Rust or JSON, not just TOML
         // parsing. This check is nonrecursive and only serializes bounded types.
         if serde_json::to_vec(self).map_err(|e| e.to_string())?.len() > MAX_DOCUMENT_BYTES {

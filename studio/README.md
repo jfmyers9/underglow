@@ -233,8 +233,58 @@ Review the overlaps, then apply. One **Undo** reverses the whole edit.
 The [starter](../examples/battery-context.json) adds three independent layers
 above your existing ones. Select **Low battery → Show when → Edit** to change
 the amber interval. To move the red boundary too, edit **Critical battery**
-separately. Use Sources to simulate Battery level and Charging independently.
-Return all signals to Live before resuming.
+separately.
+
+The engine also accepts [v10 layer groups](../docs/setup-format.md#layer-groups-in-v10).
+Studio preserves those groups when saving a copy. A change that breaks a
+group, such as moving just one member of [grouped Battery status](../docs/phase-12/battery-status.v10.json)
+to a different key, is rejected before the draft changes. The starter
+continues to create v9 layers until the group editor is available.
+Opening an existing setup leaves its format unchanged.
+
+### Try a battery state
+
+Select a Battery status layer and find **Try a state** below the keyboard.
+If a setup has several battery signals, Studio follows the selected layer’s
+bindings. Choose the inputs when the pairing is ambiguous. Each preset changes
+both readings together in the private preview.
+
+| Preset | Expected result with the original starter |
+|---|---|
+| 10% · Charging | Green pulse |
+| 10% · Off | Red arrows |
+| 15% · Off | Amber arrows |
+| 30% · Off | Background shows through |
+| Missing both | Background shows through and conditions are unknown |
+
+**Off** means the operating system reports no active charging. A plugged-in
+laptop with a full battery can report Off. **Steady preview** holds an active
+pulse at its peak for easier inspection.
+
+The two readouts show the current values and which inputs are simulated.
+Choose a layer under **Shared by** to inspect it. Every layer using either
+signal ID sees the override. A different signal from the same source keeps
+its own reading. Use **Missing** on a signal monitor to simulate just that
+reading being unavailable. This also works for API and command fields.
+
+**Return battery to Live** clears the selected pair. **Return all to Live**
+clears all simulations and restores the bundled example for unlinked weather.
+Simulations stay out of Undo, saved copies and keyboard output. Clear them
+before resuming lighting.
+
+### Explain a hidden layer
+
+Select a layer. The message below the keyboard explains why it is hidden
+or idle, including a missing visualization input or a covering layer.
+In **Show when**, each row gives its comparison, observed value or health,
+and the engine’s **Pass**, **Fail** or **Unknown** result. A stale or missing
+reading is unknown, even for **Is off**. A valid zero is still a reading.
+With **All**, one failure decides the group. With **Any**, one pass is
+enough. A disabled layer has no evaluated rows.
+
+Try **10% · Charging** on Charging pulse, then select **Missing** for Battery
+level. Charging still passes, but the pulse needs a level to determine its
+speed. The preview explains which input is missing.
 
 ## Make a CPU and RAM dashboard
 
@@ -465,6 +515,14 @@ engine separately compares all 378 RGB bytes at brightness 180 and clears
 them on revocation. Supply `--previous-v5-bin /path/to/9.6/bin` for an
 actual rollback from a mixed weather and command library.
 
+The v9 checks open **Battery status** in the packaged WebView and compare
+all four arrows and the three Low battery verdicts across 25 preset changes.
+The target is p95 below 250 ms. The restarted engine uses real battery
+readings and a capture SDK. A missing battery should leave the keys dark.
+The rollback check verifies private v7, v8 and v9 snapshots, restores the v8
+pulse and reopens v9. Supply `--previous-v8-bin /path/to/10.8/bin` to test
+the restore on a previous engine. See the [Battery status trial](../docs/studio-testing.md#battery-status-trial).
+
 Outside CI, add **`--live-wash` only with permission** for one public
 Berlin connection test and two scheduled readings one minute apart
 using the capture SDK. Studio stays closed through the refresh. This
@@ -499,6 +557,7 @@ cargo build --release --locked --features gui --bins
 python3 scripts/studio_benchmark.py
 python3 scripts/studio_benchmark.py --parallel --profiles system-dashboard command command-stalled
 python3 scripts/studio_benchmark.py --parallel --profiles cpu-meter wash wash-stalled
+python3 scripts/studio_benchmark.py --parallel --seconds 180 --profiles battery-pulse battery-context conditions-max
 ```
 
 The default runs six isolated engines in sequence at 30 and 60 fps.
@@ -519,10 +578,14 @@ disk I/O is measured by those timings. Command profiles count from Resume
 to exclude a possible eleventh interval. The first two seconds precede
 the initial RSS and provider samples.
 
-The last command compares a CPU meter alone with that same meter over
+The wash command compares a CPU meter alone with that same meter over
 healthy and stalled temperature washes. Each profile runs for ten minutes
 at each frame rate. Check the [color scale report](../docs/studio-phase-10-testing.md)
 for results and outstanding trials.
+
+The final command compares a v8 pulse, the v9 Battery status starter and
+64 active pulses with 512 conditions. It reports per-engine CPU as a
+percentage of one core. See the [Phase 11 report](../docs/studio-phase-11-testing.md).
 
 Other profiles start frame capture after a two-second warmup. Scheduled request counts
 include warmup and exclude the builder test. The benchmark records peak

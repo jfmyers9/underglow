@@ -11,7 +11,7 @@ function Choice({draft, metric, options, value, select}:{
   function describe(s:Signal) {
     const simulated = override(draft,s.id);
     return s.name + (options.length>1 ? " · "+s.id : "") +
-      (simulated===undefined ? "" : " · Simulated "+display(metric,simulated));
+      (simulated===undefined ? "" : " · Simulated "+(simulated===null?"missing":display(metric,simulated)));
   }
   return <label>{label}
     {options.length>1 ? <select aria-label={"Reuse "+label} value={value??""} onChange={e=>select(e.currentTarget.value)}>

@@ -2,24 +2,17 @@ import { useRef, useState } from "react";
 import type { Condition, ConditionGroup, Draft, Edit, Layer, VisualizationReading } from "./draft";
 import { overlaps } from "./scale";
 import { Dialog } from "./Dialog";
-import { conditionSummary, display, nativeValue, override, type ApiReading, type Metric, type SourceReading } from "./signals";
-import { activationText, canMatch, comparison, conditionInputs, groupChange, type RuleRow, operators, switches, visibility, type Input } from "./conditions";
+import { display, nativeValue, override, type ApiReading, type Metric, type SourceReading } from "./signals";
+import { activationText, canMatch, conditionRows, layerReason, comparison, conditionInputs, groupChange, type RuleRow, operators, switches, visibility, type Input } from "./conditions";
 
 export function ShowWhen({draft, layer, result, open, inspect}: {
   draft:Draft; layer:Layer; result?:VisualizationReading; open:()=>void; inspect:(id:string)=>void;
 }) {
   const group = layer.show_when;
   const multiple = group && group.conditions.length > 1;
-  const id = group?.conditions[0].signal_id;
-  const row = result?.show_when?.rows[0];
-  const signal = draft.signals.find(s => s.id === id);
-  const field = [...draft.api_signals,...draft.command_signals].find(s=>s.id===id);
-  const value = row?.value_milli;
-  const status = visibility(layer,result);
-  const waitingForRenderer = result?.show_when?.result==="pass" && result.health!=="ready" &&
-    result.activation_active!==false;
-  const renderer = waitingForRenderer && [...draft.signals,...draft.api_signals,...draft.command_signals]
-    .find(s=>s.id===result.signal_id);
+  const rows=conditionRows(draft,layer,result);
+  const reason=layerReason(draft,layer,result);
+  const status=visibility(layer,result);
   return <div className="block show-when">
     <div className="line">
       <b>Show when</b>
@@ -29,21 +22,25 @@ export function ShowWhen({draft, layer, result, open, inspect}: {
     </div>
     {group ? <>
       <div className="condition-summary">
-        {multiple && <b>{group.match==="all" ? "All conditions" : "Any condition"}</b>}
-        <p>{conditionSummary(draft,layer,"")}</p>
-        <div className="condition-state" role="status" data-active={result?.active}>
-          {renderer ? "Waiting for " + renderer.name : status}
+        <div className="line">
+          {multiple && <b>{group.match==="all" ? "All" : "Any"}</b>}
+          <div className="condition-state" role="status" data-active={result?.active}>{status}</div>
         </div>
-        {!multiple && id && layer.enabled && row && <small>
-          {override(draft,id) !== undefined && "Simulated · "}
-          {signal?.name ?? field?.name} · {value == null ? row.health :
-            signal ? display(signal.metric,value/10) : nativeValue(value,field?.unit??"")}
-        </small>}
+        {reason && <p className="rule-reason">{reason}</p>}
+        <ol className="rule-evidence" aria-label="Condition results">
+          {rows.map((row,index)=><li key={index} data-verdict={row.verdict}>
+            <div className="line">
+              <span>{row.label}</span>
+              {row.verdict && <strong>{{pass:"Pass", fail:"Fail", unknown:"Unknown"}[row.verdict]}</strong>}
+            </div>
+            <small>{row.verdict && row.source+" · "}{row.actual}</small>
+          </li>)}
+        </ol>
       </div>
-      {multiple ? [...new Set(group.conditions.map(c=>c.signal_id))].map(key=>{
-        const input = [...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===key);
-        return <button key={key} className="link condition-test" onClick={()=>inspect(key)}>Test {input?.name} in Sources</button>;
-      }) : id && <button className="link condition-test" onClick={()=>inspect(id)}>Test signal in Sources</button>}
+      {rows.map((row,index)=>rows.findIndex(r=>r.id===row.id)===index &&
+        <button key={row.id} className="link condition-test" onClick={()=>inspect(row.id)}>
+          {multiple?"Test "+row.name+" in Sources":"Test signal in Sources"}
+        </button>)}
     </> : <p>Always</p>}
     {layer.external_activation && <p>Also requires external activation · {activationText(layer.external_activation)} (read only)</p>}
   </div>;
@@ -59,6 +56,7 @@ type Props = {
 
 function reading(input:Input, {draft,sample,apiSample,commandSample}:Props) {
   const simulated = override(draft,input.id);
+  if (simulated===null) return {text:'Missing',status:'Simulated'};
   if (input.metric) {
     const live = sample(input.metric);
     const value = simulated ?? live.value;

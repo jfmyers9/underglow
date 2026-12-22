@@ -492,7 +492,8 @@ fn studio_discovery_matches_cli_through_edits_and_restart() {
     assert_eq!(discovery.status.brightness, cli["status"]["brightness"]);
     let info = discovery.studio.unwrap();
     assert_eq!(info.generation, cli["studio"]["generation"]);
-    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(info.setup_versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert!(info.supports_layer_groups());
     assert!(info.supports_color_scale());
     assert!(info.features.iter().any(|f| f == "gradient-meter"));
     assert!(info.features.iter().any(|f| f == "setup-show"));
@@ -1157,7 +1158,9 @@ fn mcp_round_trip(current: bool) {
         // Read-only visualizations must survive edits to the system meter.
         let wash: Value =
             serde_json::from_str(include_str!("../examples/temperature-wash.json")).unwrap();
-        setup["schema_version"] = json!(9);
+        setup["schema_version"] = json!(10);
+        setup["layer_groups"] = json!([{"kind":"custom","id":"grouped","name":"Custom",
+            "members":["battery-arrows","linked-meter"]}]);
         setup["signals"]
             .as_array_mut()
             .unwrap()
@@ -1184,6 +1187,9 @@ fn mcp_round_trip(current: bool) {
             .as_array_mut()
             .unwrap()
             .push(battery["layers"][0].clone());
+        let mut linked = setup["layers"][0].clone();
+        linked["id"] = json!("linked-meter");
+        setup["layers"].as_array_mut().unwrap().push(linked);
     }
     engine.call(
         &["setup", "replace", "--expected-revision", "0"],
@@ -1348,6 +1354,13 @@ fn mcp_round_trip(current: bool) {
     let revision = inspected["revision_token"].clone();
     assert!(revision.is_string(), "{inspected}");
     if current {
+        assert_eq!(inspected["read_only_layer_groups"], setup["layer_groups"]);
+        let blocked = call(
+            "propose_edit",
+            json!({"setup_id":"cpu-meter","revision_token":revision,
+            "edits":[{"layer_id":"linked-meter","brightness":50}]}),
+        );
+        assert_eq!(blocked["isError"], true);
         let rule = &inspected["read_only_signal_conditions"][0];
         assert_eq!(rule["layer_id"], "alert");
         assert_eq!(rule["show_when"], setup["layers"][2]["show_when"]);
@@ -1391,7 +1404,13 @@ fn mcp_round_trip(current: bool) {
                 "proposal_id": proposal, "signal_id": "load", "value_bp": value
             }),
         );
-        let expected = (1..=lit).map(|key| key.to_string()).collect::<Vec<_>>();
+        // The read-only grouped meter still renders on F1–F12 while the
+        // independently editable meter moves to the number row.
+        let grouped_keys = if current { value * 12 / 10_000 } else { 0 };
+        let expected = (1..=grouped_keys)
+            .map(|key| format!("F{key}"))
+            .chain((1..=lit).map(|key| key.to_string()))
+            .collect::<Vec<_>>();
         assert_eq!(preview["structuredContent"]["lit_keys"], json!(expected));
         assert_eq!(preview["content"][1]["mimeType"], "image/png");
         let png = STANDARD
@@ -2385,6 +2404,15 @@ fn studio_v9_inactive_upgrade_blocks_on_failed_backup_and_restores_v8() {
 
 #[test]
 fn studio_v9_condition_only_providers_require_review_even_behind_a_false_rule() {
+    condition_only_providers(false);
+}
+
+#[test]
+fn studio_v10_grouped_condition_only_providers_require_review() {
+    condition_only_providers(true);
+}
+
+fn condition_only_providers(grouped: bool) {
     use underglow::control::{self, Action, SaveMode, StudioBase};
     use underglow::setup::SetupDocument;
     for provider in ["command", "api"] {
@@ -2405,6 +2433,15 @@ fn studio_v9_condition_only_providers_require_review_even_behind_a_false_rule() 
             {"signal_id":doc["signals"][0]["id"],"op":"lt","value_milli":0},
             {"signal_id":"gate","op":"gte","value_milli":-1000}
         ]});
+        if grouped {
+            let mut other = doc["layers"][0].clone();
+            other["id"] = json!("other");
+            doc["layers"].as_array_mut().unwrap().push(other);
+            doc["layer_groups"] = json!([{"kind":"custom", "id":"pair", "name":"Pair",
+                "members":["meter","other"], "parameters":[{"id":"linked","name":"Same gate",
+                    "signal_id":"gate","comparisons":[{"layer_id":"meter","op":"gte"},{"layer_id":"other","op":"gte"}]}]}]);
+            doc["schema_version"] = json!(10);
+        }
         let document: SetupDocument = serde_json::from_value(doc).unwrap();
         let guard = || {
             let info = control::discover(&dir).unwrap().studio.unwrap();
@@ -2438,6 +2475,12 @@ fn studio_v9_condition_only_providers_require_review_even_behind_a_false_rule() 
         assert_eq!(h.disk(), before);
         let saved = save(guard());
         assert_eq!(saved["ok"], true, "{saved}");
+        let snapshot = dir.join("state.before-layer-groups.json");
+        if grouped {
+            assert_eq!(fs::read(snapshot).unwrap(), before);
+        } else {
+            assert!(!snapshot.exists());
+        }
         for name in ["signals", "signal-pulses", "signal-conditions"] {
             assert_eq!(
                 fs::read(dir.join(format!("state.before-{name}.json"))).unwrap(),
@@ -2516,4 +2559,123 @@ fn studio_v9_condition_only_providers_require_review_even_behind_a_false_rule() 
         assert_eq!(fs::read(&path).unwrap(), command);
         assert!(!dir.join("api-sources.json").exists());
     }
+}
+
+#[test]
+fn studio_v10_inactive_group_snapshot_and_v9_restore() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(include_str!("../examples/battery-context.json")),
+        true,
+    );
+    let before = h.disk();
+    let selected = h.show();
+    let mut grouped: Value =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    grouped["id"] = json!("disabled-group");
+    for layer in grouped["layers"].as_array_mut().unwrap() {
+        layer["enabled"] = json!(false);
+    }
+    let args = ["library", "update", "--expected-revision", "1"];
+    let store = |document: &Value| json!({"op":"store","document":document}).to_string();
+    let backup = dir.join("state.before-layer-groups.json");
+    let mut bad = grouped.clone();
+    bad["layer_groups"][0]["members"]["critical"] = json!("gone");
+    h.call(&args, Some(&store(&bad)), false);
+    assert!(!backup.exists());
+    assert_eq!(h.disk(), before);
+    symlink(dir.join("state.json"), &backup).unwrap();
+    h.call(&args, Some(&store(&grouped)), false);
+    assert_eq!(h.disk(), before);
+    fs::remove_file(&backup).unwrap();
+    fs::write(&backup, &before).unwrap();
+    fs::set_permissions(&backup, fs::Permissions::from_mode(0o644)).unwrap();
+    h.call(&args, Some(&store(&grouped)), false);
+    assert_eq!(h.disk(), before);
+    // Retry a state commit after its private backup was already published.
+    fs::set_permissions(&backup, fs::Permissions::from_mode(0o600)).unwrap();
+    h.call(&args, Some(&store(&grouped)), true);
+    assert_eq!(fs::read(&backup).unwrap(), before);
+    let saved = h.disk();
+    h.stop();
+    h.start();
+    assert_eq!(h.show(), selected);
+    let entry = h.call(&["library", "get", "disabled-group"], None, true);
+    assert_eq!(
+        entry["library"]["document"]["layer_groups"],
+        grouped["layer_groups"]
+    );
+    assert_eq!(h.disk(), saved);
+    h.stop();
+    fs::copy(backup, dir.join("state.json")).unwrap();
+    h.start();
+    assert_eq!(h.show(), selected);
+    h.call(&["library", "get", "disabled-group"], None, false);
+    assert_eq!(h.disk(), before);
+}
+
+#[test]
+fn studio_v10_active_group_save_restart_and_invalid_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+    use underglow::control::{self, Action, SaveMode, StudioBase};
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    h.call(
+        &["setup", "replace", "--expected-revision", "0"],
+        Some(include_str!("../examples/battery-context.json")),
+        true,
+    );
+    let before = h.disk();
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    let active = info.active_setup.unwrap();
+    let expected = StudioBase {
+        generation: info.generation,
+        id: active.id,
+        revision: active.revision,
+        library_revision: info.library_revision,
+        source_revision: None,
+        command_revision: None,
+    };
+    let document: underglow::setup::SetupDocument =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    let save = |document| {
+        control::request(
+            &dir,
+            Action::StudioSave {
+                mode: SaveMode::Active,
+                expected: expected.clone(),
+                document,
+            },
+        )
+        .unwrap()
+    };
+    let mut invalid = document.clone();
+    invalid.layers.swap(0, 1);
+    assert_eq!(save(invalid)["reason"], "invalid_document");
+    assert_eq!(h.disk(), before);
+    let reply = save(document.clone());
+    assert_eq!(reply["ok"], true, "{reply}");
+    let path = dir.join("state.before-layer-groups.json");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let saved = h.disk();
+    assert_eq!(save(document.clone())["reason"], "conflict");
+    assert_eq!(h.disk(), saved);
+    h.stop();
+    h.start();
+    assert_eq!(h.call(&["status"], None, true)["status"]["state"], "paused");
+    let mut expected = document;
+    expected.revision = 2;
+    assert_eq!(h.show()["document"], json!(expected));
+    assert_eq!(
+        h.call(&["library", "get", "battery-context"], None, true)["library"]["document"],
+        json!(expected)
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

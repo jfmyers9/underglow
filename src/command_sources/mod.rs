@@ -122,6 +122,7 @@ fn meter() -> Result<(SetupDocument, FieldSignal), Error> {
         },
     };
     let mut doc = SetupDocument {
+        layer_groups: vec![],
         id: "disk-preview".into(),
         name: "Disk utilization".into(),
         schema_version: 1,

@@ -21,6 +21,11 @@ function History({ sequence, value }: { sequence?: string; value: number | null 
   </svg>;
 }
 
+function Missing({id,edit,active}:{id:string; edit:(edit:Edit)=>void; active:boolean}) {
+  return <button aria-pressed={active} title="Simulate an unavailable reading"
+    onClick={()=>!active && edit({kind:"simulate-batch",inputs:[{id,value:{kind:"unavailable"}}]})}>Missing</button>;
+}
+
 export function SignalPreview({ draft, signal, sample, edit, generation, children }: {
   draft: Draft; signal: Signal; sample: SourceReading; edit: (edit: Edit) => void;
   generation: string | null; children?: React.ReactNode;
@@ -28,26 +33,27 @@ export function SignalPreview({ draft, signal, sample, edit, generation, childre
   const simulated = override(draft, signal.id);
   const live = simulated === undefined;
   const charging = signal.metric === "battery.charging";
-  const value = simulated ?? sample.value;
-  const text = display(signal.metric, value);
+  const value = live ? sample.value : simulated;
+  const text = simulated===null ? "Missing" : display(signal.metric, value);
   const set = (value_bp: number | null) => edit({kind:"simulate", id:signal.id, value_bp});
   return <div className="monitor" data-simulated={!live}>
     <div className="line">
       <div><b>{signal.name}</b>{signal.name !== labels[signal.metric] && <small>{labels[signal.metric]}</small>}</div>
       <div className="modes" role="group" aria-label={signal.name + " input"}>
         <button aria-pressed={live} onClick={() => !live && set(null)}>Live</button>
-        <button aria-pressed={!live} onClick={() => live && set(sample.value ?? (charging ? 10000 : 5000))}>Simulate</button>
+        <button aria-pressed={simulated!=null} onClick={() => simulated==null && set(sample.value ?? (charging ? 10000 : 5000))}>Simulate</button>
+        <Missing id={signal.id} edit={edit} active={simulated===null}/>
       </div>
     </div>
     <div className="measure">
       <div><output aria-label={signal.name}>{text}</output>
         <p>{live ? sample.status : "Simulated · preview only"}</p></div>
-      {live && sample.battery && sample.value !== null ?
+      {simulated===null ? <p>No reading in the preview.</p> : live && sample.battery && sample.value !== null ?
         <div className="power-reading">
           {sample.battery.level !== null && <div className="power-gauge" aria-hidden="true">
             <i style={{width: sample.battery.level / 100 + "%"}}/>
           </div>}
-          <span>{charging ? sample.battery.level === null ? "Capacity unavailable" : display("battery.level", sample.battery.level) + " remaining"
+          <span>Live · {charging ? sample.battery.level === null ? "Capacity unavailable" : display("battery.level", sample.battery.level) + " remaining"
             : sample.battery.charging === null ? "Charging state unknown" : sample.battery.charging ? "Charging" : "Not charging"}</span>
         </div>
         : live ? sample.value !== null ?
@@ -75,7 +81,7 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
 }) {
   const simulated=override(draft,signal.id);
   const live=simulated===undefined;
-  const raw=simulated??sample.value??null;
+  const raw=live ? sample.value??null : simulated;
   const {unit}=signal;
   const {min,max}=simulationBounds(draft,signal);
   const show=(n:number|null)=>nativeValue(n,unit);
@@ -90,13 +96,14 @@ export function FieldPreview({draft,signal,sample,edit,normalized,keys}:{
     <div className="line"><div><b>{signal.name}</b><small>{"example" in signal?"Web API":"Command"}</small></div>
       <div className="modes" role="group" aria-label={signal.name+" input"}>
         <button disabled={"offline" in signal && !!signal.offline} aria-pressed={live} onClick={()=>{type(undefined);if(!live)set(null);}}>Live</button>
-        <button aria-pressed={!live} onClick={()=>live && set(sample.value??Math.round((min+max)/2))}>Simulate</button>
+        <button aria-pressed={simulated!=null} onClick={()=>simulated==null && set(sample.value??Math.round((min+max)/2))}>Simulate</button>
+        <Missing id={signal.id} edit={edit} active={simulated===null}/>
       </div>
     </div>
     <div className="measure">
-      <div><output aria-label={signal.name}>{show(raw)}</output>
+      <div><output aria-label={signal.name}>{simulated===null?"Missing":show(raw)}</output>
         <p>{live?sample.status:"example" in signal && signal.example?"Example · test reading":"Simulated · preview only"}</p></div>
-      {live ? <div className="source-reading"><div><i style={{width:raw==null?0:Math.min(100,Math.max(0,(raw-min)*100/(max-min)))+"%"}}/></div></div> :
+      {simulated===null ? <p>No reading in the preview.</p> : live ? <div className="source-reading"><div><i style={{width:raw==null?0:Math.min(100,Math.max(0,(raw-min)*100/(max-min)))+"%"}}/></div></div> :
         <div className="simulation">
           <input type="range" aria-label={"Simulated "+signal.name} min={min} max={max} step="1" value={Math.max(min,Math.min(max,simulated))}
             aria-valuetext={show(simulated)} onChange={e=>{type(undefined);set(e.currentTarget.valueAsNumber);}}/>

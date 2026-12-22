@@ -59,7 +59,7 @@ export type Origin = { generation: string; id: string; revision: string; library
 export type Draft = {
   schema_version: number;
   generation: string; name: string; dirty: boolean; undo: boolean; selected: boolean; stored: boolean;
-  overrides: Record<string, number>;
+  overrides: Record<string, number | null>;
   command_signals: CommandSignal[];
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
@@ -83,7 +83,11 @@ export type Change =
   | { kind: "bind"; signal: string }
   | { kind: "remove" };
 export type Destination = {kind:"signal-pulse"; target:Target} | {kind:"threshold-indicator"; target:Target} | {kind:"color-scale"; target:Target; stops?:ColorStop[]; temperature?:boolean} | { kind: "standalone" } | { kind: "meter"; keys: string[] } | { kind: "bind"; layer: string; policy?:StopPolicy };
+export type PreviewInput = {id:string; value:
+  | {kind:"system"; value_bp:number} | {kind:"field"; value_milli:number}
+  | {kind:"unavailable"} | {kind:"live"}};
 export type Edit =
+  | {kind:"simulate-batch"; inputs:PreviewInput[]}
   | { kind:"battery-status"; new_setup:boolean; level?:string; charging?:string; replace?:string }
   | { kind:"add-pulse"; signal:string; target:Target }
   | { kind:"edit-pulse"; id:string; update:Partial<SignalPulse> }
@@ -224,7 +228,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
         accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));
         if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
-        if (edit.kind !== "simulate" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
+        if (edit.kind !== "simulate" && edit.kind!=="simulate-batch" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
           setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
         if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind)) resetForms(n => n + 1);
@@ -263,7 +267,7 @@ type Frame = {
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };
 type Values = { health: Record<string,Health>; steady_pulses:boolean; fields:string[]; cpu: number | null; memory: number | null; level: number | null; charging: number | null };
-type Request = { generation: string; values: Values; brightness: number; source: string; animated: boolean };
+type Request = { identity:string; preview:string; generation: string; values: Values; brightness: number; source: string; animated: boolean };
 
 function receiveFrame({ generation, brightness, values }: Request) {
   return new Promise<Frame>((resolve, reject) => {
@@ -275,24 +279,24 @@ function receiveFrame({ generation, brightness, values }: Request) {
 // Pull the next frame only after delivery. Changes during a render replace
 // the pending input, never queue up obsolete frames or request engine samples.
 export function useFrame(visible: boolean, generation: string | undefined, animated: boolean,
-  samples: Samples, brightness: number, identity: string, fields:string[], steadyPulses:boolean) {
+  samples: Samples, brightness: number, identity: string, preview:string, fields:string[], steadyPulses:boolean) {
   const cpu = samples["cpu.usage"]?.value_bp ?? null;
   const memory = samples["memory.usage"]?.value_bp ?? null;
   const level = samples["battery.level"]?.value_bp ?? null;
   const charging = samples["battery.charging"]?.value_bp ?? null;
   const health = Object.fromEntries(Object.entries(samples).map(([metric,s]) =>
     [metric, s?.health === "disconnected" ? "unavailable" : s?.health ?? "unavailable"])) as Record<string,Health>;
-  const source = identity + JSON.stringify([fields, steadyPulses, health]) + [cpu, memory, level, charging].map(v => v !== null).join(",");
+  const source = identity + preview + JSON.stringify([fields, steadyPulses, health]) + [cpu, memory, level, charging].map(v => v !== null).join(",");
   const latest = useRef<Request | null>(null);
   const running = useRef(false);
   const nextFrame = useRef(0);
   const sequence = useRef(-1n);
   const timer = useRef<number | undefined>(undefined);
-  const [last, setLast] = useState<{ frame: Frame; source: string }>();
+  const [last, setLast] = useState<{ frame: Frame; source: string; identity:string; preview:string }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || !generation) return;
-    const request = { generation, animated, values: {health, steady_pulses:steadyPulses, cpu, memory, level, charging, fields}, brightness, source };
+    const request = { identity, preview, generation, animated, values: {health, steady_pulses:steadyPulses, cpu, memory, level, charging, fields}, brightness, source };
 
     async function render() {
       const input = latest.current;
@@ -311,7 +315,7 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
           .some(v=>v.kind==="signal-pulse" && v.active);
         if (input === latest.current && frame.generation === input.generation && BigInt(frame.sequence) > sequence.current) {
           sequence.current = BigInt(frame.sequence);
-          setLast({ frame, source: input.source });
+          setLast({ frame, source: input.source, identity:input.identity, preview:input.preview });
           setFailed(false);
         }
       } catch {
@@ -335,9 +339,11 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
     };
   }, [visible, generation, animated, cpu, memory, level, charging, brightness, source, steadyPulses]);
 
-  // Retain the last delivered pixels during a drag. The source identity
-  // changes on document edits, engine changes and Live/Simulate switches.
-  const frame = last?.source === source ? last.frame : undefined;
+  // Suppress outdated evidence immediately. While a new simulation renders,
+  // keep the previous complete keyboard image from this same document only.
+  const frame = last?.source===source && last.frame.generation===generation ? last.frame : undefined;
+  const keyboardFrame = frame ?? (visible && !failed && last?.identity===identity &&
+    (last.preview!==preview || last.source===source) ? last.frame : undefined);
   useEffect(() => {
     if (!frame?.probe) return;
     let id = requestAnimationFrame(() => {
@@ -353,5 +359,5 @@ export function useFrame(visible: boolean, generation: string | undefined, anima
     });
     return () => cancelAnimationFrame(id);
   }, [frame]);
-  return { frame, failed };
+  return { frame:keyboardFrame, evidence:frame, failed };
 }

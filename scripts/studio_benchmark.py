@@ -2,6 +2,7 @@
 """Compare release-engine frame intervals with live providers and a non-HID RGB fixture."""
 import argparse
 import concurrent.futures
+import copy
 import json
 import math
 import os
@@ -15,6 +16,39 @@ import studio_commands
 import studio_weather
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+CONDITIONS = ('battery-pulse', 'battery-context', 'conditions-max')
+
+
+def document(profile):
+    if profile != 'conditions-max':
+        return json.loads((ROOT / 'examples' / (profile + '.json')).read_text())
+    # Keep every renderer active even on a VM without a battery. Sixteen IDs
+    # share two system workers, exercising 512 evaluations per publication.
+    doc = document('battery-pulse')
+    doc.update(id=profile, name='Maximum conditions', schema_version=9)
+    doc['signals'] = [dict(doc['signals'][0], id=f's{i}', name=f'Signal {i}',
+                           metric='cpu.usage' if i % 2 else 'memory.usage') for i in range(16)]
+    template, = doc['layers']
+    doc['layers'] = []
+    for i in range(64):
+        layer = copy.deepcopy(template)
+        layer.update(id=f'layer-{i}', name=f'Pulse {i}', show_when={
+            'match': 'all' if i % 2 else 'any',
+            'conditions': [dict(signal_id=f's{(i+j) % 16}', op='gte', value_milli=0) for j in range(8)]})
+        layer['renderer']['signal_id'] = f's{i % 16}'
+        doc['layers'].append(layer)
+    return doc
+
+
+def cpu_seconds(pid):
+    # Process CPU, independent of the other parallel benchmark engines.
+    if platform.system() == 'Linux':
+        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+    clock = subprocess.check_output(['ps', '-o', 'time=', '-p', str(pid)], text=True)
+    return sum(float(part) * 60**i for i, part in enumerate(reversed(clock.strip().split(':'))))
 
 
 def measure(home, sdk, profile, fps, seconds):
@@ -44,7 +78,19 @@ def measure(home, sdk, profile, fps, seconds):
     def snapshot(final=False):
         preview = control('preview')
         samples = preview['samples']
-        if wash:
+        if profile in CONDITIONS:
+            layers = preview['preview']['visualizations']
+            if profile == 'conditions-max':
+                if len(layers) != 64 or not all(v['active'] and len(v['show_when']['rows']) == 8
+                                               for v in layers.values()):
+                    raise RuntimeError('maximum workload lost a renderer or a condition')
+            elif profile == 'battery-context':
+                if (len(layers) != 3 or sum(v['active'] for v in layers.values()) > 1
+                        or samples['battery.level']['sequence'] != samples['battery.charging']['sequence']):
+                    raise RuntimeError('inconsistent battery group')
+            elif len(layers) != 1 or 'battery-arrows' not in layers:
+                raise RuntimeError('missing baseline pulse')
+        elif wash:
             view = preview['preview']
             layer = view['visualizations']['weather-base']
             healthy = transport == 'healthy'
@@ -92,7 +138,7 @@ def measure(home, sdk, profile, fps, seconds):
                 control('studio-save', '--generation', info['generation'], '--id', active['id'],
                         '--revision', str(active['revision']), '--library-revision',
                         str(info['library_revision']), '--mode', 'create',
-                        data=(ROOT / 'examples' / (profile + '.json')).read_text())
+                        data=json.dumps(document(profile)))
             control('settings', '--fps', str(fps))
             start = time.monotonic()
             if api:
@@ -101,6 +147,7 @@ def measure(home, sdk, profile, fps, seconds):
                 control('resume')
             time.sleep(2)
             before, rss = snapshot()
+            cpu_start, wall_start = cpu_seconds(engine.pid), time.monotonic()
             offset = 0 if disk else log.stat().st_size
             history = [rss]
             finish = (start if disk else time.monotonic()) + seconds
@@ -109,6 +156,7 @@ def measure(home, sdk, profile, fps, seconds):
                 history.append(memory())
             time.sleep(max(0, finish - time.monotonic()))
             end = log.stat().st_size
+            cpu = 100 * (cpu_seconds(engine.pid) - cpu_start) / (time.monotonic() - wall_start)
             after, final = snapshot(final=True)
             control('pause')
             control('stop')
@@ -165,7 +213,12 @@ def measure(home, sdk, profile, fps, seconds):
         raise RuntimeError('expected stalled transport')
     if seconds >= 3 and any(after[k] <= before[k] for k in ('cpu.usage', 'memory.usage') if k in before):
         raise RuntimeError('system readings stopped')
-    return dict(profile=profile, fps=fps, frames=len(ticks), seconds=seconds,
+    if profile in ('battery-pulse', 'battery-context') and seconds >= 6:
+        publications = after['battery.level'] - before['battery.level']
+        # Allow one tick of scheduler jitter, including on battery-less hosts.
+        if not max(1, seconds // 5 - 1) <= publications <= math.ceil(seconds / 5) + 1:
+            raise RuntimeError('unexpected battery publication cadence')
+    return dict(profile=profile, cpu_percent=round(cpu, 2), fps=fps, frames=len(ticks), seconds=seconds,
                 command_starts=jobs, peak_command_workers=peak_jobs,
                 command_worker_ms=worker_ms, command_reader_us=reader_us,
                 requests=requests, timeouts=timeouts, peak_inflight=peak,
@@ -183,7 +236,7 @@ if __name__ == '__main__':
     parser.add_argument('--seconds', type=int, default=600)
     parser.add_argument('--parallel', action='store_true', help='run all isolated engines together')
     parser.add_argument('--profiles', nargs='+', choices=['cpu-meter', 'system-dashboard', 'healthy', 'stalled',
-                                                         'command', 'command-stalled', 'wash', 'wash-stalled'],
+                                                         'command', 'command-stalled', 'wash', 'wash-stalled', *CONDITIONS],
                         default=['system-dashboard', 'healthy', 'stalled'])
     args = parser.parse_args()
     if args.seconds < 1:

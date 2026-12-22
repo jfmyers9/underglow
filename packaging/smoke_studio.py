@@ -508,6 +508,65 @@ def check_command_output(folder, home, env, *, live=False, previous=None):
     print('Weather restored with', previous or folder, 'and v5 reopened paused without approvals.')
 
 
+def battery_status(level, charging):
+    if level is None or charging is None:
+        return None
+    if charging:
+        return 'Charging pulse'
+    if level < 1500:
+        return 'Critical battery'
+    if level < 3000:
+        return 'Low battery'
+    return None
+
+
+def check_battery_frame(frame, winner):
+    check(len(frame) == 6 * 21 * 3, 'wrong frame dimensions')
+    arrows = (4 * 21 + 15, 5 * 21 + 14, 5 * 21 + 15, 5 * 21 + 16)
+    color = frame[3 * arrows[0]:3 * arrows[0] + 3]
+    if winner == 'Charging pulse':
+        check(color[0] == color[2] == 0 and color[1] >= 38, 'expected green pulse')
+    else:
+        expected = {'Low battery': [255, 170, 0], 'Critical battery': [255, 35, 35], None: [0, 0, 0]}
+        check(color == bytes(expected[winner]), 'unexpected battery warning color')
+    check(all(frame[3*i:3*i+3] == (color if i in arrows else bytes(3)) for i in range(126)),
+          'Battery status must affect only the four arrows together')
+
+
+def check_battery_output(state, saved, log):
+    deadline = time.monotonic() + 12
+    while True:
+        reply = studio_weather.request(state, 'preview')
+        level, charging = (reply['samples'][m] for m in ('battery.level', 'battery.charging'))
+        if all(s['health'] != 'warming' for s in (level, charging)):
+            break
+        check(time.monotonic() < deadline, 'battery provider did not settle')
+        time.sleep(.1)
+    check(level['sequence'] == charging['sequence'], 'inconsistent battery snapshot')
+    for reading in (level, charging):
+        if reading['health'] == 'unavailable':
+            check(reading['value_bp'] is None and reading.get('reason'), 'unexplained missing battery')
+        else:
+            check(reading['health'] == 'ready' and 0 <= reading['value_bp'] <= 10000, 'bad reading')
+    check(charging['value_bp'] in (0, 10000, None), 'nonbinary charging')
+    winner = battery_status(level['value_bp'], charging['value_bp'])
+    view = reply['preview']
+    for layer in saved['layers']:
+        check(view['visualizations'][layer['id']]['active'] == (layer['name'] == winner),
+              'incorrect active layer for live battery state')
+    check_battery_frame(bytes(view['rgb']), winner)
+    # A moving pulse can advance between the preview and the next SDK call.
+    offset = log.stat().st_size
+    while True:
+        for line in log.read_bytes()[offset:].splitlines():
+            if line.startswith(b'frame ') and len(line) == 6 + 2 * 378:
+                check_battery_frame(bytes.fromhex(line[6:].decode()), winner)
+                print('Battery status capture:', winner or 'idle', level['health'], charging['health'], flush=True)
+                return
+        check(time.monotonic() < deadline, 'missing battery capture')
+        time.sleep(.08)
+
+
 def check_scale_editors(folder, home, env):
     """Exercise each editor with a fresh library, separate from rollback tests."""
     for mode, marker in [('scale', 'Studio color scale editor passed'),
@@ -523,6 +582,8 @@ def check_scale_editors(folder, home, env):
                                     env=simulation, capture_output=True, text=True, timeout=60)
             check(result.returncode == 0 and success in result.stdout,
                   name + ' WebView failed: ' + result.stderr + result.stdout)
+            if name == 'conditions':
+                check('25 battery presets passed' in result.stdout, 'missing battery preset timings')
             print(result.stdout.strip(), flush=True)
 
         with paused_engine(folder, home, simulation):
@@ -555,11 +616,13 @@ def check_scale_editors(folder, home, env):
             with paused_engine(folder, home, capture):
                 call = studio_weather.request
                 check(call(state, 'setup-show')['setup']['document'] == saved, 'condition changed on restart')
+                call(state, 'settings', brightness=255)
                 expected = studio_commands.base(state)
                 check(call(state, 'studio-resume', expected=expected)['status']['state'] == 'active',
                       'Battery status did not resume')
-                check(call(state, 'pause')['status']['state'] == 'paused' and log.is_file(),
-                      'Battery status did not reach capture SDK')
+                check_battery_output(state, saved, log)
+                check(call(state, 'pause')['status']['state'] == 'paused'
+                      and log.read_text().splitlines()[-1] == 'close', 'Battery status retained RGB')
         if mode == 'wash':
             with paused_engine(folder, home, simulation):
                 before = (state / 'state.json').read_bytes()
@@ -614,6 +677,63 @@ def check_scale_rollback(folder, examples, home, env, previous):
           all((state / name).read_bytes() == data for name, data in stores.items()),
           'rollback changed state or provider stores')
     print('v5 restored with', previous or folder, 'and mixed v6 reopened without command approval.', flush=True)
+
+
+def check_condition_rollback(folder, examples, home, env, previous):
+    """Cross skipped schemas, restore the last unconditional setup, then reopen v9."""
+    state = home / 'runtime'
+    current = state / 'state.json'
+    backup = state / 'state.before-signal-conditions.json'
+    env = dict(env, CI='1', WOOTING_STATE_DIR=str(state), WOOTING_RGB_SDK_PATH=str(home / 'absent'),
+               WOOTING_ANALOG_SDK_PATH=str(home / 'absent'))
+    stores = {name: (state / name).read_bytes() for name in
+              ('api-sources.json', 'command-sources.json', 'connections.json')}
+
+    def active():
+        return studio_weather.request(state, 'setup-show')['setup']['document']
+
+    def save(name):
+        doc = json.loads((examples / name).read_text())
+        studio_weather.request(state, 'studio-save', expected=studio_commands.base(state),
+                               mode='create', document=doc)
+        saved = active()
+        # The wire format expands omitted layer and selection defaults.
+        defaults = dict(enabled=True, opacity=255, brightness=255, blend='normal', activation={'kind': 'always'})
+        layers = [{**defaults, **layer, 'target': {'groups': [], 'zones': [], **layer['target']}}
+                  for layer in doc['layers']]
+        check(saved['schema_version'] == doc['schema_version'] and saved['layers'] == layers,
+              'wrong packaged setup: ' + name)
+        return saved
+
+    v6 = current.read_bytes()
+    with paused_engine(folder, home, env):
+        pulse = save('battery-pulse.json')
+        v8 = current.read_bytes()
+        check(not backup.exists(), 'premature v9 snapshot')
+        starter = save('battery-context.json')
+    v9 = current.read_bytes()
+    snapshots = {state / 'state.before-thresholds.json': v6, state / 'state.before-signal-pulses.json': v6,
+                 backup: v8, current: v9}
+
+    def verify():
+        for path, data in snapshots.items():
+            check(path.read_bytes() == data and path.stat().st_mode & 0o777 == 0o600,
+                  'incorrect contents or permissions: ' + path.name)
+        check(all((state / name).read_bytes() == data for name, data in stores.items()),
+              'conditional setup changed provider stores')
+
+    verify()
+    shutil.copy2(backup, current)
+    with paused_engine(previous or folder, home, env) as old:
+        if previous:
+            check(8 in old['setup_versions'] and 9 not in old['setup_versions'], 'expected v8 engine')
+        check(active() == pulse, 'v8 pulse rollback failed')
+    check(current.read_bytes() == v8, 'engine rewrote restored v8 library')
+    current.write_bytes(v9)
+    with paused_engine(folder, home, env):
+        check(active() == starter, 'Battery status changed on restart')
+    verify()
+    print('v8 restored with', previous or folder, 'and v9 Battery status reopened.', flush=True)
 
 
 def check_wash_output(folder, examples, home, env, *, live=False):
@@ -862,6 +982,7 @@ def smoke(package, home, args):
             check_scale_editors(folder, home, env)
         check_command_output(folder, home, env, previous=args.previous_v4_bin)
         check_scale_rollback(folder, examples, home, env, args.previous_v5_bin)
+        check_condition_rollback(folder, examples, home, env, args.previous_v8_bin)
         check_wash_output(folder, examples, home, env)
         if args.live_wash:
             check_wash_output(folder, examples, home, env, live=True)
@@ -911,6 +1032,7 @@ if __name__ == '__main__':
     parser.add_argument('--previous-v3-bin', type=Path, help='trusted pre-API dashboard binary directory')
     parser.add_argument('--previous-v4-bin', type=Path, help='trusted pre-command weather binary directory')
     parser.add_argument('--previous-v5-bin', type=Path, help='trusted pre-scale 9.6 binary directory')
+    parser.add_argument('--previous-v8-bin', type=Path, help='trusted pre-conditions v8 binary directory')
     parser.add_argument('--live-wash', action='store_true',
                         help='send one Berlin test and two scheduled readings one minute apart outside CI')
     parser.add_argument('--engine-only', action='store_true', help='omit WebView probes on headless hosts')
@@ -921,7 +1043,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if (args.live_weather or args.live_disk or args.live_wash) and 'CI' in os.environ:
         parser.error('live probes disabled in CI')
-    for name in ('previous_bin', 'previous_v3_bin', 'previous_v4_bin', 'previous_v5_bin'):
+    for name in ('previous_bin', 'previous_v3_bin', 'previous_v4_bin', 'previous_v5_bin', 'previous_v8_bin'):
         if path := getattr(args, name):
             setattr(args, name, path.resolve())
     with tempfile.TemporaryDirectory(prefix='ugs-', dir='/tmp') as tmp:

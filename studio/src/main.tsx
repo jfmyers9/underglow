@@ -14,6 +14,7 @@ type Details = {
   batch: boolean;
   color_scale: boolean;
   signal_conditions: boolean;
+  layer_groups: boolean;
   gradient_meter: boolean;
   signal_pulse: boolean;
   threshold_indicator: boolean;
@@ -185,6 +186,7 @@ function App() {
             colorScale: !!connection.studio?.color_scale,
             signalPulse: !!connection.studio?.signal_pulse,
             signalConditions: !!connection.studio?.signal_conditions,
+            layerGroups: !!connection.studio?.layer_groups,
             gradientMeter: !!connection.studio?.gradient_meter,
             thresholdIndicator: !!connection.studio?.threshold_indicator,
             canSave: !!connection.studio?.can_save, canResume: !!connection.studio?.can_resume,

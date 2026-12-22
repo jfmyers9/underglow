@@ -113,9 +113,9 @@ where
     T::deserialize(de).map(Some)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum Operator {
+pub enum Operator {
     Lt,
     Lte,
     Gt,
@@ -163,10 +163,10 @@ impl TryFrom<ConditionWire> for Condition {
     }
 }
 
-impl From<Condition> for ConditionWire {
-    fn from(row: Condition) -> Self {
+impl Comparison {
+    pub fn parts(self) -> (Operator, Option<i64>) {
         use Comparison::*;
-        let (op, value_milli) = match row.comparison {
+        match self {
             Lt(n) => (Operator::Lt, Some(n.get())),
             Lte(n) => (Operator::Lte, Some(n.get())),
             Gt(n) => (Operator::Gt, Some(n.get())),
@@ -175,7 +175,13 @@ impl From<Condition> for ConditionWire {
             Ne(n) => (Operator::Ne, Some(n.get())),
             IsOn => (Operator::IsOn, None),
             IsOff => (Operator::IsOff, None),
-        };
+        }
+    }
+}
+
+impl From<Condition> for ConditionWire {
+    fn from(row: Condition) -> Self {
+        let (op, value_milli) = row.comparison.parts();
         Self {
             signal_id: row.signal_id,
             op,

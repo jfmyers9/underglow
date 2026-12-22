@@ -1,0 +1,40 @@
+{
+  "base": "battery-status.v10.json",
+  "edit": {
+    "kind": "edit-battery-status",
+    "id": "battery-status",
+    "critical_milli": 20000,
+    "warning_milli": 35000,
+    "target": {"kind": "selection", "keys": ["LightBar"]}
+  },
+  "expected_changes": {
+    "battery-low": {"gte": 20000, "lt": 35000},
+    "battery-critical": {"lt": 20000},
+    "battery-charging": {}
+  },
+  "expected_target_keys": ["LightBar"],
+  "cases": [
+    {"level_bp": 0, "charging_bp": 0, "active": "battery-critical"},
+    {"level_bp": 1500, "charging_bp": 0, "active": "battery-critical"},
+    {"level_bp": 1999, "charging_bp": 0, "active": "battery-critical"},
+    {"level_bp": 2000, "charging_bp": 0, "active": "battery-low"},
+    {"level_bp": 3000, "charging_bp": 0, "active": "battery-low"},
+    {"level_bp": 3499, "charging_bp": 0, "active": "battery-low"},
+    {"level_bp": 3500, "charging_bp": 0, "active": null},
+    {"level_bp": 10000, "charging_bp": 0, "active": null},
+    {"level_bp": 0, "charging_bp": 10000, "active": "battery-charging", "period_ms": 1500},
+    {"level_bp": 2000, "charging_bp": 10000, "active": "battery-charging", "period_ms": 2400},
+    {"level_bp": 10000, "charging_bp": 10000, "active": "battery-charging", "period_ms": 6000},
+    {"level_bp": null, "charging_bp": 10000, "active": null},
+    {"level_bp": 0, "charging_bp": null, "active": null},
+    {"level_bp": null, "charging_bp": null, "active": null}
+  ],
+  "reject_edits": [
+    {"critical_milli": 0, "warning_milli": 35000},
+    {"critical_milli": 20000, "warning_milli": 20000},
+    {"critical_milli": 35000, "warning_milli": 20000},
+    {"critical_milli": 20001, "warning_milli": 35000},
+    {"critical_milli": 20000, "warning_milli": 100010},
+    {"target": {"kind": "selection", "keys": []}}
+  ]
+}

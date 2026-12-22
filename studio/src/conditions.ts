@@ -1,5 +1,5 @@
 import type { Change, Condition, ConditionGroup, Draft, ExternalActivation, Layer, VisualizationReading } from "./draft";
-import { labels, metrics, parseMilli, type Metric } from "./signals.ts";
+import { conditionLabel, display, labels, metrics, nativeValue, override, parseMilli, type Metric } from "./signals.ts";
 
 export const operators = {
   gte: "Is at least", gt: "Is above", lte: "Is at most", lt: "Is below",
@@ -120,4 +120,55 @@ export function visibility(layer: Layer, reading?: VisualizationReading) {
   if (layer.external_activation && reading?.activation_active === false) return "Waiting for external activation";
   if (reading?.health !== "ready") return "Waiting for a reading";
   return reading.active ? "Active" : "Renderer idle";
+}
+
+const healthText = {ready:"Ready",warming:"Warming up",stale:"Stale",unavailable:"Unavailable"};
+
+export function conditionRows(draft:Draft, layer:Layer, reading?:VisualizationReading) {
+  const signals = [...draft.signals,...draft.api_signals,...draft.command_signals];
+  return (layer.show_when?.conditions??[]).map((c,index)=>{
+    const id=c.signal_id;
+    const signal=signals.find(s=>s.id===id);
+    const row=reading?.show_when?.rows[index];
+    // A repeated signal can have a different verdict on each row.
+    const evidence=layer.enabled && row?.index===index && row.signal_id===id ? row : undefined;
+    const value=evidence?.value_milli;
+    const simulated=override(draft,id);
+    const source=simulated===undefined ? "Live" : signal && "example" in signal && signal.example ? "Example" : "Simulated";
+    const actual=!evidence ? layer.enabled ? "Updating…" : "Not evaluated" :
+      value==null ? simulated===null ? "Missing" : healthText[evidence.health] :
+      signal && "metric" in signal ? display(signal.metric,value/10) : nativeValue(value,signal?.unit??"");
+    return {id,label:conditionLabel(draft,c),name:signal?.name??id,actual,source,
+      verdict:evidence?.result,health:evidence?.health};
+  });
+}
+
+// Explain the deciding evidence reported by Rust. An unknown row can coexist
+// with a decisive Fail (All) or Pass (Any).
+export function layerReason(draft:Draft, layer:Layer, reading?:VisualizationReading) {
+  if (!layer.enabled) return "This layer is switched off.";
+  if (!reading) return;
+  const report=reading.show_when;
+  if (report && report.result!=="pass") {
+    const rows=conditionRows(draft,layer,reading);
+    if (report.result==="unknown") {
+      const missing=[...new Set(rows.filter(r=>r.verdict==="unknown").map(r=>r.name+" · "+r.actual))];
+      return "Waiting for "+missing.join(", ")+".";
+    }
+    if (layer.show_when?.match==="any" && rows.length>1) return "None of the conditions match.";
+    const failed=rows.find(r=>r.verdict==="fail");
+    return failed ? "Unmet condition · "+failed.label+". Current value is "+failed.actual+"." : "The condition did not match.";
+  }
+  if (layer.external_activation && reading.activation_active===false)
+    return "Waiting for external activation · "+activationText(layer.external_activation)+".";
+  const renderer=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===reading.signal_id);
+  if (reading.health!=="ready") {
+    const state=override(draft,reading.signal_id)===null?"Simulated missing":healthText[reading.health];
+    return (report?"Conditions match. ":"")+"Waiting for "+(renderer?.name??reading.signal_id)+" · "+state+".";
+  }
+  if (reading.kind==="threshold-indicator" && !reading.active)
+    return reading.band===null ? "No threshold band is active." : "The active band is transparent.";
+  if (!reading.active) return "The visualization is idle.";
+  if (layer.brightness===0) return "Layer brightness is zero.";
+  if (reading.kind==="gradient-meter" && reading.lit_count===0) return "The reading is below the first key.";
 }

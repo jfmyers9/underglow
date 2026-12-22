@@ -906,6 +906,7 @@ impl Editor {
 
     pub fn blank(&mut self) {
         self.draft = Some(SetupDocument {
+            layer_groups: vec![],
             signals: vec![],
             field_signals: vec![],
             schema_version: underglow::setup::SCHEMA_VERSION,

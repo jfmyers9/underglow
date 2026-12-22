@@ -244,8 +244,13 @@ struct Meter<'a> {
 }
 
 fn editable<'a>(document: &SetupDocument, layer: &'a Layer) -> Option<Meter<'a>> {
-    // The single-signal proposal preview cannot review a visibility rule.
-    if layer.show_when.is_some() {
+    // Single-meter edits cannot review shared controls or visibility rules.
+    if layer.show_when.is_some()
+        || document
+            .layer_groups
+            .iter()
+            .any(|group| group.member_ids().contains(&layer.id.as_str()))
+    {
         return None;
     }
     let Renderer::GradientMeter { signal_id, colors } = &layer.renderer else {
@@ -395,6 +400,9 @@ impl Session {
         result["revision_token"] = json!(revision_token(library.revision, &document));
         result["meters"] = json!(meters);
         result["system_signals"] = json!(document.signals);
+        if !document.layer_groups.is_empty() {
+            result["read_only_layer_groups"] = json!(document.layer_groups);
+        }
         let conditions: Vec<_> = document.layers.iter().filter_map(|layer| {
             let group = layer.show_when.as_ref()?;
             Some(json!({"layer_id": layer.id, "name": layer.name, "enabled": layer.enabled,

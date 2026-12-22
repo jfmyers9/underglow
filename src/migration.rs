@@ -214,6 +214,7 @@ fn document(config: &AppConfig) -> Result<SetupDocument, String> {
         layers.push(migrated);
     }
     let document = SetupDocument {
+        layer_groups: vec![],
         signals: vec![],
         field_signals: vec![],
         schema_version: 1,

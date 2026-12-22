@@ -74,10 +74,15 @@ fn render(rt: &mut CompiledSetup, ms: u64, brightness: u8) -> Frame {
 #[test]
 fn every_valid_battery_pair_selects_exactly_the_expected_layer() {
     let mut rt = compile();
+    let grouped: SetupDocument =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    let mut grouped = CompiledSetup::compile(&grouped).unwrap();
+    assert_eq!(rt.requirements(), grouped.requirements());
     assert!(rt.requirements().metrics.contains(Metric::BatteryCharging));
     for charging in [0, 10000] {
         for level in 0..=10000 {
             capture(&mut rt, ready(level), ready(charging));
+            capture(&mut grouped, ready(level), ready(charging));
             let expected = match (charging, level) {
                 (10000, _) => Some(PULSE),
                 (_, 0..1500) => Some(CRITICAL),
@@ -85,6 +90,10 @@ fn every_valid_battery_pair_selects_exactly_the_expected_layer() {
                 _ => None,
             };
             for id in [PULSE, LOW, CRITICAL] {
+                assert_eq!(
+                    grouped.selected_appearance(id).is_some(),
+                    expected == Some(id)
+                );
                 assert_eq!(
                     rt.selected_appearance(id).is_some(),
                     expected == Some(id),
@@ -124,6 +133,13 @@ fn battery_cases_preserve_wash_and_cpu_including_unavailable_inputs() {
     base.signals.extend(battery.signals);
     base.schema_version = base.minimum_schema_version();
     let mut rt = CompiledSetup::compile(&base).unwrap();
+    let grouped: SetupDocument =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    base.layer_groups = grouped.layer_groups;
+    base.schema_version = base.minimum_schema_version();
+    let mut grouped = CompiledSetup::compile(&base).unwrap();
+    assert_eq!(rt.requirements(), grouped.requirements());
+    grouped.set_preview_readings(weather);
     rt.set_preview_readings(weather);
     for case in cases {
         for missing in [
@@ -133,8 +149,11 @@ fn battery_cases_preserve_wash_and_cpu_including_unavailable_inputs() {
         ] {
             let sample = |key: &str| case[key].as_u64().map_or(missing, |v| ready(v as u16));
             capture(&mut rt, sample("level_bp"), sample("charging_bp"));
+            capture(&mut grouped, sample("level_bp"), sample("charging_bp"));
             let frame = render(&mut rt, 0, 255);
+            assert_eq!(render(&mut grouped, 0, 255), frame);
             let v = rt.visualizations();
+            assert_eq!(json!(grouped.visualizations()), json!(v));
             for id in [LOW, CRITICAL, PULSE] {
                 assert_eq!(v[id].active, case["active"] == id, "{case}");
             }
@@ -539,4 +558,63 @@ fn preview_evidence_preserves_order_health_and_activation_with_bounded_size() {
     capture(&mut rt, ready(10000), ready(10000));
     let bytes = serde_json::to_vec(&rt.visualizations()).unwrap();
     assert!(bytes.len() < underglow::control::MAX_FRAME_BYTES as usize / 2);
+}
+
+#[test]
+fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
+    // Exercise the persisted result independently of the future group editor.
+    let fixture: Value =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-edits.json")).unwrap();
+    let mut doc: Value =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    for layer in doc["layers"].as_array_mut().unwrap() {
+        layer["target"] = fixture["edit"]["target"].clone();
+        let changes = &fixture["expected_changes"][layer["id"].as_str().unwrap()];
+        for row in layer["show_when"]["conditions"].as_array_mut().unwrap() {
+            if row["signal_id"] == "charge" {
+                row["value_milli"] = changes[row["op"].as_str().unwrap()].clone();
+            }
+        }
+    }
+    let doc: SetupDocument = serde_json::from_value(doc).unwrap();
+    let mut grouped = CompiledSetup::compile(&doc).unwrap();
+    let mut plain = doc.clone();
+    plain.layer_groups.clear();
+    plain.schema_version = plain.minimum_schema_version();
+    let mut flat = CompiledSetup::compile(&plain).unwrap();
+    assert_eq!(grouped.requirements(), flat.requirements());
+    assert!(grouped.requirements().light_bar);
+    for (index, case) in fixture["cases"].as_array().unwrap().iter().enumerate() {
+        let sample = |key: &str| {
+            case[key]
+                .as_u64()
+                .map_or(MetricSample::UNAVAILABLE, |n| ready(n as u16))
+        };
+        for setup in [&mut grouped, &mut flat] {
+            capture(setup, sample("level_bp"), sample("charging_bp"));
+        }
+        for ms in [0, 450, 900] {
+            let tick = index as u64 * 1000 + ms;
+            let frame = render(&mut grouped, tick, 255);
+            assert_eq!(frame, render(&mut flat, tick, 255));
+            let readings = grouped.visualizations();
+            for id in [LOW, CRITICAL, PULSE] {
+                assert_eq!(readings[id].active, case["active"] == id, "{case}");
+            }
+            match case["active"].as_str() {
+                Some(PULSE) => {
+                    assert_eq!(json!(readings[PULSE])["period_ms"], case["period_ms"]);
+                    assert!(frame.light_bar().is_some());
+                }
+                Some(LOW) => assert_eq!(frame.light_bar(), Some(Color::new(255, 170, 0))),
+                Some(CRITICAL) => assert_eq!(frame.light_bar(), Some(Color::new(255, 35, 35))),
+                _ => assert_eq!(frame.light_bar(), None),
+            }
+            for r in 0..6 {
+                for c in 0..21 {
+                    assert_eq!(frame.get(r, c), Color::BLACK);
+                }
+            }
+        }
+    }
 }

@@ -294,3 +294,30 @@ dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--
 .condition-reading output { font-variant-numeric:tabular-nums; font-weight:600; color:#75e6c7; font-size:14px }
 .condition-form .actions { margin-top:5px; flex-wrap:wrap }
 .editor .condition-form p.invalid { color:#ffabab }
+
+/* Keep the state controls next to the board, with details in the inspector. */
+.battery-presets, .editor .preview-reason { max-width:1040px; margin:12px auto 0; border-radius:12px; overflow-wrap:anywhere }
+.editor .preview-reason { padding:8px 12px; background:#2c2838; color:#d9cdee }
+.preview-reason b { font-size:12px }
+.battery-presets { padding:13px 15px; border:1px solid #403b50; background:#211f2b }
+.battery-presets > .line, .monitor > .line:first-child { flex-wrap:wrap }
+.battery-presets .link { font-size:12px }
+.preset-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:8px }
+.preset-reading { display:grid; align-content:start; gap:3px; font-size:12px; color:#bfbad0 }
+.preset-reading output { color:#84e0c5 }
+.preset-reading output[data-simulated=true] { color:#ffcf90 }
+.battery-presets .shortcuts button { flex:auto; padding:6px 9px }
+.preset-layers { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; padding-top:9px; border-top:1px solid #383449 }
+.preset-layers .link { color:#c2bdcf; text-align:left; white-space:normal; overflow-wrap:anywhere }
+.preset-layers .link[data-active=true] { color:#82e0c1 }
+.preset-layers .link[aria-pressed=true] { text-decoration:underline; text-underline-offset:3px }
+.rule-evidence { padding:0; margin:0; list-style:none; display:grid; gap:5px }
+.rule-evidence li { border-top:1px solid #413b51; padding:6px 0 2px; min-width:0 }
+.rule-evidence .line { font-size:12px; color:#e9e4f7; gap:5px }
+.rule-evidence strong { color:#ffce8e; font-weight:600 }
+.rule-evidence [data-verdict=pass] strong { color:#75e6c7 }
+.rule-evidence [data-verdict=unknown] strong { color:#cfbaff }
+.rule-evidence small { display:block; margin:1px 0; font-variant-numeric:tabular-nums }
+.monitor > .line:first-child > div:first-child { overflow-wrap:anywhere; min-width:0 }
+.monitor .modes { flex-wrap:wrap; max-width:100% }
+.preview-banner { flex-wrap:wrap; row-gap:4px }
