@@ -1110,14 +1110,41 @@ fn mcp_round_trip(current: bool) {
         alert["id"] = json!("alert");
         alert["renderer"] = json!({"kind":"threshold-indicator","signal_id":"temperature",
             "threshold":{"bands":[{"value_milli":35000,"color":[255,35,35]}]}});
-        setup["schema_version"] = json!(7);
         setup["layers"].as_array_mut().unwrap().push(alert);
+        let battery: Value =
+            serde_json::from_str(include_str!("../examples/battery-pulse.json")).unwrap();
+        setup["schema_version"] = battery["schema_version"].clone();
+        setup["signals"]
+            .as_array_mut()
+            .unwrap()
+            .push(battery["signals"][0].clone());
+        setup["layers"]
+            .as_array_mut()
+            .unwrap()
+            .push(battery["layers"][0].clone());
     }
     engine.call(
         &["setup", "replace", "--expected-revision", "0"],
         Some(&setup.to_string()),
         true,
     );
+    if current {
+        let mut disk: Value =
+            serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+        disk["schema_version"] = json!(5);
+        disk["id"] = json!("disk-fkeys");
+        disk["name"] = json!("Disk usage");
+        disk["signals"][0] = json!({"id":"load", "name":"Disk used", "source":"command",
+            "connection_id":"test-disk", "field_id":"used", "unit":"%",
+            "min_milli":0, "max_milli":100000});
+        disk["layers"][0]["name"] = json!("Disk on F1–F12");
+        disk["layers"][0]["enabled"] = json!(false);
+        engine.call(
+            &["library", "update", "--expected-revision", "1"],
+            Some(&json!({"op": "store", "document": disk}).to_string()),
+            true,
+        );
+    }
     let original = engine.show();
     let initial = engine.disk();
     let mut server = engine
@@ -1167,7 +1194,15 @@ fn mcp_round_trip(current: bool) {
         );
     }
     let tools = rpc("tools/list", json!({}));
-    assert_eq!(tools["tools"].as_array().unwrap().len(), 6);
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 7);
+    let delete = tools
+        .iter()
+        .find(|tool| tool["name"] == "delete_setup")
+        .unwrap();
+    assert_eq!(delete["annotations"]["readOnlyHint"], false);
+    assert_eq!(delete["annotations"]["destructiveHint"], true);
+    assert_eq!(delete["inputSchema"]["required"], json!(["setup_id"]));
     if current {
         let discovery = rpc("server/discover", json!({}));
         assert_eq!(discovery["supportedVersions"][0], "2026-07-28");
@@ -1175,13 +1210,63 @@ fn mcp_round_trip(current: bool) {
     }
     let mut call =
         |name: &str, args: Value| rpc("tools/call", json!({"name": name, "arguments": args}));
-    let inspected = call("get_setup", json!({"setup_id": "cpu-meter"}));
-    let revision = inspected["structuredContent"]["revision_token"].clone();
+    let listed = call("list_setups", json!({}));
+    let library = &listed["structuredContent"];
+    let active_id = &library["current_setup_id"];
+    assert_eq!(active_id, "cpu-meter");
+    let entries = library["setups"].as_array().unwrap();
+    assert_eq!(entries.len(), if current { 3 } else { 2 });
+    let mut active = None;
+    for summary in entries {
+        let id = &summary["id"];
+        let reply = call("get_setup", json!({"setup_id": id}));
+        let inspected = &reply["structuredContent"];
+        assert_eq!(&inspected["setup_id"], id, "{reply}");
+        let layers = inspected["layers"].as_array().unwrap();
+        assert_eq!(json!(layers.len()), summary["layers"]);
+        match id.as_str().unwrap() {
+            "cpu-meter" => {
+                for (layer, saved) in layers.iter().zip(setup["layers"].as_array().unwrap()) {
+                    assert_eq!(layer["layer_id"], saved["id"]);
+                    assert_eq!(layer["name"], saved["name"]);
+                    assert_eq!(layer["kind"], saved["renderer"]["kind"]);
+                    assert_eq!(layer["enabled"], saved["enabled"]);
+                    assert_eq!(layer["target"]["kind"], saved["target"]["kind"]);
+                }
+                assert_eq!(inspected["meters"].as_array().unwrap().len(), 1);
+                active = Some(inspected.clone());
+            }
+            "layer-demo" => {
+                assert_eq!(layers[0]["layer_id"], "matrix");
+                assert_eq!(layers[0]["name"], "Matrix background");
+                assert_eq!(layers[0]["kind"], "effect");
+                assert_eq!(layers[0]["enabled"], true);
+                assert_eq!(inspected["meters"], json!([]));
+            }
+            "disk-fkeys" => {
+                assert_eq!(layers[0]["layer_id"], "meter");
+                assert_eq!(layers[0]["name"], "Disk on F1–F12");
+                assert_eq!(layers[0]["kind"], "gradient-meter");
+                assert_eq!(layers[0]["enabled"], false);
+                assert_eq!(
+                    layers[0]["target"]["keys"],
+                    setup["layers"][0]["target"]["keys"]
+                );
+                assert_eq!(inspected["meters"], json!([]));
+                assert!(inspected["revision_token"].is_string(), "{reply}");
+            }
+            id => panic!("unexpected fixture setup {id}"),
+        }
+    }
+    let inspected = active.expect("active setup is in the library");
+    let revision = inspected["revision_token"].clone();
     assert!(revision.is_string(), "{inspected}");
     if current {
-        let scale = &inspected["structuredContent"]["read_only_color_scales"][0];
+        let scale = &inspected["read_only_color_scales"][0];
         assert_eq!(scale["layer_id"], "weather-base");
-        let alert = &inspected["structuredContent"]["read_only_threshold_indicators"][0];
+        let pulse = &inspected["read_only_signal_pulses"][0];
+        assert_eq!(pulse["layer_id"], "battery-arrows");
+        let alert = &inspected["read_only_threshold_indicators"][0];
         assert_eq!(alert["layer_id"], "alert");
         assert_eq!(
             alert["threshold"]["bands"],
@@ -1280,15 +1365,16 @@ fn mcp_round_trip(current: bool) {
             "edits": [{"layer_id": "meter", "keys": ["A"]}]
         }),
     );
-    assert_eq!(
-        call(
-            "save_setup_copy",
-            json!({
-                "proposal_id": fresh["structuredContent"]["proposal_id"], "name": "CPU A"
-            })
-        )["structuredContent"]["name"],
-        "CPU A"
+    let saved_again = call(
+        "save_setup_copy",
+        json!({
+            "proposal_id": fresh["structuredContent"]["proposal_id"], "name": "CPU A"
+        }),
     );
+    assert_eq!(saved_again["structuredContent"]["name"], "CPU A");
+    let delete_id = saved_again["structuredContent"]["setup_id"]
+        .as_str()
+        .unwrap();
     let before_conflict = engine.disk();
     let rejected = call(
         "save_setup_copy",
@@ -1303,6 +1389,45 @@ fn mcp_round_trip(current: bool) {
     );
     assert_eq!(engine.disk(), before_conflict);
 
+    let before_delete = call("list_setups", json!({}))["structuredContent"].clone();
+    let active_id = &before_delete["current_setup_id"];
+    let rejected = call("delete_setup", json!({"setup_id": active_id}));
+    assert_eq!(rejected["isError"], true, "{rejected}");
+    assert!(
+        rejected["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("active setup")
+    );
+    assert_eq!(engine.disk(), before_conflict);
+
+    let deleted = call("delete_setup", json!({"setup_id": delete_id}));
+    assert_eq!(
+        deleted["structuredContent"],
+        json!({"setup_id": delete_id, "deleted": true})
+    );
+    let after_delete = call("list_setups", json!({}))["structuredContent"].clone();
+    assert_eq!(&after_delete["current_setup_id"], active_id);
+    let remaining = before_delete["setups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["id"] != delete_id)
+        .collect::<Vec<_>>();
+    assert_eq!(after_delete["setups"], json!(remaining));
+    assert_eq!(engine.show(), original);
+
+    let after_delete_bytes = engine.disk();
+    let missing = call("delete_setup", json!({"setup_id": delete_id}));
+    assert_eq!(missing["isError"], true, "{missing}");
+    assert!(
+        missing["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown saved setup")
+    );
+    assert_eq!(engine.disk(), after_delete_bytes);
+
     engine.stop();
     let offline = call("list_setups", json!({}));
     assert_eq!(offline["isError"], true);
@@ -1315,6 +1440,7 @@ fn mcp_round_trip(current: bool) {
     drop(input);
     assert!(server.wait().unwrap().success());
     engine.start();
+    engine.call(&["library", "get", delete_id], None, false);
     assert_eq!(
         engine.call(&["library", "get", id], None, true)["library"]["document"],
         expected

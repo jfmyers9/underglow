@@ -11,7 +11,7 @@ const LEGACY_VERSIONS: [&str; 4] = [LEGACY_PROTOCOL, "2025-06-18", "2025-03-26",
 const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
-const INSTRUCTIONS: &str = "Inspect saved lighting setups, propose and preview edits, then call save_setup_copy only when the user asks to save the reviewed proposal.";
+const INSTRUCTIONS: &str = "Use list_setups to find saved setups and the current setup ID. Use get_setup to list all layers in a setup. Propose and preview edits, then call save_setup_copy only when the user asks to save the reviewed proposal.";
 const CATALOG_TTL_MS: u32 = 300_000;
 const MAX_MESSAGE: u64 = 1024 * 1024;
 
@@ -336,5 +336,141 @@ mod tests {
                 assert!(result.get("structuredContent").is_none());
             }
         }
+    }
+
+    #[test]
+    fn inspection_returns_layers_when_the_full_document_is_incompatible() {
+        use std::fs;
+        use std::io::BufReader;
+        use std::os::unix::net::UnixListener;
+        use underglow::control::{Action, Request, SCHEMA_VERSION};
+
+        let dir = std::path::PathBuf::from(format!("/tmp/ug-mcp-inventory-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let engine = std::thread::spawn(move || {
+            let mut document: Value =
+                serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+            document["layers"].as_array_mut().unwrap().push(json!({
+                "id": "future", "name": "Future renderer", "enabled": false,
+                "renderer": {"kind": "future-renderer"}, "target": {"kind": "whole"}
+            }));
+            let response = json!({"ok": true, "status": {"schema_version": SCHEMA_VERSION},
+                "library": {"revision": 3, "current_id": "cpu-meter", "setups": [],
+                            "document": document}});
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&mut stream).read_line(&mut line).unwrap();
+                let request: Request = serde_json::from_str(&line).unwrap();
+                assert!(matches!(request.action, Action::LibraryGet { id } if id == "cpu-meter"));
+                send(&mut stream, &response).unwrap();
+            }
+        });
+        let mut session = tools::Session::new(dir.clone());
+        let mut call = |name, arguments| {
+            dispatch(
+                &mut session,
+                &mut None,
+                json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                        "_meta": {PROTOCOL_VERSION: PROTOCOL, CLIENT_CAPABILITIES: {}},
+                        "name": name, "arguments": arguments
+                    }
+                }),
+            )
+            .unwrap()
+        };
+        let inspected = call("get_setup", json!({"setup_id": "cpu-meter"}));
+        let proposal = call(
+            "propose_edit",
+            json!({"setup_id": "cpu-meter",
+                "revision_token": "cpu-meter:3:0", "edits": [{"layer_id": "meter", "brightness": 50}]
+            }),
+        );
+        engine.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+
+        let data = &inspected["result"]["structuredContent"];
+        assert_eq!(data["layers"][0]["layer_id"], "meter", "{inspected}");
+        assert_eq!(
+            data["layers"][1],
+            json!({"layer_id": "future", "name": "Future renderer",
+            "enabled": false, "kind": "future-renderer", "target": {"kind": "whole"}})
+        );
+        assert_eq!(data["meters"], json!([]));
+        assert!(data.get("revision_token").is_none());
+        assert!(data["edit_unavailable_reason"].is_string());
+        assert_eq!(proposal["result"]["isError"], true);
+        assert_eq!(
+            proposal["result"]["content"][0]["text"],
+            data["edit_unavailable_reason"]
+        );
+    }
+
+    #[test]
+    fn delete_setup_surfaces_an_engine_revision_conflict() {
+        use std::fs;
+        use std::io::BufReader;
+        use std::os::unix::net::UnixListener;
+        use underglow::control::{Action, Request, SCHEMA_VERSION};
+        use underglow::setup_library::LibraryMutation;
+
+        let dir = std::path::PathBuf::from(format!("/tmp/ug-mcp-delete-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("control.sock")).unwrap();
+        let conflict = "setup library revision conflict; refresh and retry";
+        let engine = std::thread::spawn(move || {
+            let receive = || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&mut stream).read_line(&mut line).unwrap();
+                (
+                    stream,
+                    serde_json::from_str::<Request>(&line).unwrap().action,
+                )
+            };
+            let (mut stream, action) = receive();
+            assert!(matches!(action, Action::LibraryList));
+            send(
+                &mut stream,
+                &json!({
+                    "ok": true, "status": {"schema_version": SCHEMA_VERSION},
+                    "library": {"revision": 17, "current_id": "active", "setups": [
+                        {"id": "active", "name": "Active", "layers": 1},
+                        {"id": "inactive", "name": "Inactive", "layers": 1}
+                    ], "document": null}
+                }),
+            )
+            .unwrap();
+
+            // A concurrent switch changes the revision after the list response.
+            let (mut stream, action) = receive();
+            assert!(matches!(action, Action::LibraryUpdate {
+                expected_revision: 17, mutation: LibraryMutation::Delete { id }
+            } if id == "inactive"));
+            send(
+                &mut stream,
+                &json!({
+                    "ok": false, "status": {"schema_version": SCHEMA_VERSION}, "error": conflict
+                }),
+            )
+            .unwrap();
+        });
+        let response = dispatch(
+            &mut tools::Session::new(dir.clone()),
+            &mut None,
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                    "_meta": {PROTOCOL_VERSION: PROTOCOL, CLIENT_CAPABILITIES: {}},
+                    "name": "delete_setup", "arguments": {"setup_id": "inactive"}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert_eq!(response["result"]["content"][0]["text"], conflict);
+        engine.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }
