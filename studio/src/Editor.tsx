@@ -219,7 +219,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
                 reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview")}</span>
           </div>
-          <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb}
+          <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb} lightBarRgb={frame?.light_bar_rgb}
             target={selection} whole={target?.kind === "whole"} scale={!!scale || !!indicator || !!pulse} setTarget={next => {
             if (!next.length) { setError("Choose at least one target key. You can also switch the layer off."); return; }
             void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});

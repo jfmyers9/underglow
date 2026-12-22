@@ -8,7 +8,7 @@ use crate::device::DeviceInfo;
 use crate::external::{EventBatch, Snapshot};
 use crate::focus::{self, FocusConfig};
 use crate::key_targets::canonical_coord;
-use crate::layout::{MatrixCoord, Zone};
+use crate::layout::{LIGHT_BAR, MatrixCoord, Zone, target_order};
 use crate::meter::{
     FieldBatch, FieldProvider, FieldSignal, MeterReading, MetricSample, MetricSet, MetricSnapshot,
     ReadingSample, Readings, SignalReading, SignalSlot,
@@ -28,6 +28,7 @@ pub struct Requirements {
     /// At most one enabled analog consumer is allowed, even across conditions.
     pub analog_input: bool,
     pub named_targets: bool,
+    pub light_bar: bool,
     pub metrics: MetricSet,
 }
 
@@ -302,9 +303,10 @@ impl CompiledSetup {
                 }
                 if matches!(definition.renderer, Renderer::GradientMeter { .. }) {
                     // Selection order must not change the physical fill direction.
-                    coordinates.sort_by_key(|coord| (coord.row, coord.column));
+                    coordinates.sort_by_key(|&coord| target_order(coord));
                 }
                 requirements.named_targets |= !coordinates.is_empty();
+                requirements.light_bar |= coordinates.contains(&LIGHT_BAR);
             }
             if let Some(rule) = activation_rule(&definition.id, &definition.activation) {
                 conditions.rules.push(rule);
@@ -859,18 +861,17 @@ impl CompiledSetup {
                 };
                 let targeted_keys = ctx
                     .layout
-                    .keys()
-                    .iter()
+                    .targets()
                     .filter(|key| {
-                        matches!(definition.target, Target::Whole {})
-                            || layer.coordinates.contains(&key.coord)
-                            || layer.zones.contains(&key.zone)
+                        layer.coordinates.contains(&key.coord)
+                            || (key.coord != LIGHT_BAR
+                                && (matches!(definition.target, Target::Whole {})
+                                    || layer.zones.contains(&key.zone)))
                     })
                     .count();
                 let visible_keys = ctx
                     .layout
-                    .keys()
-                    .iter()
+                    .targets()
                     .filter(|key| {
                         compositor::contributing_layers(&contributions, key, Duration::ZERO)
                             .iter()
@@ -1010,10 +1011,10 @@ impl CompiledLayer {
             Target::Whole {} => KeyMask::Whole,
             Target::Selection { .. } => KeyMask::Coordinates(
                 ctx.layout
-                    .keys()
-                    .iter()
+                    .targets()
                     .filter(|key| {
-                        self.coordinates.contains(&key.coord) || self.zones.contains(&key.zone)
+                        self.coordinates.contains(&key.coord)
+                            || (key.coord != LIGHT_BAR && self.zones.contains(&key.zone))
                     })
                     .map(|key| key.coord)
                     .collect(),
@@ -1087,7 +1088,7 @@ impl CompiledLayer {
 fn masked_color(ctx: &RenderContext<'_>, mask: &KeyMask, color: Color) -> Frame {
     let mut frame = Frame::transparent();
     let color = color.scale(ctx.brightness);
-    for key in ctx.layout.keys().iter().filter(|k| mask.contains(k)) {
+    for key in ctx.layout.targets().filter(|k| mask.contains(k)) {
         frame.set_coord(key.coord, color);
         frame.set_alpha_coord(key.coord, 255);
     }
@@ -1215,8 +1216,7 @@ fn render_appearance(
             }
             let mut keys: Vec<_> = ctx
                 .layout
-                .keys()
-                .iter()
+                .targets()
                 .filter(|key| mask.contains(key))
                 .collect();
             keys.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
@@ -1234,6 +1234,9 @@ fn render_appearance(
                 Frame::black()
             };
             for (index, key) in keys.into_iter().enumerate() {
+                if !transparent && key.coord == LIGHT_BAR {
+                    frame.set_alpha_coord(LIGHT_BAR, 255);
+                }
                 let amount = if let Renderer::Sweep { period_ms, .. } = renderer {
                     let head = (elapsed.as_secs_f64() * (count as f64 * 1000.0 / *period_ms as f64))
                         as usize

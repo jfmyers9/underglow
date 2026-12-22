@@ -7,13 +7,13 @@ Analog SDK for key-travel effects such as Ripples.
 
 ## Build the RGB SDK
 
-Underglow loads the official RGB SDK at runtime. Build it from the repository
-root using the pinned [Wooting RGB SDK submodule](https://github.com/WootingKb/wooting-rgb-sdk).
+Underglow loads the RGB SDK at runtime. The pinned [RGB SDK fork](https://github.com/jfmyers9/wooting-rgb-sdk)
+adds the `wooting_rgb_set_lightbar` and `wooting_rgb_reset_lightbar` functions
+used by Studio. The upstream RGB SDK continues to support key-only setups.
 
-The pinned revision (`451f40d`) fixes variable-length multi-report responses.
-Older SDK builds can enumerate an 80HE on newer firmware, report
-`layout: Unknown` and time out on RGB commands. Rebuild the native library
-after updating the submodule.
+If you already initialized the submodule before the switch to the fork, run
+`git submodule sync -- external/wooting-rgb-sdk` before updating it. Rebuild
+the native library after updating the submodule.
 
 ### macOS
 
@@ -78,9 +78,9 @@ For a specific Ripples profile, set `analog_sdk_path` under
 
 Ripples, Constellation, Heatmap and Afterimage use a single 80HE ANSI and the
 typing block. This includes letters, digits, punctuation, Tab, Caps Lock,
-Enter, Backspace, Shift and Space. The light bar has no dedicated mapping. The
-public Analog SDK C API lacks v2 physical-position metadata. Validate unusual
-firmware remaps and layers on the keyboard. Typing still reaches the focused app.
+Enter, Backspace, Shift and Space. The public Analog SDK C API lacks v2
+physical-position metadata. Validate unusual firmware remaps and layers on the
+keyboard. Typing still reaches the focused app.
 
 ## Wootility handoff
 

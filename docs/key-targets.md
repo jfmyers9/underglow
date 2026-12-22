@@ -31,7 +31,7 @@ models/layouts are explicitly rejected without modifying the document.
   matrix positions are dots, not selectable/invented keys. Whole/legacy zones
   still highlight these positions and count them, matching the compositor.
   Saving such coverage as a named-key group is refused rather than silently
-  dropping unnamed cells. Remaps, right Meta, numpad, and the light bar
+  dropping unnamed cells. Remaps, right Meta, and numpad keys
   have no physical named selector. Hover shows the canonical key/address.
 - The legacy `Arrows` zone covers bottom-row columns 13–16. Use **Arrow keys
   (4 physical)** to include ArrowUp.
@@ -145,11 +145,17 @@ Supported names:
 
 These names identify physical ANSI positions independently of OS layout and
 Wootility remaps. `Mode` uses row 0, column 14 and `Fn` uses row 5, column 12.
-Studio shows the indicator light bar as part of the keyboard preview. Wootility
-controls it separately. Typing positions share the reactive input map. On the
-80HE ANSI, Escape is row 0, column 0 and F1 through F12 occupy
+Typing positions share the reactive input map. On the 80HE ANSI, Escape is row
+0, column 0 and F1 through F12 occupy
 columns 1 through 12. The visual gaps between groups take no RGB cells.
 Saved setups use key names, so they pick up this mapping automatically.
+
+In Studio, select the indicator bar on the board or use **Target keys → Light
+bar**. `LightBar` is one target covering all ten LEDs. It is selected separately
+from **All keys** and **Entire keyboard**. Live output requires the
+light-bar-enabled SDK build. The engine uses a temporary bar override and
+restores the onboard bar profile when the layer stops driving it or lighting
+is paused.
 
 For library callers, validate `AutomationConfig`, call `validate_layout` before
 rendering to a device, and use `scene_mask` to resolve groups. Standalone

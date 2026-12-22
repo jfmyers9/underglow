@@ -30,6 +30,8 @@ pub enum SdkLoadError {
 
 type KbdConnected = unsafe extern "C" fn() -> bool;
 type Close = unsafe extern "C" fn() -> bool;
+type SetLightBar = unsafe extern "C" fn(u8, u8, u8) -> bool;
+type ResetLightBar = unsafe extern "C" fn() -> bool;
 type ArrayUpdateKeyboard = unsafe extern "C" fn() -> bool;
 type ArrayAutoUpdate = unsafe extern "C" fn(bool);
 type ArraySetFull = unsafe extern "C" fn(*const u8) -> bool;
@@ -40,6 +42,7 @@ pub struct RgbSdk {
     _library: Library,
     kbd_connected: KbdConnected,
     close: Close,
+    light_bar: Option<(SetLightBar, ResetLightBar)>,
     array_update_keyboard: ArrayUpdateKeyboard,
     array_auto_update: ArrayAutoUpdate,
     array_set_full: ArraySetFull,
@@ -75,11 +78,15 @@ impl RgbSdk {
         let array_set_full = load_symbol(&library, b"wooting_rgb_array_set_full\0")?;
         let device_info = load_symbol(&library, b"wooting_rgb_device_info\0")?;
         let device_layout = load_symbol(&library, b"wooting_rgb_device_layout\0")?;
+        let light_bar = load_symbol(&library, b"wooting_rgb_set_lightbar\0")
+            .ok()
+            .zip(load_symbol(&library, b"wooting_rgb_reset_lightbar\0").ok());
 
         Ok(Self {
             _library: library,
             kbd_connected,
             close,
+            light_bar,
             array_update_keyboard,
             array_auto_update,
             array_set_full,
@@ -102,6 +109,21 @@ impl RgbSdk {
     pub fn array_update_keyboard(&self) -> bool {
         // SAFETY: See `kbd_connected`.
         unsafe { (self.array_update_keyboard)() }
+    }
+
+    pub fn supports_light_bar(&self) -> bool {
+        self.light_bar.is_some()
+    }
+
+    pub fn set_light_bar(&self, r: u8, g: u8, b: u8) -> bool {
+        // SAFETY: Both optional function pointers come from the fork's public C ABI.
+        self.light_bar
+            .is_some_and(|(set, _)| unsafe { set(r, g, b) })
+    }
+
+    pub fn reset_light_bar(&self) -> bool {
+        // SAFETY: See set_light_bar.
+        self.light_bar.is_some_and(|(_, reset)| unsafe { reset() })
     }
 
     pub fn array_auto_update(&self, auto_update: bool) {

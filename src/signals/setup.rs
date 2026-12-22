@@ -108,6 +108,10 @@ impl SignalProgram for SetupProgram {
         Ok(())
     }
 
+    fn requires_light_bar(&self) -> bool {
+        self.runtime.requirements().light_bar
+    }
+
     fn tick(&mut self, interrupted: &AtomicBool) -> ProgramResult {
         if interrupted.load(Ordering::SeqCst) {
             return Ok(());

@@ -258,7 +258,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
 
 type Frame = {
   probe?: boolean;
-  generation: string; sequence: string; rgb: RGB[];
+  generation: string; sequence: string; rgb: RGB[]; light_bar_rgb?: RGB;
   visualizations: Record<string, VisualizationReading>;
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };

@@ -1,9 +1,23 @@
-use crate::device::{DeviceInfo, DeviceType};
+use crate::device::{DeviceInfo, DeviceType, Layout};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MatrixCoord {
     pub row: u8,
     pub column: u8,
+}
+
+/// Internal address for the independent bar output. It is outside the SDK matrix.
+pub const LIGHT_BAR: MatrixCoord = MatrixCoord {
+    row: u8::MAX,
+    column: 0,
+};
+
+pub fn target_order(coord: MatrixCoord) -> (u8, u8) {
+    if coord == LIGHT_BAR {
+        (3, 17)
+    } else {
+        (coord.row, coord.column)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,12 +43,13 @@ pub struct KeyboardLayout {
     pub width: f32,
     pub height: f32,
     keys: Vec<KeyPosition>,
+    light_bar: Option<KeyPosition>,
 }
 
 impl KeyboardLayout {
     pub fn for_device(info: &DeviceInfo) -> Self {
         if info.device_type == DeviceType::Keyboard80 && info.max_columns == 17 {
-            Self::wooting_80he()
+            Self::wooting_80he(info.layout == Layout::Ansi && info.max_rows == 6)
         } else {
             Self::matrix(info)
         }
@@ -42,6 +57,10 @@ impl KeyboardLayout {
 
     pub fn keys(&self) -> &[KeyPosition] {
         &self.keys
+    }
+
+    pub fn targets(&self) -> impl Iterator<Item = &KeyPosition> {
+        self.keys.iter().chain(self.light_bar.iter())
     }
 
     pub fn key_count(&self) -> usize {
@@ -117,10 +136,11 @@ impl KeyboardLayout {
             width: f32::from(info.max_columns.saturating_sub(1)).max(1.0),
             height: f32::from(info.max_rows.saturating_sub(1)).max(1.0),
             keys,
+            light_bar: None,
         }
     }
 
-    fn wooting_80he() -> Self {
+    fn wooting_80he(has_light_bar: bool) -> Self {
         let keys = crate::ripple::wooting_80he_geometry()
             .into_iter()
             .map(|key| KeyPosition {
@@ -139,6 +159,12 @@ impl KeyboardLayout {
             width: 17.0,
             height: 5.0,
             keys,
+            light_bar: has_light_bar.then_some(KeyPosition {
+                coord: LIGHT_BAR,
+                x: 16.0,
+                y: 3.0,
+                zone: Zone::System,
+            }),
         }
     }
 }

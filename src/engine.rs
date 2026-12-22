@@ -766,6 +766,9 @@ impl LivePreview {
             "conditional_keys": conditional_keys,
             "base_effect": if self.setup.is_some() { "setup".to_string() } else { effect.to_string() },
         });
+        if let Some(color) = frame.light_bar() {
+            preview["light_bar_rgb"] = serde_json::json!([color.red, color.green, color.blue]);
+        }
         if let (Some(setup), Some(document)) = (&self.setup, &config.setup) {
             let meters: std::collections::BTreeMap<_, _> = document
                 .layers

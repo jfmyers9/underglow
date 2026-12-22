@@ -49,6 +49,9 @@ pub trait SignalProgram {
     fn validate_device(&self, _info: &DeviceInfo) -> ProgramResult {
         Ok(())
     }
+    fn requires_light_bar(&self) -> bool {
+        false
+    }
     fn tick(&mut self, interrupted: &AtomicBool) -> ProgramResult;
     /// Deterministic preview input; must not open hardware, poll APIs, or spawn commands.
     fn preview_tick(&mut self, _tick: u32) {}

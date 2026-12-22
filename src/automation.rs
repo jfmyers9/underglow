@@ -574,8 +574,7 @@ impl AutomationRuntime {
                     let current = layer_index;
                     layer_index += 1;
                     ctx.layout
-                        .keys()
-                        .iter()
+                        .targets()
                         .filter(|key| winning_layer(&layers, key, self.now) == Some(current))
                         .count()
                 } else {
@@ -590,8 +589,7 @@ impl AutomationRuntime {
                     expires: activation.and_then(|a| a.expires),
                     targeted_keys: ctx
                         .layout
-                        .keys()
-                        .iter()
+                        .targets()
                         .filter(|key| mask.contains(key))
                         .count(),
                     visible_keys,
@@ -636,6 +634,9 @@ impl Scene {
         for name in names {
             let coord = canonical_coord(name)
                 .ok_or_else(|| format!("unknown or unsupported key {name:?}"))?;
+            if coord == crate::layout::LIGHT_BAR && self.kind == SceneKind::Effect {
+                return Err("LightBar requires a solid, pulse or sweep scene".into());
+            }
             if !coords.contains(&coord) {
                 coords.push(coord);
             }
@@ -669,14 +670,14 @@ impl Scene {
         let color = Color::new(r, g, b).scale(ctx.brightness);
         let mut keys: Vec<_> = ctx
             .layout
-            .keys()
-            .iter()
+            .targets()
             .filter(|key| mask.contains(key))
             .collect();
         keys.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
         let phase = elapsed.as_secs_f64();
         let count = keys.len();
         for (index, key) in keys.into_iter().enumerate() {
+            frame.set_alpha_coord(key.coord, 255);
             let amount = match self.kind {
                 SceneKind::Pulse => {
                     (64.0 + 191.0 * (0.5 - 0.5 * (phase * std::f64::consts::TAU / 2.0).cos())) as u8
@@ -1125,7 +1126,7 @@ groups = ['WASD']
     #[test]
     fn named_target_validation_reports_unknown_keys_groups_and_bounds() {
         for (input, expected) in [
-            ("[scenes.x]\nkeys=['LightBar']", "unsupported key"),
+            ("[scenes.x]\nkeys=['F13']", "unsupported key"),
             ("[scenes.x]\nkeys=['F1-F4']", "unsupported key"),
             ("[scenes.x]\ngroups=['missing']", "unknown group"),
             ("[groups]\nempty=[]", "1..128 keys"),

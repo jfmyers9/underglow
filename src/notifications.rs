@@ -181,6 +181,14 @@ impl SignalProgram for NotificationProgram {
         Ok(())
     }
 
+    fn requires_light_bar(&self) -> bool {
+        self.base.requires_light_bar()
+            || self
+                .notifications
+                .iter()
+                .any(|n| n.signal.requires_light_bar())
+    }
+
     fn tick(&mut self, interrupted: &AtomicBool) -> ProgramResult {
         self.tick_sources(interrupted)?;
         self.observe_at(self.started.elapsed());

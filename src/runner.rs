@@ -46,7 +46,13 @@ impl Session {
         &self,
         setup: &underglow::layer_runtime::CompiledSetup,
     ) -> Result<(), String> {
-        setup.validate_device(self.keyboard.info())
+        setup.validate_device(self.keyboard.info())?;
+        if setup.requirements().light_bar {
+            self.keyboard
+                .validate_light_bar()
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     /// Inspect the existing program against its real device layout; never ticks or writes RGB.
@@ -103,6 +109,9 @@ impl Session {
             signal.initialize()?;
             keyboard = Some(WootingRgb::open(path)?);
             signal.validate_device(keyboard.as_ref().expect("opened").info())?;
+            if signal.requires_light_bar() {
+                keyboard.as_ref().expect("opened").validate_light_bar()?;
+            }
             Ok(())
         })();
         if let Err(error) = result {

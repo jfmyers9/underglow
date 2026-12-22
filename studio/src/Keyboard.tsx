@@ -15,6 +15,7 @@ const widths: Record<string, number> = {
   ControlLeft: 1.25, MetaLeft: 1.25, AltLeft: 1.25, Space: 6.25, AltRight: 1.25, ControlRight: 1.25, Fn: 1.25,
 };
 const rightClusterLeft = 15.25;
+const lightBar: Key = ["LightBar", 3, 17];
 const positions: Record<string, number> = {
   Mode: 14,
   PrintScreen: rightClusterLeft, Pause: rightClusterLeft + 1,
@@ -34,31 +35,33 @@ function capStyle(row: number, left: number, width: number, height = .89): CSSPr
   };
 }
 
-type Props = { keys: Key[]; rgb?: RGB[]; target?: string[]; scale: boolean; whole: boolean; setTarget: (keys: string[]) => void };
+type Props = { keys: Key[]; rgb?: RGB[]; lightBarRgb?: RGB; target?: string[]; scale: boolean; whole: boolean; setTarget: (keys: string[]) => void };
 
-export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) {
+export function Keyboard({ keys, rgb, lightBarRgb, target, scale, whole, setTarget }: Props) {
   const stroke = useRef<{ x: number; y: number; remove: boolean; keys: Set<string> } | null>(null);
   const [preview, setPreview] = useState<Set<string> | null>(null);
   const [replace, setReplace] = useState(false);
   const [focus, setFocus] = useState(0);
   const [hover, setHover] = useState("");
   const rowEnds = [0, 0, 0, 0, 0, 0];
-  const visibleKeys = keys.flatMap(([name, row], frameIndex) => {
+  const targets = [...keys, lightBar];
+  const visibleKeys = targets.flatMap(([name, row], frameIndex) => {
     // Legacy targets can still occur in saved setups and in the engine's RGB frame.
     if (name === "Home" || name === "End") return [];
+    if (name === "LightBar") return [{ name, row, left: rightClusterLeft, width: 2, frameIndex }];
     const width = widths[name] ?? 1;
     const gap = row === 0 && ["F1", "F5", "F9"].includes(name) ? .25 : 0;
     const left = positions[name] ?? rowEnds[row] + gap;
     rowEnds[row] = left + width;
     return [{ name, row, left, width, frameIndex }];
   }).sort((a, b) => a.row - b.row || a.left - b.left);
-  const all = visibleKeys.map(key => key.name);
+  const all = visibleKeys.filter(key => key.name !== "LightBar").map(key => key.name);
   const current = normalize(whole ? all : target ?? []);
   const chosen = preview ?? current;
 
   function submit(selection: Set<string>) {
     setReplace(false);
-    setTarget(keys.map(k => k[0]).filter(name => selection.has(name.toLowerCase())));
+    setTarget(targets.map(k => k[0]).filter(name => selection.has(name.toLowerCase())));
   }
 
   function hit(x: number, y: number) {
@@ -88,15 +91,17 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
     stroke.current = null;
     setPreview(null);
   }
-  const order = keys.map(([name]) => name).filter(name => chosen.has(name.toLowerCase()));
+  const order = targets.slice().sort(([,r,c], [,s,d]) => r-s || c-d)
+    .map(([name]) => name).filter(name => chosen.has(name.toLowerCase()));
   function keyLabel(name: string) {
+    const label = name === "LightBar" ? "Indicator light bar" : name;
     const i = order.indexOf(name);
-    if (scale) return name;
-    return i < 0 ? name : name + " · " + (i + 1) + " of " + order.length;
+    if (scale || i < 0) return label;
+    return label + " · " + (i + 1) + " of " + order.length;
   }
   const [focused, setFocused] = useState("");
   const detail = hover || focused;
-  const color = rgb?.[keys.findIndex(([name]) => name === detail)];
+  const color = detail === "LightBar" ? lightBarRgb : rgb?.[keys.findIndex(([name]) => name === detail)];
   return <>
     <div className="board" role="group" aria-label="Wooting 80HE ANSI keyboard"
       onPointerDown={event => {
@@ -117,14 +122,15 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
         cancel();
       }}>
       {visibleKeys.map(({ name, row, left, width, frameIndex }, index) => {
-        const color = rgb?.[frameIndex] ?? [0,0,0];
+        const isBar = name === "LightBar";
+        const color = (isBar ? lightBarRgb : rgb?.[frameIndex]) ?? [0,0,0];
         const lit = color.some(n => n > 0);
         const selected = chosen.has(name.toLowerCase());
         const style = {
-          ...capStyle(row, left, width),
+          ...capStyle(row, left, width, isBar ? .18 : .89),
           "--rgb": color.join(","),
         } as CSSProperties;
-        return <button key={name} data-key={name.toLowerCase()} aria-label={name}
+        return <button key={name} data-key={name.toLowerCase()} aria-label={isBar ? "Indicator light bar" : name}
           tabIndex={focus === index ? 0 : -1} onFocus={() => {setFocus(index);setFocused(name);}} onBlur={() => setFocused("")}
           onKeyDown={event => {
             const direction = event.key;
@@ -144,11 +150,12 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
                 }
               });
             }
-            const buttons = event.currentTarget.parentElement?.querySelectorAll("button");
+            const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button[data-key]");
             buttons?.[next]?.focus();
           }}
-          aria-description={"RGB " + color.join(", ")} aria-pressed={target ? selected : undefined} disabled={!target && !whole} style={style}
-          className={"cap" + (lit ? " lit" : "")} title={keyLabel(name) + " · RGB " + color.join(", ")}
+          aria-description={"RGB " + color.join(", ")} aria-pressed={target ? selected : undefined}
+          disabled={!target && !whole} style={style}
+          className={(isBar ? "indicator-bar" : "cap") + (lit ? " lit" : "")} title={keyLabel(name) + " · RGB " + color.join(", ")}
           onPointerEnter={() => setHover(name)} onPointerLeave={() => setHover("")}
           onClick={event => {
             // Pointer gestures commit once on release. Enter, Space and assistive clicks use click.
@@ -157,10 +164,8 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
             if (selected) chosen.delete(name.toLowerCase());
             else chosen.add(name.toLowerCase());
             submit(chosen);
-          }}>{legends[name] ?? name}</button>;
+          }}>{isBar ? null : legends[name] ?? name}</button>;
       })}
-      <span className="indicator-bar" role="img" aria-label="Indicator light bar"
-        style={capStyle(3, rightClusterLeft, 2, .18)} />
     </div>
     {(target || whole) && <div className="target-tools">
       <div className="line"><b>{whole ? "Entire keyboard" : "Target keys"}</b>
@@ -168,7 +173,7 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
           whole ? "Hover or focus a key to inspect its color" : chosen.size + " selected"}</span></div>
       {target && <>
       <div className="shortcuts">
-        {Object.entries({ ...presets, "All keys": all }).map(([label, names]) =>
+        {Object.entries({ ...presets, "Light bar": ["LightBar"], "All keys": all }).map(([label, names]) =>
           <button key={label} aria-pressed={chosen.size === names.length && names.every(n => chosen.has(n.toLowerCase()))}
             onClick={() => submit(normalize(names))}>{label}</button>)}
         <button aria-pressed={replace} onClick={() => setReplace(!replace)}>{replace ? "Cancel pick" : "Pick new keys"}</button>
