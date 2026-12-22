@@ -23,6 +23,8 @@ for single conditions. The example loads directly in the current engine.
 Phase 11.4 adds All/Any editing and the [Battery status starter](../studio/README.md#add-battery-status-to-the-arrows).
 Phase 11.5 adds [paired presets](../studio/README.md#try-a-battery-state)
 and [condition diagnostics](../studio/README.md#explain-a-hidden-layer).
+Phase 11.6 adds [packaged checks and results](studio-phase-11-testing.md)
+and the [Battery status trial](studio-testing.md#battery-status-trial).
 
 ## Battery behavior
 

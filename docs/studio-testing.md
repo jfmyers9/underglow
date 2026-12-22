@@ -59,8 +59,59 @@ playback. Run `cargo test --locked --test studio_keyboard studio_live_battery_pu
 for an isolated capture with live battery data. Without a battery, verify
 that the layer stays inactive. This test uses the fixture RGB library.
 
+**Conditional layers require v9.** Before saving a conditional setup, confirm
+the matching engine advertises `studio-signal-conditions-v1` and supports
+v9. After the first upgrade verify the private `state.before-signal-conditions.json`
+snapshot. An older app cannot open this library even when another setup is
+active. To return to v8, stop the engine, preserve the current runtime
+separately and restore the matching pre-upgrade state using the
+[rollback procedure](setup-format.md#studio-storage-and-rollback). Restoring
+an earlier snapshot also rolls back edits made after that snapshot.
+
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
+
+## Battery status trial
+
+Start with lighting paused. Choose **New setup → Battery status → Create
+setup** for a self-contained test without weather or command access.
+Alternatively, select the existing battery pulse on your arrows and choose
+**Add layer → Battery status**. Review the inputs and other layers sharing
+those keys. Choose **Replace this pulse** if the old pulse should disappear
+at normal levels. Undo should restore the previous draft in one step.
+
+Select Low battery. Under **Try a state**, compare the arrows and three
+**Show when** results in order. Off means the system reports no active
+charging. A plugged-in laptop at full capacity can report Off.
+
+| Preset | Four arrows | Low battery results |
+|---|---|---|
+| 10% · Charging | Green pulse | Fail, Fail, Pass |
+| 10% · Off | Red | Pass, Fail, Pass |
+| 15% · Off | Amber | Pass, Pass, Pass |
+| 30% · Off | Background | Pass, Pass, Fail |
+| Missing both | Background | Unknown, Unknown, Unknown |
+
+With no background the arrows go dark. A meter on F1–F12 should keep
+updating. Select Charging pulse and try 10% charging, then choose **Missing**
+on Battery level. The charging rule passes while the pulse waits for level.
+Check the explanation below the keyboard. Toggle Steady preview, hide and
+reopen the window and repeat with the keyboard alone. Use Tab to reach
+the presets and Space to apply one. Try editing All to Any, cancel, then
+apply and undo. Confirm that the original results return.
+
+Choose **Return all to Live**. On desktops without a battery, expect missing
+readings and no battery colors. Save a new copy, close and reopen Studio
+and confirm the live values and conditions before choosing **Resume lighting**.
+A hidden layer still uses its enabled sources. Review any API and command
+dependencies first. Simulations never drive the physical keyboard.
+
+On an authorized 80HE, check the arrows, adjacent keys, optional light bar
+and underlying colors. Check the pulse after closing Studio, reopening,
+reconnecting USB, and waking the host. Pause to release RGB control.
+Record the OS battery status and actual readings. Use naturally occurring
+states or move thresholds temporarily in a disposable copy. Record moved
+thresholds separately. Do not drain a battery for this test.
 
 ## Install on macOS
 

@@ -508,6 +508,14 @@ engine separately compares all 378 RGB bytes at brightness 180 and clears
 them on revocation. Supply `--previous-v5-bin /path/to/9.6/bin` for an
 actual rollback from a mixed weather and command library.
 
+The v9 checks open **Battery status** in the packaged WebView and compare
+all four arrows and the three Low battery verdicts across 25 preset changes.
+The target is p95 below 250 ms. The restarted engine uses real battery
+readings and a capture SDK. A missing battery should leave the keys dark.
+The rollback check verifies private v7, v8 and v9 snapshots, restores the v8
+pulse and reopens v9. Supply `--previous-v8-bin /path/to/10.8/bin` to test
+the restore on a previous engine. See the [Battery status trial](../docs/studio-testing.md#battery-status-trial).
+
 Outside CI, add **`--live-wash` only with permission** for one public
 Berlin connection test and two scheduled readings one minute apart
 using the capture SDK. Studio stays closed through the refresh. This
@@ -542,6 +550,7 @@ cargo build --release --locked --features gui --bins
 python3 scripts/studio_benchmark.py
 python3 scripts/studio_benchmark.py --parallel --profiles system-dashboard command command-stalled
 python3 scripts/studio_benchmark.py --parallel --profiles cpu-meter wash wash-stalled
+python3 scripts/studio_benchmark.py --parallel --seconds 180 --profiles battery-pulse battery-context conditions-max
 ```
 
 The default runs six isolated engines in sequence at 30 and 60 fps.
@@ -562,10 +571,14 @@ disk I/O is measured by those timings. Command profiles count from Resume
 to exclude a possible eleventh interval. The first two seconds precede
 the initial RSS and provider samples.
 
-The last command compares a CPU meter alone with that same meter over
+The wash command compares a CPU meter alone with that same meter over
 healthy and stalled temperature washes. Each profile runs for ten minutes
 at each frame rate. Check the [color scale report](../docs/studio-phase-10-testing.md)
 for results and outstanding trials.
+
+The final command compares a v8 pulse, the v9 Battery status starter and
+64 active pulses with 512 conditions. It reports per-engine CPU as a
+percentage of one core. See the [Phase 11 report](../docs/studio-phase-11-testing.md).
 
 Other profiles start frame capture after a two-second warmup. Scheduled request counts
 include warmup and exclude the builder test. The benchmark records peak

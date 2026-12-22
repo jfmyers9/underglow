@@ -55,12 +55,13 @@ and [signal pulses](../studio/README.md#make-the-arrows-breathe-with-battery-lev
 The macOS 80HE trial confirmed live weather, CPU and a green battery pulse
 together. Keep the remaining package and lifecycle checks on the test plan.
 
-**Phase 11.5 · Conditional layers.** Studio supports [All or Any](../studio/README.md#match-several-conditions)
+**Phase 11.6 · Conditional layers.** Studio supports [All or Any](../studio/README.md#match-several-conditions)
 rules and a [Battery status starter](../studio/README.md#add-battery-status-to-the-arrows).
 [Try a state](../studio/README.md#try-a-battery-state) changes both battery
 readings together. The inspector reports each comparison and explains
-hidden layers. [Phase 11.6](studio-phase-11-design.md#implementation-sequence)
-covers macOS and Linux packaging, rollback, performance and hardware testing.
+hidden layers. The [package report](studio-phase-11-testing.md) covers
+macOS and Ubuntu rollback and timing. Next, run the [Battery status trial](studio-testing.md#battery-status-trial)
+on physical hardware and observe a first-time user.
 
 ### 1. Make the system dashboard easy to try and run
 

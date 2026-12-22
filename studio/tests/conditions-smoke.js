@@ -1,7 +1,8 @@
 // Run the real compact Studio WebView with a paused fixture engine.
 (async function () {
   let stage = "start";
-  const finish = result => window.__TAURI_INTERNALS__.invoke("smoke_presented", {keys:[result]});
+  const timings = [];
+  const finish = result => window.__TAURI_INTERNALS__.invoke("smoke_presented", {keys:[result],timings});
   const find = selector => document.querySelector(selector);
   async function wait(label, read) {
     stage = label;
@@ -226,6 +227,35 @@
     await click("↶ Undo");
     await wait("original arrow target",()=>amber() && barColor()==="0,0,0" &&
       find(".toolbar .badge")?.textContent==="Saved");
+    // Measure from preset click through the next paint opportunity with all
+    // four arrow colors and ordered low-battery verdicts from the same edit.
+    const cases=[
+      ["10% · Charging","0,255,0","fail,fail,pass"],
+      ["10% · Off","255,35,35","pass,fail,pass"],
+      ["15% · Off","255,170,0","pass,pass,pass"],
+      ["30% · Off",null,"pass,pass,fail"],
+      ["Missing both",null,"unknown,unknown,unknown"],
+    ];
+    const paint=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    for(let cycle=0;cycle<5;cycle++) for(const [name,rgb,verdicts] of cases) {
+      const button=Array.from(document.querySelectorAll(".battery-presets button"))
+        .find(b=>b.textContent===name);
+      stage="paint "+name;
+      const matches=()=>evidence()===verdicts && (rgb ? uniform(rgb) &&
+        Array.from(document.querySelectorAll(".cap.lit")).every(key=>key.dataset.key.startsWith("arrow"))
+        : !colors().length);
+      const start=performance.now();
+      button.click();
+      do {
+        await paint();
+        if(performance.now()-start>4000) throw Error(stage);
+      } while(!matches());
+      await paint();
+      if(!matches()) throw Error(stage);
+      timings.push(Math.round((performance.now()-start)*1000));
+    }
+    await preset("Return battery to Live");
+    await wait("recovered after presets",()=>amber() && evidence()==="pass,pass,pass");
     if(restore) await click("Steady preview");
     await finish("passed");
   } catch { await finish(stage); }
