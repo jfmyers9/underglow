@@ -4,6 +4,8 @@ import { hex, ramp, useDraft, useFrame, sameOrigin, type Origin } from "./draft"
 import { Keyboard } from "./Keyboard";
 import { Field, Inspector } from "./Inspector";
 
+import { BatteryPresets } from "./BatteryPresets";
+import { covers } from "./scale";
 import { BatteryStatus } from "./BatteryStatus";
 import { TemperatureWash } from "./TemperatureWash";
 import { Sources } from "./Sources";
@@ -12,7 +14,7 @@ import { type ApiSignal, type CommandSignal } from "./draft";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
 import { layerInputs, fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
 import { ConditionDialog } from "./ShowWhen";
-import { visibility } from "./conditions";
+import { layerReason, visibility } from "./conditions";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
@@ -60,11 +62,11 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const apiSample=(s:ApiSignal)=>apiReading(s,readings,engine,!!output?.apiReadings,!!output?.apiFixtures);
   const sample = (metric: Metric) => sourceReading(metric, engine, supported, samples);
   const overrides = Object.keys(draft?.overrides ?? {});
-  const { frame, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
+  const { frame, evidence, failed } = useFrame(visible, draft?.generation, !!draft?.animated,
     samples, brightness,
-    JSON.stringify([generation, documentRevision, overrides]),fieldTokens(generation,readings,true),steady);
-  const reading = frame?.meters[selected];
-  const result = frame?.visualizations[selected];
+    JSON.stringify([generation, documentRevision]),JSON.stringify(draft?.overrides??{}),fieldTokens(generation,readings,true),steady);
+  const reading = evidence?.meters[selected];
+  const result = evidence?.visualizations[selected];
   const breath = result?.kind==="signal-pulse" ? result : undefined;
   const hidden = layer?.show_when && !result?.active ? visibility(layer,result) : undefined;
   const alert = result?.kind==="threshold-indicator" ? result : undefined;
@@ -87,6 +89,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const reason=layer && visualization && layerReason(draft,layer,result);
+  const covering=layer && result?.active && draft.layers.slice(0,draft.layers.indexOf(layer)).find(l=>
+    evidence?.visualizations[l.id]?.active && covers(l,layer));
   const offline=draft.api_signals.find(s=>s.offline);
   const idle = idleBatteryLayers(draft, samples);
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
@@ -124,6 +129,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     </div>
     {offline ? <div className="preview-banner">
       <span>Berlin example · Preview only</span>
+      {(overrides.some(id=>id!==offline.id) || !offline.example) && <button className="link" disabled={loading}
+        onClick={()=>edit({kind:"all-live"})}>Return all to Live</button>}
       <button className="link" onClick={()=>sources(offline.id)}>Link weather to save</button>
     </div> : !!overrides.length && <div className="preview-banner">
       <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} using example or simulated values</span>
@@ -163,7 +170,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {draft.signals.map(s => {
           const bp = override(draft, s.id);
           const current = sample(s.metric).value;
-          const detail = bp !== undefined ? "Simulated · " + display(s.metric, bp)
+          const detail = bp !== undefined ? "Simulated · " + (bp===null?"Missing":display(s.metric, bp))
             : current !== null ? "Live · " + display(s.metric, current) : labels[s.metric] + " · " + signalRange(s);
           return <button key={s.id} className="signal-row" title={labels[s.metric] + " · " + signalRange(s)} data-simulated={bp !== undefined} onClick={() => sources(s.id)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -176,7 +183,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           return <button className="signal-row" key={s.id} data-simulated={sim!==undefined}
             title={nativeBounds(s)} onClick={()=>sources(s.id)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3q-8 9 0 18q8-9 0-18"/></svg>
-            <span>{s.name}<small>{sim!==undefined?(s.example?"Example · ":"Simulated · ")+nativeValue(sim,s.unit):
+            <span>{s.name}<small>{sim!==undefined?(s.example?"Example · ":"Simulated · ")+(sim===null?"Missing":nativeValue(sim,s.unit)):
               current.value!==null?(output?.apiFixtures?"Example · ":"Live · ")+nativeValue(current.value,s.unit):"API · "+nativeBounds(s)}</small></span>
           </button>;
         })}
@@ -186,7 +193,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           return <button className="signal-row" key={s.id} onClick={()=>sources(s.id)}
             title={current.status} data-simulated={sim!==undefined}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m4 5 6 6-6 6m9 1h8"/></svg>
-            <span>{s.name}<small>{sim!==undefined?"Simulated · "+nativeValue(sim,s.unit):
+            <span>{s.name}<small>{sim!==undefined?"Simulated · "+(sim===null?"Missing":nativeValue(sim,s.unit)):
               current.value!==null?current.status.split(" · ")[0]+" · "+nativeValue(current.value,s.unit):"Command · "+nativeBounds(s)}</small></span>
           </button>;
         })}
@@ -230,6 +237,11 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
+        {layer && visualization && (reason || covering || brightness===0) &&
+          <p className="preview-reason" role="status"><b>{layer.name}</b> · {reason ||
+            (brightness===0 ? "Preview brightness is zero." : "Covered by "+(covering && covering.name)+".")}</p>}
+        {layer && visualization && <BatteryPresets key={layer.id} draft={draft} layer={layer}
+          edit={edit} select={select} sample={sample} readings={evidence?.visualizations}/>}
         {hasPulses && <div className="line scale-reading">
           <button aria-pressed={steady} onClick={()=>setSteady(!steady)}>Steady preview</button>
           {steady && !hidden ? <span>Pulses stay bright here and breathe on the keyboard.</span> :

@@ -1,4 +1,4 @@
-import { activationText, canMatch, comparison, groupChange, conditionInputs, visibility } from "../src/conditions.ts";
+import { activationText, canMatch, comparison, groupChange, conditionInputs, conditionRows, layerReason, visibility } from "../src/conditions.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { conditionSummary, fieldDemand, idleBatteryLayers, layerInputs, layerSignal,
@@ -137,4 +137,45 @@ test("overlap and impossible interval hints use discrete native units, repeated 
   assert.ok(!canMatch(inputs,any(test("lt",0),test("gt",100000))));
   assert.ok(canMatch(inputs,all(test("gt",-10,"temp"),test("lt",0,"temp"))));
   assert.ok(canMatch(inputs,all(test("gt",75000),test("lt",60000,"disk"))));
+});
+
+test("diagnostics retain repeated row verdicts, signed units, stale readings and simulated zero",()=>{
+  const layer=draft.layers[0];
+  const doc={...draft,overrides:{charger:0,disk:null}};
+  const rows=[
+    {index:0,signal_id:"charger",result:"pass",health:"ready",value_milli:0},
+    {index:1,signal_id:"temp",result:"fail",health:"ready",value_milli:-1523},
+    {index:2,signal_id:"disk",result:"unknown",health:"unavailable",value_milli:null},
+    {index:3,signal_id:"temp",result:"pass",health:"ready",value_milli:-1523},
+  ];
+  const reading={signal_id:"charge",health:"ready",active:false,show_when:{result:"fail",rows}};
+  const labels=conditionRows(doc,layer,reading);
+  assert.deepEqual(labels.map(row=>[row.actual,row.source,row.verdict]),[
+    ["Off","Simulated","pass"],["-1.523 °C","Live","fail"],
+    ["Missing","Simulated","unknown"],["-1.523 °C","Live","pass"]
+  ]);
+  assert.match(layerReason(doc,layer,reading),/Temperature ≥ -1.5 °C.*-1.523 °C/);
+  assert.deepEqual(fieldDemand(doc),[key]);
+  assert.deepEqual(reviewCommands(doc,{sources:[]})[0].blocked.map(s=>s.id),["disk"]);
+  rows[2].health="stale";
+  assert.equal(conditionRows(draft,layer,reading)[2].actual,"Stale");
+  assert.ok(conditionRows(doc,{...layer,enabled:false},reading).every(row=>row.actual==="Not evaluated"));
+});
+
+test("hidden explanations distinguish unknown, renderer health, external activation, idle and active",()=>{
+  const layer={...draft.layers[0],show_when:{...draft.layers[0].show_when,match:"any"}};
+  const reading={signal_id:"charge",health:"unavailable",active:false,show_when:{result:"unknown",rows:[
+    {index:0,signal_id:"charger",result:"unknown",health:"warming",value_milli:null}
+  ]}};
+  assert.match(layerReason(draft,layer,reading),/Charging · Warming up/);
+  reading.show_when.result="fail";
+  assert.match(layerReason(draft,layer,reading),/None/);
+  reading.show_when.result="pass";
+  assert.match(layerReason(draft,layer,reading),/Conditions match.*Battery · Unavailable/);
+  const activated={...layer,external_activation:{kind:"while-state",source:"game",state:"ready"}};
+  assert.match(layerReason(draft,activated,{...reading,activation_active:false}),/external activation.*game/);
+  const ready={...reading,health:"ready",active:true};
+  assert.equal(layerReason(draft,layer,ready),undefined);
+  assert.match(layerReason(draft,layer,{...ready,kind:"threshold-indicator",active:false,band:null}),/No threshold/);
+  assert.match(layerReason(draft,layer,{...ready,kind:"gradient-meter",lit_count:0}),/first key/);
 });

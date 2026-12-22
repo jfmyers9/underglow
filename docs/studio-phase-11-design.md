@@ -21,6 +21,8 @@ Phase 11.2 implements the [v9 setup contract](setup-format.md#conditional-layers
 Phase 11.3 adds the [Show when editor](../studio/README.md#show-a-layer-only-when-a-signal-matches)
 for single conditions. The example loads directly in the current engine.
 Phase 11.4 adds All/Any editing and the [Battery status starter](../studio/README.md#add-battery-status-to-the-arrows).
+Phase 11.5 adds [paired presets](../studio/README.md#try-a-battery-state)
+and [condition diagnostics](../studio/README.md#explain-a-hidden-layer).
 
 ## Battery behavior
 
@@ -350,7 +352,7 @@ grammar covers the complete rule model before the editor exposes it.
 | **11.5** | Atomic simulation presets, row diagnostics and explanation of hidden layers. | Switch 10% from charging off to on without an intermediate frame. Missing data is distinct from zero. Return to Live without altering hardware. |
 | **11.6** | Packaged macOS and Linux testing, rollback, performance, usability and authorized 80HE trial. | Record results and remaining gaps by platform. Verify the original setup can be reopened unchanged. |
 
-### Phases 11.1 through 11.4 · Implemented
+### Phases 11.1 through 11.5 · Implemented
 
 The [Rust evaluator](../src/signal_condition.rs) now compiles groups
 directly from [validated layers](../src/setup.rs). The [runtime](../src/layer_runtime.rs)
@@ -380,6 +382,15 @@ The [desktop tests](../studio/src-tauri/src/preview/scale_tests.rs) compare
 all keys with a manually built setup at the boundaries and with missing
 readings. The editor checks whether comparisons can overlap using the
 discrete unit steps. Rust supplies the actual preview and live verdicts.
+
+The [battery presets](../studio/src/BatteryPresets.tsx) submit both inputs
+through one draft-only simulation batch. The host validates every ID and
+value before changing overrides and advances the preview generation once.
+An absent ID uses the live reading, a null override simulates unavailable
+data and a number is a simulated reading. The [frame loop](../studio/src/draft.ts)
+keeps the previous keyboard image during a switch and withholds old
+diagnostics until the matching generation arrives. The [inspector](../studio/src/ShowWhen.tsx)
+uses Rust’s ordered verdicts and health, including repeated signal IDs.
 
 The [IPC tests](../tests/setup_edits_cli.rs) cover crossed version
 boundaries, an inactive upgrade, backup failure, restart, rollback and

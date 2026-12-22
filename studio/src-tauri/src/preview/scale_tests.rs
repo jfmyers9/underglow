@@ -1188,3 +1188,154 @@ fn editing_any_with_two_new_inputs_is_atomic_and_clear_keeps_the_signals() {
     edit(&mut editor, json!({"kind":"undo"})).unwrap();
     assert_eq!(editor.draft.doc, original);
 }
+
+#[test]
+fn battery_batch_is_private_atomic_and_missing_overrides_real_zero() {
+    let doc: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/battery-context.json")).unwrap();
+    let origin: Origin = serde_json::from_value(json!({
+        "generation":"test","id":doc.id,"revision":doc.revision.to_string(),"library_revision":"2"
+    }))
+    .unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.replace(origin.clone(), doc.clone());
+    editor.install(compile(&doc, &editor.info).unwrap());
+    let original = json!(editor.draft.view());
+    let state = |level: Value, charging: Value| {
+        json!({"kind":"simulate-batch","inputs":[
+            {"id":"charge","value":level},{"id":"charging","value":charging}
+        ]})
+    };
+    let bp = |value| json!({"kind":"system","value_bp":value});
+    let missing = json!({"kind":"unavailable"});
+    let render = |editor: &mut Editor| {
+        json!(
+            editor
+                .frame(
+                    editor.draft.view().generation,
+                    Values {
+                        level: Some(0),
+                        charging: Some(0),
+                        steady_pulses: true,
+                        ..Default::default()
+                    },
+                    255
+                )
+                .unwrap()
+        )
+    };
+    let stale = editor.draft.view().generation;
+    let off = edit(&mut editor, state(bp(1000), bp(0))).unwrap();
+    assert_eq!(
+        off["generation"],
+        (stale.parse::<u64>().unwrap() + 1).to_string()
+    );
+    assert_eq!(off["overrides"], json!({"charge":1000,"charging":0}));
+    assert_eq!(
+        render(&mut editor)["visualizations"]["battery-critical"]["active"],
+        true
+    );
+    for invalid in [
+        state(bp(0), bp(1)),
+        state(bp(10001), bp(0)),
+        state(bp(0), json!({"kind":"field","value_milli":1})),
+        state(bp(0), json!({"kind":"unavailable","value_bp":0})),
+        json!({"kind":"simulate-batch","inputs":[]}),
+        json!({"kind":"simulate-batch","inputs":[{"id":"charge","value":missing},{"id":"charge","value":bp(0)}]}),
+        json!({"kind":"simulate-batch","inputs":[{"id":"charge","value":missing},{"id":"gone","value":missing}]}),
+    ] {
+        assert!(edit(&mut editor, invalid).is_err());
+        assert_eq!(json!(editor.draft.view()), off);
+    }
+    let before = editor.draft.view().generation;
+    edit(&mut editor, state(bp(1000), bp(10000))).unwrap();
+    assert!(editor.frame(before, Values::default(), 255).is_err());
+    let charging = render(&mut editor);
+    assert_eq!(
+        charging["visualizations"]["battery-charging"]["active"],
+        true
+    );
+    assert_eq!(
+        charging["visualizations"]["battery-critical"]["active"],
+        false
+    );
+    let absent = edit(&mut editor, state(missing.clone(), missing)).unwrap();
+    assert_eq!(absent["overrides"], json!({"charge":null,"charging":null}));
+    let frame = render(&mut editor);
+    for id in ["battery-charging", "battery-critical", "battery-low"] {
+        let layer = &frame["visualizations"][id];
+        assert_eq!(layer["active"], false);
+        assert_eq!(layer["health"], "unavailable");
+        assert_eq!(layer["show_when"]["result"], "unknown");
+        for row in layer["show_when"]["rows"].as_array().unwrap() {
+            assert_eq!(row["health"], "unavailable");
+            assert_eq!(row["result"], "unknown");
+            assert!(row["value_milli"].is_null());
+        }
+    }
+    assert_eq!(absent["dirty"], original["dirty"]);
+    assert_eq!(absent["undo"], original["undo"]);
+    assert!(editor.draft.resume_base(&origin).is_err());
+    let (_, copy) = editor
+        .draft
+        .prepare_save(&origin, Some("Test copy".into()))
+        .unwrap();
+    assert_eq!(copy.layers, doc.layers);
+    assert_eq!(copy.signals, doc.signals);
+    assert_eq!(editor.draft.doc, doc);
+    edit(&mut editor, json!({"kind":"all-live"})).unwrap();
+    assert!(editor.draft.resume_base(&origin).is_ok());
+    let live = render(&mut editor);
+    assert_eq!(live["visualizations"]["battery-critical"]["active"], true);
+    assert_eq!(
+        live["visualizations"]["battery-low"]["show_when"]["rows"][1]["value_milli"],
+        0
+    );
+}
+
+#[test]
+fn simulation_batch_distinguishes_aliases_and_preserves_unrelated_overrides() {
+    let mut editor = Editor::new().unwrap();
+    let view = weather(&mut editor);
+    let field = &view["api_signals"][0]["id"];
+    let mut ids = vec![];
+    for name in ["Primary", "Other"] {
+        let view=edit(&mut editor,json!({"kind":"create-signal","metric":"battery.level","name":name,
+            "min_bp":0,"max_bp":10000,"destination":{"kind":"meter","keys":[name.chars().next().unwrap().to_string()]}})).unwrap();
+        ids.push(view["layers"][0]["visualization"]["signal"].clone());
+    }
+    let initial = json!(editor.draft.view());
+    let batch = |system: Value, field_value: Value| {
+        json!({"kind":"simulate-batch","inputs":[
+            {"id":ids[0],"value":system},{"id":field,"value":field_value}
+        ]})
+    };
+    let unavailable = json!({"kind":"unavailable"});
+    assert!(
+        edit(
+            &mut editor,
+            batch(unavailable.clone(), json!({"kind":"system","value_bp":1}))
+        )
+        .is_err()
+    );
+    assert_eq!(json!(editor.draft.view()), initial);
+    let v = edit(
+        &mut editor,
+        batch(
+            unavailable.clone(),
+            json!({"kind":"field","value_milli":-1250}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(v["overrides"][field.as_str().unwrap()], -1250);
+    assert!(editor.draft.sample(ids[1].as_str().unwrap()).is_none());
+    let live = json!({"kind":"live"});
+    edit(&mut editor, batch(live, unavailable)).unwrap();
+    assert!(editor.draft.sample(ids[0].as_str().unwrap()).is_none());
+    assert_eq!(
+        frame(&mut editor, 255)["visualizations"]["scale-1"]["health"],
+        "unavailable"
+    );
+    edit(&mut editor, json!({"kind":"all-live"})).unwrap();
+    assert!(editor.draft.live());
+}

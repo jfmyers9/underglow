@@ -233,8 +233,51 @@ Review the overlaps, then apply. One **Undo** reverses the whole edit.
 The [starter](../examples/battery-context.json) adds three independent layers
 above your existing ones. Select **Low battery → Show when → Edit** to change
 the amber interval. To move the red boundary too, edit **Critical battery**
-separately. Use Sources to simulate Battery level and Charging independently.
-Return all signals to Live before resuming.
+separately.
+
+### Try a battery state
+
+Select a Battery status layer and find **Try a state** below the keyboard.
+If a setup has several battery signals, Studio follows the selected layer’s
+bindings. Choose the inputs when the pairing is ambiguous. Each preset changes
+both readings together in the private preview.
+
+| Preset | Expected result with the original starter |
+|---|---|
+| 10% · Charging | Green pulse |
+| 10% · Off | Red arrows |
+| 15% · Off | Amber arrows |
+| 30% · Off | Background shows through |
+| Missing both | Background shows through and conditions are unknown |
+
+**Off** means the operating system reports no active charging. A plugged-in
+laptop with a full battery can report Off. **Steady preview** holds an active
+pulse at its peak for easier inspection.
+
+The two readouts show the current values and which inputs are simulated.
+Choose a layer under **Shared by** to inspect it. Every layer using either
+signal ID sees the override. A different signal from the same source keeps
+its own reading. Use **Missing** on a signal monitor to simulate just that
+reading being unavailable. This also works for API and command fields.
+
+**Return battery to Live** clears the selected pair. **Return all to Live**
+clears all simulations and restores the bundled example for unlinked weather.
+Simulations stay out of Undo, saved copies and keyboard output. Clear them
+before resuming lighting.
+
+### Explain a hidden layer
+
+Select a layer. The message below the keyboard explains why it is hidden
+or idle, including a missing visualization input or a covering layer.
+In **Show when**, each row gives its comparison, observed value or health,
+and the engine’s **Pass**, **Fail** or **Unknown** result. A stale or missing
+reading is unknown, even for **Is off**. A valid zero is still a reading.
+With **All**, one failure decides the group. With **Any**, one pass is
+enough. A disabled layer has no evaluated rows.
+
+Try **10% · Charging** on Charging pulse, then select **Missing** for Battery
+level. Charging still passes, but the pulse needs a level to determine its
+speed. The preview explains which input is missing.
 
 ## Make a CPU and RAM dashboard
 

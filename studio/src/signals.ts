@@ -1,4 +1,4 @@
-import type { Draft, Layer, Signal } from "./draft";
+import type { Condition, Draft, Layer, Signal } from "./draft";
 import type { LiveMetric, Samples } from "./liveSamples";
 
 export type Metric = Signal["metric"];
@@ -25,19 +25,20 @@ export function layerInputs(layer:Layer):string[] {
   return [...inputs];
 }
 
+export function conditionLabel(draft:Draft, row:Condition) {
+  const symbols={lt:"<",lte:"≤",gt:">",gte:"≥",eq:"=",ne:"≠"};
+  const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===row.signal_id);
+  if(!signal) return row.signal_id;
+  const unit="unit" in signal?signal.unit:"%";
+  const comparison="value_milli" in row ? symbols[row.op]+" "+nativeValue(row.value_milli, unit)
+    : row.op==="is-on"?"is on":"is off";
+  return signal.name+" "+comparison;
+}
+
 export function conditionSummary(draft:Draft, layer:Layer, prefix="Show when ") {
   const group=layer.show_when;
   if(!group) return "";
-  const symbols={lt:"<",lte:"≤",gt:">",gte:"≥",eq:"=",ne:"≠"};
-  const rows=group.conditions.map(row=>{
-    const signal=[...draft.signals,...draft.api_signals,...draft.command_signals].find(s=>s.id===row.signal_id);
-    if(!signal) return row.signal_id;
-    const unit="unit" in signal?signal.unit:"%";
-    const comparison="value_milli" in row ? symbols[row.op]+" "+nativeValue(row.value_milli, unit)
-      : row.op==="is-on"?"is on":"is off";
-    return signal.name+" "+comparison;
-  });
-  return prefix+rows.join(group.match==="all"?" and ":" or ");
+  return prefix+group.conditions.map(row=>conditionLabel(draft,row)).join(group.match==="all"?" and ":" or ");
 }
 
 export function override(draft: Draft, id: string) {

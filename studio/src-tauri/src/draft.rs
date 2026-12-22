@@ -24,6 +24,22 @@ const BERLIN_EXAMPLE: &str = "example:berlin";
 pub type Stops = [[u8; 3]; 3];
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewInput {
+    id: String,
+    value: PreviewValue,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PreviewValue {
+    System { value_bp: u16 },
+    Field { value_milli: i64 },
+    Unavailable {},
+    Live {},
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
     New,
@@ -85,6 +101,9 @@ pub enum Edit {
     Simulate {
         id: String,
         value_bp: Option<u16>,
+    },
+    SimulateBatch {
+        inputs: Vec<PreviewInput>,
     },
     AllLive,
     SimulateField {
@@ -373,7 +392,8 @@ pub struct View {
     undo: bool,
     origin: Option<Origin>,
     signals: Vec<SignalDefinition>,
-    overrides: BTreeMap<String, i64>,
+    // Absent means Live, null is a simulated unavailable observation.
+    overrides: BTreeMap<String, Option<i64>>,
     layers: Vec<LayerView>,
     animated: bool,
 }
@@ -505,15 +525,13 @@ impl Draft {
             overrides: self
                 .overrides
                 .iter()
-                .filter_map(|(id, s)| {
-                    Some((
-                        id.clone(),
-                        match s {
-                            ReadingSample::System(v) => i64::from(v.value_bp()?),
-                            ReadingSample::Field(FieldSample::Ready(v)) => v.get(),
-                            _ => return None,
-                        },
-                    ))
+                .map(|(id, sample)| {
+                    let value = match sample {
+                        ReadingSample::System(v) => v.value_bp().map(i64::from),
+                        ReadingSample::Field(FieldSample::Ready(v)) => Some(v.get()),
+                        ReadingSample::Field(_) => None,
+                    };
+                    (id.clone(), value)
                 })
                 .collect(),
             layers,
@@ -540,48 +558,86 @@ impl Draft {
         self.overrides.is_empty()
     }
 
-    // Share the frame generation with document edits, but keep preview inputs
-    // out of setup serialization, dirty checks and undo snapshots.
+    fn preview_value(
+        &self,
+        id: &str,
+        value: PreviewValue,
+    ) -> Result<Option<ReadingSample>, String> {
+        let system = self.doc.signals.iter().find(|s| s.id == id);
+        if system.is_none() && !self.doc.field_signals.iter().any(|s| s.id == id) {
+            return Err("Signal no longer exists.".into());
+        }
+        let sample = match (system, value) {
+            (_, PreviewValue::Live {}) => return Ok(None),
+            (Some(s), PreviewValue::System { value_bp }) => {
+                if s.metric == Metric::BatteryCharging && !matches!(value_bp, 0 | 10000) {
+                    return Err("Charging must be on or off.".into());
+                }
+                ReadingSample::System(MetricSample::ready(value_bp)?)
+            }
+            (None, PreviewValue::Field { value_milli }) => {
+                ReadingSample::Field(FieldSample::Ready(Milli::new(value_milli)?))
+            }
+            (Some(_), PreviewValue::Unavailable {}) => {
+                ReadingSample::System(MetricSample::UNAVAILABLE)
+            }
+            (None, PreviewValue::Unavailable {}) => ReadingSample::Field(FieldSample::Unavailable(
+                underglow::meter::UnavailableReason::MissingField,
+            )),
+            _ => return Err("Simulation type does not match this signal.".into()),
+        };
+        Ok(Some(sample))
+    }
+
+    // Validate every ID and value before publishing any override. The editor
+    // syncs the full set to the renderer once, under the same generation lock.
     pub fn preview_edit(&mut self, edit: &Edit) -> Result<bool, String> {
+        let mut changes = BTreeMap::new();
         match edit {
             Edit::Simulate { id, value_bp } => {
-                let signal = self
-                    .doc
-                    .signals
-                    .iter()
-                    .find(|s| s.id == *id)
-                    .ok_or("Signal no longer exists.")?;
-                if let Some(bp) = value_bp {
-                    if signal.metric == Metric::BatteryCharging && !matches!(bp, 0 | 10000) {
-                        return Err("Charging must be on or off.".into());
-                    }
-                    self.overrides
-                        .insert(id.clone(), ReadingSample::System(MetricSample::ready(*bp)?));
-                } else {
-                    self.overrides.remove(id);
+                if !self.doc.signals.iter().any(|s| s.id == *id) {
+                    return Err("Signal no longer exists.".into());
                 }
+                let value = value_bp.map_or(PreviewValue::Live {}, |value_bp| {
+                    PreviewValue::System { value_bp }
+                });
+                changes.insert(id, self.preview_value(id, value)?);
             }
             Edit::SimulateField { id, value_milli } => {
                 if !self.doc.field_signals.iter().any(|s| s.id == *id) {
                     return Err("Field signal no longer exists.".into());
                 }
-                if let Some(value) = value_milli {
-                    self.overrides.insert(
-                        id.clone(),
-                        ReadingSample::Field(FieldSample::Ready(Milli::new(*value)?)),
-                    );
-                } else {
-                    self.overrides.remove(id);
+                let value = value_milli.map_or(PreviewValue::Live {}, |value_milli| {
+                    PreviewValue::Field { value_milli }
+                });
+                changes.insert(id, self.preview_value(id, value)?);
+            }
+            Edit::SimulateBatch { inputs } => {
+                if inputs.is_empty() || inputs.len() > underglow::setup::MAX_SIGNALS {
+                    return Err("Choose between 1 and 16 preview inputs.".into());
                 }
-                self.examples.remove(id);
+                for input in inputs {
+                    let sample = self.preview_value(&input.id, input.value)?;
+                    if changes.insert(&input.id, sample).is_some() {
+                        return Err("Choose each signal only once.".into());
+                    }
+                }
             }
             Edit::AllLive => {
                 self.overrides.clear();
                 self.examples.clear();
-                self.restore_offline_example();
             }
             _ => return Ok(false),
         }
+        for (id, sample) in changes {
+            self.examples.remove(id);
+            if let Some(sample) = sample {
+                self.overrides.insert(id.clone(), sample);
+            } else {
+                self.overrides.remove(id);
+            }
+        }
+        self.restore_offline_example();
         self.generation += 1;
         Ok(true)
     }
@@ -769,7 +825,10 @@ impl Draft {
             }
             Edit::Discard => return Ok(self.base.clone()),
             Edit::Rename { name } => doc.name = name.trim().into(),
-            Edit::Simulate { .. } | Edit::SimulateField { .. } | Edit::AllLive => {
+            Edit::Simulate { .. }
+            | Edit::SimulateField { .. }
+            | Edit::SimulateBatch { .. }
+            | Edit::AllLive => {
                 return Err("Preview inputs cannot edit a setup.".into());
             }
             Edit::Add { signal, keys } => add_meter(&mut doc, signal, keys)?,
