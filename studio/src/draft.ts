@@ -43,7 +43,7 @@ export type ExternalActivation = {source:string; instance?:string} & (
 );
 type Verdict = "pass" | "fail" | "unknown";
 type Health = "ready" | "warming" | "stale" | "unavailable";
-export type Layer = { show_when?:ConditionGroup; external_activation?: ExternalActivation; opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
+export type Layer = { solid?: RGB; show_when?:ConditionGroup; external_activation?: ExternalActivation; opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
   visualization: Visualization | null; target: Target | null };
 export type VisualizationReading = {
   signal_id: string; active: boolean; health: Health;
@@ -67,6 +67,7 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
+  | { kind:"set-solid"; color:RGB }
   | { kind: "set-conditions"; group: ConditionGroup; create: Pick<Signal,"id"|"name"|"metric">[] }
   | { kind: "clear-condition" }
   | { kind: "set-pulse"; pulse: SignalPulse }
@@ -98,6 +99,7 @@ export type Edit =
   | {kind:"edit-battery-status";id:string;critical_milli:number;warning_milli:number;target?:Target}
   | {kind:"resolve-layer";id:string;group_id:string;unlink:string[];convert_battery:boolean;change:Change}
   | { kind:"group-battery-status"; members:string[]; name:string; custom_id?:string }
+  | { kind:"add-solid"; keys:string[]; color:RGB }
   | { kind:"create-group"; name:string; members:string[] }
   | { kind:"group"; id:string; change:GroupChange }
   | {kind:"simulate-batch"; inputs:PreviewInput[]}
@@ -110,7 +112,7 @@ export type Edit =
   | { kind: "temperature-wash"; connection_id:string; field:{field_id:string;unit:string;example:number|null} }
   | { kind: "add-scale"; signal:string; target:Target; stops?:ColorStop[]; temperature?:boolean }
   | { kind: "layer"; id:string; change:Change }
-  | { kind: "new" | "dashboard" | "undo" | "discard" }
+  | { kind: "new" | "dashboard" | "light-bar-dashboard" | "undo" | "discard" }
   | { kind: "load"; selected?: [Origin, string] }
   | { kind: "save"; commandRevision?:string; sourceRevision?:string; expected: Origin; pause: boolean; copy: string | null }
   | { kind: "resume" | "pause"; commandRevision?:string; sourceRevision?:string; expected: Origin }
@@ -242,7 +244,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           default:
             next = await invoke<Draft>("edit_draft", { generation, edit, group: group ?? null });
         }
-        const added = edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
+        const added = edit.kind === "add-solid" || edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
             ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
         const newGroup = edit.kind==="battery-status" ? next.layer_groups.at(-1) :
@@ -250,14 +252,14 @@ export function useDraft(active: Origin | null, refresh: () => void) {
             (edit.kind==="group" && edit.change.kind==="duplicate")) &&
           next.layer_groups.find(g => !current.current?.layer_groups.some(old => old.id===g.id));
         const created = added && next.layers.find(l=>!current.current?.layers.some(prev=>prev.id===l.id));
-        accept(next, ["load","discard","new","dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));
+        accept(next, ["load","discard","new","dashboard","light-bar-dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind));
         if (newGroup) selectGroup(newGroup.id);
         if (created) select(created.id);
         if(edit.kind==="weather-dashboard")select(next.layers.find(l=>l.visualization?.signal==="temperature")?.id??"");
         if (edit.kind !== "simulate" && edit.kind!=="simulate-batch" && edit.kind!=="simulate-field" && edit.kind !== "all-live" && edit.kind !== "edit-pulse")
           setDocumentRevision(next.generation);
         // Also clear uncommitted values, such as an invalid range with no Rust edit.
-        if (["load", "discard", "undo", "new", "dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind)) resetForms(n => n + 1);
+        if (["load", "discard", "undo", "new", "dashboard","light-bar-dashboard","weather-dashboard","temperature-wash","battery-status"].includes(edit.kind)) resetForms(n => n + 1);
         return next;
       } catch (error) {
         setError(String(error));
@@ -288,7 +290,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
 
 type Frame = {
   probe?: boolean;
-  generation: string; sequence: string; rgb: RGB[]; light_bar_rgb?: RGB;
+  generation: string; sequence: string; rgb: RGB[]; light_bar_leds?: RGB[];
   visualizations: Record<string, VisualizationReading>;
   meters: Record<string, { lit: number; normalized: number | null; value_milli:number|null;unit:string|null; active: boolean }>;
 };

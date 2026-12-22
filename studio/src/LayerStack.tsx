@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { hex, ramp, type Layer, type useDraft, type VisualizationReading } from "./draft";
+import { barSummary } from "./lightBar";
 import { enabledState, type Block } from "./groups";
 
 type Props = Pick<ReturnType<typeof useDraft>,"edit"|"selected"|"select"|"selectedGroup"|"selectGroup"> & {
@@ -29,21 +30,22 @@ export function LayerStack({stack,selected,select,selectedGroup,selectGroup,edit
   },[selected,selectedGroup,collapsed]);
 
   function row(item:Layer, index:number, count:number, locked=false) {
+    const bar = item.target?.kind==="selection" && barSummary(item.target.keys);
     return <div key={"layer:"+item.id} className="layer" data-selected={selected === item.id}>
       <button onClick={() => select(item.id)} aria-pressed={item.id === selected}>
-        <i style={{ background: item.visualization?.kind === "gradient-meter" ? ramp(item.visualization.colors)
+        <i style={{ background: item.solid ? hex(item.solid) : item.visualization?.kind === "gradient-meter" ? ramp(item.visualization.colors)
           : item.visualization?.kind === "signal-pulse" ? hex(item.visualization.pulse.color)
           : item.visualization?.kind === "threshold-indicator" ? hex(item.visualization.threshold.bands[0].color)
           : item.visualization?.kind === "color-scale" ? "linear-gradient(90deg," + item.visualization.stops.map(s=>hex(s.color)).join(",") + ")" : "#666478" }}/>
-        <span>{item.name}<small>{!item.enabled ? "Disabled" : item.visualization?.kind==="signal-pulse"
+        <span>{item.name}<small>{!item.enabled ? "Disabled" : bar || (item.visualization?.kind==="signal-pulse"
           ? "Pulse · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.length===1?"1 key":item.target?.keys.length+" keys")
           : item.visualization?.kind==="threshold-indicator"
           ? "Threshold · "+(item.target?.kind==="whole"?"Entire keyboard":item.target?.keys.join(", "))
           : item.visualization?.kind === "color-scale"
           ? item.target?.kind === "whole" ? "Color scale · Entire keyboard" : "Color scale"
-          : item.target?.kind === "selection" ? item.target.keys.length + (item.target.keys.length === 1 ? " key" : " keys") : "Read-only"}</small></span>
+          : item.target?.kind === "selection" ? item.target.keys.length + (item.target.keys.length === 1 ? " key" : " keys") : "Read-only")}</small></span>
       </button>
-      {item.visualization && !locked && item.id === selected && count>1 &&
+      {(item.visualization || item.solid) && !locked && item.id === selected && count>1 &&
         <Order label="layer" index={index} count={count}
           move={up=>edit({kind:"layer",id:item.id,change:{kind:"move",up}})}/>}
     </div>;

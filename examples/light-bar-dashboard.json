@@ -1,0 +1,37 @@
+{
+  "schema_version": 7,
+  "revision": 0,
+  "id": "light-bar-dashboard",
+  "name": "Light bar dashboard",
+  "signals": [
+    {"id":"load","name":"CPU usage","source":"system","metric":"cpu.usage","min_bp":0,"max_bp":10000},
+    {"id":"ram","name":"RAM usage","source":"system","metric":"memory.usage","min_bp":0,"max_bp":10000},
+    {"id":"charging","name":"Charging","source":"system","metric":"battery.charging","min_bp":0,"max_bp":10000}
+  ],
+  "layers": [
+    {
+      "id":"alert","name":"High CPU alert",
+      "target":{"kind":"selection","keys":["LightBar10"]},
+      "renderer":{"kind":"threshold-indicator","signal_id":"load","threshold":{
+        "bands":[{"value_milli":85000,"color":[255,65,80]}],"idle_color":[0,0,0]
+      }}
+    },
+    {
+      "id":"power","name":"Charging",
+      "target":{"kind":"selection","keys":["LightBar9"]},
+      "renderer":{"kind":"threshold-indicator","signal_id":"charging","threshold":{
+        "bands":[{"value_milli":100000,"color":[52,211,106]}]
+      }}
+    },
+    {
+      "id":"ram-meter","name":"RAM usage",
+      "target":{"kind":"selection","keys":["LightBar5","LightBar6","LightBar7","LightBar8"]},
+      "renderer":{"kind":"gradient-meter","signal_id":"ram","colors":[[56,189,248],[99,102,241],[168,85,247]]}
+    },
+    {
+      "id":"cpu-meter","name":"CPU usage",
+      "target":{"kind":"selection","keys":["LightBar1","LightBar2","LightBar3","LightBar4"]},
+      "renderer":{"kind":"gradient-meter","signal_id":"load","colors":[[45,212,191],[250,189,62],[246,79,97]]}
+    }
+  ]
+}

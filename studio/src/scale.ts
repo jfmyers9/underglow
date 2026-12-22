@@ -1,3 +1,4 @@
+import { barSummary, expandBar, isBar } from "./lightBar.ts";
 import type { ColorStop, Draft, Layer, RGB, Target } from "./draft";
 
 export function usesAbsoluteValues(view:Layer["visualization"]) {
@@ -58,24 +59,23 @@ export function signalUnit(draft: Draft, id: string) {
 
 export function coverage(target: Target) {
   return target.kind==="whole" ? "Entire keyboard" :
-    target.keys.length <= 3 ? target.keys.join(", ") : target.keys.length + " named keys";
+    barSummary(target.keys) ?? (target.keys.length <= 3 ? target.keys.join(", ") : target.keys.length + " named keys");
 }
 
 export function overlaps(target: Target, layer: Layer) {
   const other = layer.target;
   if (!layer.enabled || !other) return false;
-  if (other.kind==="whole") return target.kind==="whole" || target.keys.some(k=>k.toLowerCase()!=="lightbar");
-  if (target.kind==="whole") return other.keys.some(k=>k.toLowerCase()!=="lightbar");
-  const names = new Set(target.keys.map(k=>k.toLowerCase()));
-  return other.keys.some(k=>names.has(k.toLowerCase()));
+  if (other.kind==="whole") return target.kind==="whole" || target.keys.some(k=>!isBar(k));
+  if (target.kind==="whole") return other.keys.some(k=>!isBar(k));
+  const names = new Set(expandBar(target.keys).map(k=>k.toLowerCase()));
+  return expandBar(other.keys).some(k=>names.has(k.toLowerCase()));
 }
 
 export function covers(upper: Layer, lower: Layer) {
-  if (!upper.opaque || (upper.visualization?.kind!=="color-scale" && upper.visualization?.kind!=="signal-pulse") ||
+  if (!upper.opaque || (!upper.solid && upper.visualization?.kind!=="color-scale" && upper.visualization?.kind!=="signal-pulse") ||
       !upper.enabled || !lower.enabled || !upper.target || !lower.target) return false;
-  if (upper.target.kind==="whole") return lower.target.kind==="whole" ||
-    lower.target.keys.every(k=>k.toLowerCase()!=="lightbar");
+  if (upper.target.kind==="whole") return lower.target.kind==="whole" || lower.target.keys.every(k=>!isBar(k));
   if (lower.target.kind==="whole") return false;
-  const names = new Set(upper.target.keys.map(k=>k.toLowerCase()));
-  return lower.target.keys.every(k=>names.has(k.toLowerCase()));
+  const names = new Set(expandBar(upper.target.keys).map(k=>k.toLowerCase()));
+  return expandBar(lower.target.keys).every(k=>names.has(k.toLowerCase()));
 }

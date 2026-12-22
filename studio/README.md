@@ -89,6 +89,30 @@ The wash needs a matching v6 engine. To return to Weather dashboard,
 pause lighting, open that setup from **Library**, select it and resume.
 The two setups can share a single weather connection and schedule.
 
+## Program the 80HE light bar
+
+Choose **New setup → Light bar dashboard** to try the
+[starter](../examples/light-bar-dashboard.json). CPU usage fills LEDs 1–4,
+RAM fills 5–8, LED 9 lights green while charging and LED 10 turns red at
+85% CPU. The CPU meter and alert share a signal. Simulate 85% on either
+layer to try both. Change the alert threshold or relink its signal in the
+inspector. The starter leaves the keyboard keys dark.
+
+- Select a layer, then click the narrow bar above the arrow keys. The
+  expanded picker shows the final preview color for each LED. Click one
+  or drag a range to replace the target. Hold Shift to add or remove LEDs
+  without losing other targets. The same picker works in **Edit shared target**.
+- Choose **Light bar** or **Select all 10** to use the full strip. An existing
+  `LightBar` target still covers the entire bar. A meter now fills ten steps.
+  **All keys** and **Entire keyboard** stay separate.
+- Choose **＋ Solid light bar color** to add a fixed color above existing
+  layers. It starts on the currently selected LEDs or the whole bar. Pick
+  LEDs and set a color or hex value in the inspector. Repeat for more colors.
+  In a blank setup, click the bar and select LEDs to create the first color.
+- Save the setup and resume with the [light-bar SDK](../docs/hardware.md).
+  Uncovered LEDs are black while Studio drives the bar. Pause to restore
+  the onboard profile.
+
 ## Create a color scale
 
 A color scale changes the color of every targeted key together. A gradient
@@ -417,7 +441,7 @@ above or below its neighbors. New scales start at the bottom and meters and indi
 **Undo** (Cmd/Ctrl+Z outside text fields) steps through up to 40 changes.
 **Discard** returns to the last loaded setup or initial blank draft. **Load
 active** takes a new copy from the engine. Reconnecting leaves edits intact.
-Layers other than gradient meters, color scales, threshold indicators and signal pulses are preserved and read-only. Their preview uses
+Studio edits gradient meters, color scales, threshold indicators, signal pulses and simple solid layers with named targets. Other layers are preserved and read-only. Their preview uses
 synthetic key travel without external events.
 
 The Rust host validates and compiles each accepted draft. The window receives

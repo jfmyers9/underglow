@@ -586,8 +586,11 @@ physical `keys`, and named `groups` by union. Empty selections are invalid, neve
 implicitly whole. Zones are `function`, `alpha`, `navigation`, `arrows`, `system`.
 Top-level `groups` maps group IDs to nonempty, flat lists of physical key names.
 Named keys reuse the 80HE ANSI mapping (`F1`, `ArrowUp`, `W`, etc.), not OS text
-or remappings. `LightBar` selects the full 80HE indicator bar on a compatible
-SDK build. Arbitrary coordinates, nested groups, and other
+or remappings. `LightBar` selects all ten 80HE indicator LEDs. Select
+individual LEDs with `LightBar1` through `LightBar10`. For example,
+`keys = ["LightBar3", "LightBar4"]` targets two LEDs. Meters fill in
+ascending LED order regardless of selection order. Whole keyboard and
+zone targets exclude the bar. Arbitrary coordinates, nested groups, and other
 keyboard layouts are not implied by this schema. Layout validation remains a
 separate runtime responsibility before applying targets to a device.
 

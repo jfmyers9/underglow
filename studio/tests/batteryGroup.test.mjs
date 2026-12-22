@@ -48,3 +48,12 @@ test("diagnostics use the Rust winner and only identify full, active coverage",(
   assert.equal(covers(wash,bar[0]),false);
   assert.equal(batteryOutput({...draft,layers:[...bar,wash]},group,readings),"Battery layers are transparent.");
 });
+
+test("battery status distinguishes individual LEDs from whole-bar solid coverage",()=>{
+  const selected=members.map(l=>({...l,target:{kind:"selection",keys:["LightBar9","LightBar10"]}}));
+  const solid={id:"solid",name:"Blue",solid:[0,0,255],opaque:true,enabled:true,target:light};
+  assert.equal(statusTarget(selected[0]),"LEDs 9–10");
+  assert.equal(batteryOutput({...draft,layers:[solid,...selected]},group,{...readings,b:ready}),"Red covered by Blue.");
+  const other={...solid,target:{kind:"selection",keys:["LightBar1"]}};
+  assert.equal(batteryOutput({...draft,layers:[other,...selected]},group,{...readings,b:ready}),"Red active");
+});

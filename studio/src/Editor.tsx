@@ -6,7 +6,8 @@ import { LayerStack } from "./LayerStack";
 import { GroupDialog, GroupInspector, type GroupReview, type Review } from "./GroupEditor";
 import { hex, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
 import { Keyboard } from "./Keyboard";
-import { Field, Inspector } from "./Inspector";
+import { expandBar, isBar } from "./lightBar";
+import { Field, Inspector, SolidInspector } from "./Inspector";
 
 import { BatteryPresets } from "./BatteryPresets";
 import { covers } from "./scale";
@@ -49,6 +50,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const scale = visualization?.kind === "color-scale" ? visualization : undefined;
   const target = block ? sharedTarget(block.layers) : layer?.target;
   const selection = target?.kind === "selection" ? target.keys : undefined;
+  const targetCount = selection && expandBar(selection).length;
+  const targetUnit = selection?.some(isBar) ? selection.every(isBar) ? "LEDs" : "targets" : "keys";
   const meter = visualization?.kind === "gradient-meter" ? visualization : undefined;
   const signal = draft?.signals.find(s => s.id === visualization?.signal);
   const field=draft?.api_signals.find(s=>s.id===visualization?.signal);
@@ -109,13 +112,14 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
     close();
     setThreshold({group,parameterId,generation:draft.generation});
   };
+  const addSolid = (keys:string[]) => edit({kind:"add-solid", color:[154,105,255], keys});
   const review = (action:Review)=>{
     setError("");
     setGroupReview({...action,generation:draft.generation});
   };
   const reason=layer && visualization && layerReason(draft,layer,result);
   const covering=layer && result?.active && draft.layers.slice(0,draft.layers.indexOf(layer)).find(l=>
-    evidence?.visualizations[l.id]?.active && covers(l,layer));
+    (l.solid || evidence?.visualizations[l.id]?.active) && covers(l,layer));
   const offline=draft.api_signals.find(s=>s.offline);
   const idle = idleBatteryLayers(draft, samples);
   const warning = idle.length ? [...new Set(idle.map(l => sample(l.metric).status))].join(". ") +
@@ -171,6 +175,8 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           <button onClick={()=>review({kind:"create"})} disabled={draft.layers.length<2}
             title="Group adjacent layers">Group</button>
         </div>
+        <button className="link" onClick={()=>void addSolid(selection?.some(isBar) ? selection.filter(isBar) : ["LightBar"])}>
+          ＋ Solid light bar color</button>
         <LayerStack key={stackEpoch} stack={stack} selected={selected} select={select}
           selectedGroup={selectedGroup} selectGroup={selectGroup} edit={edit} readings={evidence?.visualizations}/>
         <div className="line"><b>Signals</b><button className="link" onClick={() => sources()}>Sources</button></div>
@@ -221,28 +227,30 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {!!idleApi.length && <p className="context" role="status">API inputs · {idleApi.map(s=>s.label).join(" / ")} <button className="link"
           onClick={()=>sources(idleApi.find(s=>s.id===field?.id)?.id??idleApi[0].id)}>Review in Sources</button></p>}
         {warning && <p className="context" role="status">{warning}</p>}
-        {draft.layers.some(l => !l.visualization) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
+        {draft.layers.some(l => !l.visualization && !l.solid) && <p className="context">Other layers are read-only. Keyboard input is simulated and external events are unavailable.</p>}
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
             <span className="count">{block ? block.layers.length+" layers · "+(target?"Shared target":"Mixed targets") : hidden ?? (pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
               : breath.period_ms/1000+" s per breath" : indicator ? !layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading"
               : alert.band==null ? "Idle" : "Threshold "+(alert.band+1) : scale ? !layer?.enabled ? "Layer off" : !result?.active ? "Layer inactive"
-              : target?.kind === "whole" ? "Entire keyboard" : selection?.length + " selected"
+              : target?.kind === "whole" ? "Entire keyboard" : targetCount + " selected"
               : meter && reading && reading.normalized !== null
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
-                reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview")}</span>
+                reading.lit + " / " + (targetCount ?? 0) + " " + targetUnit + " filled" : "Preview")}</span>
           </div>
-          <Keyboard key={JSON.stringify([formEpoch,selected,selectedGroup,target?.kind])} keys={keys} rgb={frame?.rgb} lightBarRgb={frame?.light_bar_rgb}
+          <Keyboard key={JSON.stringify([formEpoch,selected,selectedGroup,target?.kind])} keys={keys} rgb={frame?.rgb} lightBarLeds={frame?.light_bar_leds}
             target={locked ? undefined : block && !target ? [] : selection} whole={target?.kind === "whole"}
-            scale={block ? !ordered : !!scale || !!indicator || !!pulse} preserveOrder={ordered || (!!parent && !!meter)} setTarget={next => {
+            editWholeBar={!locked && target?.kind==="whole"} createBar={!draft.layers.length}
+            scale={block ? !ordered : !!scale || !!indicator || !!pulse || !!layer?.solid} preserveOrder={ordered || (!!parent && !!meter)} setTarget={next => {
             if (block) return review({kind:"target",target:{kind:"selection",keys:next}});
-            if (!next.length) { setError("Choose at least one target key. You can also switch the layer off."); return; }
+            if (!next.length) { setError("Choose at least one key or LED. You can also switch the layer off."); return; }
+            if (!draft.layers.length) return void addSolid(next);
             void edit({kind:"layer", id:selected, change:{kind:"set-target", target:{kind:"selection",keys:next}}});
           }}/>
           {!draft.layers.length && <div className="empty">
             <h2>Add a visualization</h2>
-            <p>Choose a signal, then add a gradient meter, color scale, threshold indicator or signal pulse.</p>
+            <p>Click the light bar for a solid color or choose a signal for a meter, color scale, threshold indicator or pulse.</p>
             <button className="primary" onClick={() => sources()}>Choose source</button>
           </div>}
         </div>
@@ -268,15 +276,15 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             {result?.kind==="color-scale" && result.clamped && " · Clamped"}</b> : <span>No reading</span>}
         </div>}
         {field && visualization && <FieldPreview key={field.id} draft={draft} signal={field} sample={apiSample(field)} edit={edit}
-          normalized={reading?.normalized} keys={meter ? selection?.length : undefined}/>}
+          normalized={reading?.normalized} keys={meter ? targetCount : undefined}/>}
         {command && visualization && <FieldPreview key={command.id} draft={draft} signal={command} sample={commandSample(command)} edit={edit}
-          normalized={reading?.normalized} keys={meter ? selection?.length : undefined}/>}
+          normalized={reading?.normalized} keys={meter ? targetCount : undefined}/>}
         {signal && visualization && <SignalPreview draft={draft} signal={signal} sample={sample(signal.metric)} edit={edit} generation={generation}>
           {meter && <div className="line scaled"><span>Normalized · {signalRange(signal)}</span>
             <b>{reading?.normalized == null ? "—" : reading.normalized / 100 + "%"}</b>
           </div>}
           {meter && reading?.active && reading.lit === 0 && signal.metric !== "battery.charging" &&
-            <p>Below the first key at {(signal.min_bp + Math.ceil((signal.max_bp - signal.min_bp) / (selection?.length ?? 1))) / 100}%.</p>}
+            <p>Below the first {targetUnit==="LEDs"?"LED":"key"} at {(signal.min_bp + Math.ceil((signal.max_bp - signal.min_bp) / (targetCount ?? 1))) / 100}%.</p>}
         </SignalPreview>}
         <div className="preview-level"><label htmlFor="preview-limit">Preview brightness</label>
           <input id="preview-limit" type="range" min="0" max="255" value={brightness}
@@ -285,6 +293,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       </div>
       {block?.group ? <GroupInspector key={formEpoch+":"+selectedGroup} draft={draft} edit={edit} select={select}
         group={block.group} layers={block.layers} openThreshold={openThreshold} readings={evidence?.visualizations} review={review}/>
+        : layer?.solid ? <SolidInspector key={layer.id} layer={layer} color={layer.solid} edit={edit}/>
         : layer && visualization ? <Inspector parent={parent} selectGroup={selectGroup} key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
         value={result?.value_milli ?? (result?.value_bp!=null ? result.value_bp*10 : null)}
         visibility={{result, openThreshold, inspect:id=>sources(id), open:()=>{setError("");setModal("condition");}}}
@@ -302,7 +311,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         {error && <p role="alert">{error}</p>}
       </Dialog> :
       <ThresholdDialog {...threshold} draft={draft} edit={edit} error={error} close={closeThreshold}/>)}
-    {groupReview && <GroupDialog action={groupReview} draft={draft} keys={keys} selected={selected}
+    {groupReview && <GroupDialog lightBarLeds={frame?.light_bar_leds} action={groupReview} draft={draft} keys={keys} selected={selected}
       group={block?.group} layers={block?.layers??[]} edit={edit} error={error}
       close={()=>{setGroupReview(undefined);setError("");}}/>}
     {modal === "condition" && layer && <ConditionDialog openThreshold={openThreshold} layer={layer} draft={draft}
@@ -324,6 +333,14 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
               {value === null && <small>{status}</small>}
             </span>;
           })}
+        </button>
+        <button className="starter" onClick={()=>{close(); void edit({kind:"light-bar-dashboard"});}}>
+          <span className="line"><b>Light bar dashboard</b><span className="badge">10 LEDs</span></span>
+          <span className="starter-keys bar-sample" aria-hidden="true">
+            {["#2dd4bf","#98c580","#f9a64a","#f64f61","#38bdf8","#557fee","#7a60f3","#a855f7","#34d36a","#ff4150"].map(c=>
+              <i key={c} style={{background:c}}/>)}
+          </span>
+          <small>CPU on 1–4, RAM on 5–8, charging on 9 and a CPU alert at 85% on 10.</small>
         </button>
         <button className="starter" onClick={()=>{setError("");setModal("battery-new");}}>
           <span className="line"><b>Battery status</b><span className="badge">Grouped · 3 layers</span></span>

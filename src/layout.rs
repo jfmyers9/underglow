@@ -6,15 +6,41 @@ pub struct MatrixCoord {
     pub column: u8,
 }
 
-/// Internal address for the independent bar output. It is outside the SDK matrix.
+pub const LIGHT_BAR_LEN: usize = 10;
+/// Whole-strip selector. Columns 1..=10 on this reserved row are physical LEDs.
 pub const LIGHT_BAR: MatrixCoord = MatrixCoord {
     row: u8::MAX,
     column: 0,
 };
 
+pub fn light_bar_coords() -> impl Iterator<Item = MatrixCoord> {
+    LIGHT_BAR.expand()
+}
+
+impl MatrixCoord {
+    pub fn light_bar_index(self) -> Option<usize> {
+        (self.row == LIGHT_BAR.row && (1..=LIGHT_BAR_LEN as u8).contains(&self.column))
+            .then(|| usize::from(self.column - 1))
+    }
+
+    pub fn is_bar(self) -> bool {
+        self == LIGHT_BAR || self.light_bar_index().is_some()
+    }
+
+    /// Resolve a named selector before sorting or deduplicating its targets.
+    pub fn expand(self) -> impl Iterator<Item = Self> {
+        let columns = if self == LIGHT_BAR {
+            1..=LIGHT_BAR_LEN as u8
+        } else {
+            self.column..=self.column
+        };
+        columns.map(move |column| Self { column, ..self })
+    }
+}
+
 pub fn target_order(coord: MatrixCoord) -> (u8, u8) {
-    if coord == LIGHT_BAR {
-        (3, 17)
+    if coord.is_bar() {
+        (3, 17 + coord.column)
     } else {
         (coord.row, coord.column)
     }
@@ -43,7 +69,7 @@ pub struct KeyboardLayout {
     pub width: f32,
     pub height: f32,
     keys: Vec<KeyPosition>,
-    light_bar: Option<KeyPosition>,
+    light_bar: Vec<KeyPosition>,
 }
 
 impl KeyboardLayout {
@@ -136,7 +162,7 @@ impl KeyboardLayout {
             width: f32::from(info.max_columns.saturating_sub(1)).max(1.0),
             height: f32::from(info.max_rows.saturating_sub(1)).max(1.0),
             keys,
-            light_bar: None,
+            light_bar: vec![],
         }
     }
 
@@ -159,12 +185,15 @@ impl KeyboardLayout {
             width: 17.0,
             height: 5.0,
             keys,
-            light_bar: has_light_bar.then_some(KeyPosition {
-                coord: LIGHT_BAR,
-                x: 16.0,
-                y: 3.0,
-                zone: Zone::System,
-            }),
+            light_bar: light_bar_coords()
+                .filter(|_| has_light_bar)
+                .map(|coord| KeyPosition {
+                    coord,
+                    x: 15.0 + (f32::from(coord.column) - 0.5) * 2.0 / LIGHT_BAR_LEN as f32,
+                    y: 3.0,
+                    zone: Zone::System,
+                })
+                .collect(),
         }
     }
 }

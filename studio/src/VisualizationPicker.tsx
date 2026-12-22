@@ -1,3 +1,4 @@
+import { leds } from "./lightBar";
 import { usesAbsoluteValues } from "./scale";
 import { useState } from "react";
 import type { Destination, Draft, Edit, Key, Layer, StopPolicy, Target } from "./draft";
@@ -66,7 +67,7 @@ export function VisualizationPicker({draft,keys,metric,preset,existing,bind,unit
   }
   const single = indicator || (kind==="meter" && metric==="battery.charging");
   const choice = pulse?pulseKeys:indicator?alertKey:scale?scaleKeys:meterKeys;
-  const named = single ? (choice?[choice]:[]) : choice==="All named keys" ? keys.map(k=>k[0]) : presets[choice];
+  const named = single ? (choice?[choice]:[]) : choice==="All named keys" ? keys.map(k=>k[0]) : choice==="Light bar" ? ["LightBar"] : presets[choice];
   const target:Target = choice==="Entire keyboard" ? {kind:"whole"} : {kind:"selection",keys:named};
   const shared = draft.layers.filter(l=>overlaps(target,l));
   return <div className="meter-target">
@@ -95,7 +96,7 @@ export function VisualizationPicker({draft,keys,metric,preset,existing,bind,unit
       <select value={choice} onChange={e=>(pulse?choosePulse:indicator?chooseKey:scale?chooseTarget:chooseMeter)(e.target.value)}>
         {single && <option value="">Choose a key…</option>}
         {(scale || pulse) && <option>Entire keyboard</option>}
-        {(single ? keys.map(k=>k[0]) : [...Object.keys(presets),"All named keys"]).map(p=><option key={p}>{p}</option>)}
+        {(single ? [...keys.map(k=>k[0]), ...leds] : [...Object.keys(presets),"Light bar","All named keys"]).map(p=><option key={p}>{p}</option>)}
       </select>
     </label>
     {!!shared.length && <p className="shared">Overlaps {shared.map(l=>l.name).join(", ")}.

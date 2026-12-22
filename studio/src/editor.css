@@ -46,9 +46,20 @@ main.editing { margin: 0; width: 100% }
 .stage h1 span { color:var(--muted); font-weight:450; margin-left:4px; font-size:13px }
 .count { color:#d3cadf; font-size:12px; font-variant-numeric:tabular-nums }
 .board { position:relative; aspect-ratio:17.25/6.28; margin:clamp(28px,4.5vh,58px) 9px; background:#17171e; box-shadow:0 0 0 10px #17171e,0 0 0 11px #393943,0 7px 0 11px #0b0b10,0 20px 30px #050509a0; border-radius:5px; touch-action:none; user-select:none; -webkit-user-select:none; container-type:inline-size }
-.editor .indicator-bar { position:absolute; padding:0; border:1px solid #626273; border-radius:999px; background:linear-gradient(#4a4a58,#31313c) }
+.editor .indicator-bar { position:absolute; display:flex; gap:0; padding:0; border:1px solid #626273; border-radius:999px; background:linear-gradient(#4a4a58,#31313c) }
 .editor .indicator-bar:enabled::before { position:absolute; inset:-6px -2px; content:"" }
-.editor .indicator-bar.lit { background:rgb(var(--rgb)); border-color:rgb(var(--rgb)); box-shadow:0 0 1.45cqw rgba(var(--rgb),.55) }
+.starter-keys.bar-sample { height:8px; margin:6px 0; gap:2px }
+.editor .indicator-bar i { flex:1; height:100%; pointer-events:none }
+.editor .indicator-bar i:first-child { border-radius:99px 0 0 99px }
+.editor .indicator-bar i:last-child { border-radius:0 99px 99px 0 }
+.bar-editor { background:var(--surface); border:1px solid #434052; border-radius:12px; padding:12px 14px; margin:12px 0 }
+.bar-editor .line { flex-wrap:wrap; font-size:12px; font-variant-numeric:tabular-nums }
+.bar-editor .line span { margin-right:auto; overflow-wrap:anywhere }
+.bar-editor p { margin-top:5px }
+.bar-pads { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:clamp(3px,.45vw,8px); margin:10px 0; touch-action:none; user-select:none; -webkit-user-select:none }
+.editor .bar-pads button { padding:8px 0 6px; flex-direction:column; gap:5px; font-size:12px; font-variant-numeric:tabular-nums }
+.editor .bar-pads button[aria-pressed=true] { border-color:var(--accent); background:#40345d; box-shadow:inset 0 0 0 1px var(--accent) }
+.bar-pads i { width:78%; height:10px; border-radius:4px; pointer-events:none }
 .editor .indicator-bar[aria-pressed=true] { outline:2px solid #d7caff; outline-offset:2px }
 .editor .indicator-bar:enabled:hover, .editor .indicator-bar:focus-visible { outline:2px solid white; outline-offset:2px }
 .editor .cap { position:absolute; padding:0; display:grid; place-content:center; border:1px solid #464651; border-radius: .9cqw; color:#c5c4d0; font-size:clamp(8px,1.65cqw,16px); font-weight:550; background:linear-gradient(#33333d,#26262e); box-shadow:inset 0 -3px 0 #17171e,0 2px 2px #09090c; line-height:1 }

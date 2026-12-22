@@ -150,12 +150,17 @@ Typing positions share the reactive input map. On the 80HE ANSI, Escape is row
 columns 1 through 12. The visual gaps between groups take no RGB cells.
 Saved setups use key names, so they pick up this mapping automatically.
 
-In Studio, select the indicator bar on the board or use **Target keys → Light
-bar**. `LightBar` is one target covering all ten LEDs. It is selected separately
-from **All keys** and **Entire keyboard**. Live output requires the
-light-bar-enabled SDK build. The engine uses a temporary bar override and
-restores the onboard bar profile when the layer stops driving it or lighting
-is paused.
+In Studio, click the indicator bar to expand the ten LED buttons. Click or
+drag to replace the target. Shift-click or Shift-drag to add or remove LEDs
+while keeping existing keyboard keys. **Target keys → Light bar** selects the
+whole strip. Both **All keys** and **Entire keyboard** exclude the strip.
+
+Use `LightBar1` through `LightBar10` individually or `LightBar` for all ten.
+The latter expands to ten positions for meters and sweeps. Signal layers
+require distinct targets, so use either the shortcut or numbered LEDs.
+Live output requires the [pinned SDK](hardware.md). While active, unlit
+positions show the lower layers or black. The engine restores the onboard
+profile when the last bar layer stops driving it or lighting is paused.
 
 For library callers, validate `AutomationConfig`, call `validate_layout` before
 rendering to a device, and use `scene_mask` to resolve groups. Standalone

@@ -1,6 +1,6 @@
 //! Bounded, hardware-free appearance crossfades on the evaluator's clock.
 //! Only explicit preparation changes history; diagnostics and rendering are reads.
-use crate::layout::{LIGHT_BAR, MatrixCoord};
+use crate::layout::{MatrixCoord, light_bar_coords};
 use crate::render::{Color, Frame, MAX_COLUMNS, MAX_ROWS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -70,7 +70,7 @@ pub fn interpolate(from: &Frame, to: &Frame, progress: f64) -> Frame {
             column: column as u8,
         })
     });
-    for coord in coordinates.chain(std::iter::once(LIGHT_BAR)) {
+    for coord in coordinates.chain(light_bar_coords()) {
         let a = from.get_coord(coord);
         let b = to.get_coord(coord);
         let from_alpha = f64::from(from.alpha_coord(coord));

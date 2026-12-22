@@ -770,6 +770,9 @@ impl LivePreview {
             "conditional_keys": conditional_keys,
             "base_effect": if self.setup.is_some() { "setup".to_string() } else { effect.to_string() },
         });
+        if let Some(colors) = frame.light_bar_colors() {
+            preview["light_bar_leds"] = serde_json::json!(colors);
+        }
         if let Some(color) = frame.light_bar() {
             preview["light_bar_rgb"] = serde_json::json!([color.red, color.green, color.blue]);
         }

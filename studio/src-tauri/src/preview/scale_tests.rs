@@ -132,6 +132,7 @@ fn light_bar_selection_produces_a_separate_preview_color() {
     assert_eq!(view["layers"][0]["target"], target);
     let preview = frame(&mut editor, 180);
     assert_eq!(preview["light_bar_rgb"], json!([33, 151, 143]));
+    assert_eq!(preview["light_bar_leds"], json!(vec![[33, 151, 143]; 10]));
     assert_eq!(preview["rgb"], json!(vec![[0; 3]; editor.keys.len()]));
 
     edit(&mut editor, json!({"kind":"all-live"})).unwrap();
@@ -1440,6 +1441,15 @@ fn custom_group_edits_are_atomic_and_undo_restores_flat_v9() {
         assert!(edit(&mut editor, target(keys)).is_err());
         assert_eq!(json!(editor.draft.view()), renamed);
     }
+    let partial = edit(&mut editor, target(json!(["LightBar1", "LightBar7"]))).unwrap();
+    assert!(
+        partial["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["target"]["keys"] == json!(["LightBar1", "LightBar7"]))
+    );
+    edit(&mut editor, undo.clone()).unwrap();
     let changed = edit(&mut editor, target(json!(["LightBar"]))).unwrap();
     assert!(
         changed["layers"]
@@ -1510,4 +1520,138 @@ fn dashboard_group_requires_keys_and_restores_mixed_targets() {
         edit(&mut editor, json!({"kind":"undo"})).unwrap()["layers"],
         flat["layers"]
     );
+}
+
+#[test]
+fn light_bar_dashboard_is_editable_and_isolates_independent_readings() {
+    let mut editor = Editor::new().unwrap();
+    let old = editor.draft.doc.clone();
+    let view = edit(&mut editor, json!({"kind":"light-bar-dashboard"})).unwrap();
+    assert_eq!(view["name"], "Light bar dashboard");
+    assert_eq!(view["layers"].as_array().unwrap().len(), 4);
+    let doc = &editor.draft.doc;
+    assert_eq!(
+        SetupDocument::from_toml(&doc.to_toml().unwrap()).unwrap(),
+        *doc
+    );
+    let mut sample = |cpu, charging| {
+        editor
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    cpu: Some(cpu),
+                    memory: Some(5000),
+                    charging,
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap()
+    };
+    let low = sample(2500, None);
+    assert_eq!(low.rgb, vec![[0; 3]; 86]);
+    let colors = low.light_bar_leds.unwrap();
+    assert_eq!(colors[0], [45, 212, 191]);
+    assert_eq!(colors[1..4], [[0; 3]; 3]);
+    assert_eq!(colors[4], [56, 189, 248]);
+    assert_ne!(colors[5], [0; 3]);
+    assert_eq!(colors[6..], [[0; 3]; 4]);
+    let high = sample(8500, Some(10000)).light_bar_leds.unwrap();
+    assert_eq!(high[4..8], colors[4..8]);
+    assert_eq!(high[8], [52, 211, 106]);
+    assert_eq!(high[9], [255, 65, 80]);
+    let id = &view["layers"][0]["id"];
+    let target = |keys| json!({"kind":"layer","id":id,"change":{"kind":"set-target","target":{"kind":"selection","keys":keys}}});
+    for bad in [
+        "LightBar0",
+        "LightBar01",
+        "LightBar11",
+        "LightBar+1",
+        "LightBar 1",
+    ] {
+        assert!(edit(&mut editor, target(json!([bad]))).is_err());
+    }
+    assert!(edit(&mut editor, target(json!(["LightBar", "LightBar2"]))).is_err());
+    edit(
+        &mut editor,
+        target(json!(["LightBar10", "lightbar2", "LightBar1"])),
+    )
+    .unwrap();
+    let pixels = editor
+        .frame(
+            editor.draft.view().generation,
+            Values {
+                cpu: Some(6700),
+                ..Default::default()
+            },
+            255,
+        )
+        .unwrap()
+        .light_bar_leds
+        .unwrap();
+    assert_eq!(pixels[0], [45, 212, 191]);
+    assert_ne!(pixels[1], [0; 3]);
+    assert_eq!(pixels[9], [0; 3]);
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, old);
+}
+
+#[test]
+fn individual_solids_overlay_whole_bar_and_release_on_undo() {
+    let mut editor = Editor::new().unwrap();
+    edit(
+        &mut editor,
+        json!({"kind":"add-solid","keys":["LightBar"],"color":[10,20,30]}),
+    )
+    .unwrap();
+    let view = edit(
+        &mut editor,
+        json!({"kind":"add-solid","keys":["LightBar3","LightBar10"],"color":[90,80,70]}),
+    )
+    .unwrap();
+    assert_eq!(view["layers"][0]["solid"], json!([90, 80, 70]));
+    let mut expected = [[10, 20, 30]; 10];
+    expected[2] = [90, 80, 70];
+    expected[9] = [90, 80, 70];
+    assert_eq!(frame(&mut editor, 255)["light_bar_leds"], json!(expected));
+    edit(&mut editor,json!({"kind":"layer","id":view["layers"][0]["id"],"change":{"kind":"set-solid","color":[0,0,0]}})).unwrap();
+    assert_eq!(
+        frame(&mut editor, 255)["light_bar_leds"][9],
+        json!([0, 0, 0])
+    );
+    for _ in 0..3 {
+        edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    }
+    assert!(frame(&mut editor, 255)["light_bar_leds"].is_null());
+}
+
+#[test]
+fn whole_bar_meter_has_ten_steps_and_releases_only_when_inactive() {
+    let mut editor = Editor::new().unwrap();
+    edit(
+        &mut editor,
+        json!({"kind":"create-signal","name":"CPU","metric":"cpu.usage",
+        "min_bp":0,"max_bp":10000,"destination":{"kind":"meter","keys":["LightBar"]}}),
+    )
+    .unwrap();
+    for n in 0..=10 {
+        let frame = editor
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    cpu: Some(n * 1000),
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
+        let pixels = frame.light_bar_leds.unwrap();
+        assert_eq!(
+            pixels.iter().take_while(|c| **c != [0; 3]).count(),
+            usize::from(n)
+        );
+        assert!(pixels[usize::from(n)..].iter().all(|c| *c == [0; 3]));
+    }
+    assert!(frame(&mut editor, 255)["light_bar_leds"].is_null());
 }

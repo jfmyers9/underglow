@@ -543,6 +543,17 @@ pub(crate) fn token(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
 }
 
+fn distinct_targets(keys: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    keys.iter().all(|name| {
+        canonical_coord(name).is_some_and(|coord| {
+            coord
+                .expand()
+                .all(|pixel| seen.insert((pixel.row, pixel.column)))
+        })
+    })
+}
+
 fn validate_keys(keys: &[String]) -> Result<(), String> {
     if keys.len() > MAX_KEYS {
         return Err("at most 128 physical keys are supported".into());
@@ -745,8 +756,7 @@ impl SetupDocument {
                         && !matches!(&layer.target, Target::Selection { zones, keys, groups }
                         if groups.is_empty() && zones.is_empty() && !keys.is_empty()
                         && keys.len() <= MAX_KEYS
-                        && keys.iter().filter_map(|key| canonical_coord(key))
-                            .map(|c| (c.row, c.column)).collect::<BTreeSet<_>>().len() == keys.len())
+                        && distinct_targets(keys))
                     {
                         return Err(format!(
                             "{kind} requires distinct named 80HE keys for a selection"
@@ -803,7 +813,7 @@ impl SetupDocument {
                     let targets_light_bar = keys
                         .iter()
                         .chain(groups.iter().flat_map(|id| self.groups[id].iter()))
-                        .any(|key| canonical_coord(key) == Some(crate::layout::LIGHT_BAR));
+                        .any(|key| canonical_coord(key).is_some_and(|coord| coord.is_bar()));
                     if targets_light_bar
                         && std::iter::once(&layer.renderer)
                             .chain(layer.variants.iter().map(|variant| &variant.renderer))

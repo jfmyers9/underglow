@@ -76,11 +76,13 @@ impl WootingRgb {
         if !self.sdk.array_set_full(frame.as_bytes()) {
             return Err(WootingError::SdkCall("wooting_rgb_array_set_full"));
         }
-        if let Some(color) = frame.light_bar() {
+        if let Some(colors) = frame.light_bar_colors() {
             self.validate_light_bar()?;
             self.light_bar_active.set(true);
-            if !self.sdk.set_light_bar(color.red, color.green, color.blue) {
-                return Err(WootingError::SdkCall("wooting_rgb_direct_set_lightbar"));
+            if !self.sdk.set_light_bar(&colors) {
+                return Err(WootingError::SdkCall(
+                    "wooting_rgb_direct_set_lightbar_colors",
+                ));
             }
         } else if self.light_bar_active.get() {
             if !self.sdk.reset_light_bar() {

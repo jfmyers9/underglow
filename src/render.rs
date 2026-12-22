@@ -1,5 +1,5 @@
 use crate::device::DeviceInfo;
-use crate::layout::{KeyboardLayout, LIGHT_BAR, MatrixCoord};
+use crate::layout::{KeyboardLayout, LIGHT_BAR_LEN, MatrixCoord};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -34,8 +34,8 @@ pub struct Frame {
     bytes: [u8; FRAME_BYTES],
     /// Renderer coverage, independent of RGB. Existing frames remain opaque.
     alpha: [u8; MAX_ROWS * MAX_COLUMNS],
-    light_bar: Color,
-    light_bar_alpha: u8,
+    light_bar: [Color; LIGHT_BAR_LEN],
+    light_bar_alpha: [u8; LIGHT_BAR_LEN],
 }
 
 impl Frame {
@@ -43,8 +43,8 @@ impl Frame {
         Self {
             bytes: [0; FRAME_BYTES],
             alpha: [255; MAX_ROWS * MAX_COLUMNS],
-            light_bar: Color::BLACK,
-            light_bar_alpha: 0,
+            light_bar: [Color::BLACK; LIGHT_BAR_LEN],
+            light_bar_alpha: [0; LIGHT_BAR_LEN],
         }
     }
 
@@ -52,8 +52,8 @@ impl Frame {
         Self {
             bytes: [0; FRAME_BYTES],
             alpha: [0; MAX_ROWS * MAX_COLUMNS],
-            light_bar: Color::BLACK,
-            light_bar_alpha: 0,
+            light_bar: [Color::BLACK; LIGHT_BAR_LEN],
+            light_bar_alpha: [0; LIGHT_BAR_LEN],
         }
     }
 
@@ -65,8 +65,8 @@ impl Frame {
     }
 
     pub fn alpha_coord(&self, coord: MatrixCoord) -> u8 {
-        if coord == LIGHT_BAR {
-            return self.light_bar_alpha;
+        if let Some(i) = coord.light_bar_index() {
+            return self.light_bar_alpha[i];
         }
         self.alpha(usize::from(coord.row), usize::from(coord.column))
     }
@@ -78,8 +78,8 @@ impl Frame {
     }
 
     pub fn set_alpha_coord(&mut self, coord: MatrixCoord, alpha: u8) {
-        if coord == LIGHT_BAR {
-            self.light_bar_alpha = alpha;
+        if let Some(i) = coord.light_bar_index() {
+            self.light_bar_alpha[i] = alpha;
             return;
         }
         self.set_alpha(usize::from(coord.row), usize::from(coord.column), alpha);
@@ -97,8 +97,8 @@ impl Frame {
     }
 
     pub fn set_coord(&mut self, coord: MatrixCoord, color: Color) {
-        if coord == LIGHT_BAR {
-            self.light_bar = color;
+        if let Some(i) = coord.light_bar_index() {
+            self.light_bar[i] = color;
             return;
         }
         self.set(usize::from(coord.row), usize::from(coord.column), color);
@@ -118,14 +118,36 @@ impl Frame {
     }
 
     pub fn get_coord(&self, coord: MatrixCoord) -> Color {
-        if coord == LIGHT_BAR {
-            return self.light_bar;
+        if let Some(i) = coord.light_bar_index() {
+            return self.light_bar[i];
         }
         self.get(usize::from(coord.row), usize::from(coord.column))
     }
 
+    pub fn light_bar_colors(&self) -> Option<[[u8; 3]; LIGHT_BAR_LEN]> {
+        self.light_bar_alpha
+            .iter()
+            .any(|&alpha| alpha != 0)
+            .then(|| {
+                std::array::from_fn(|i| {
+                    let c = if self.light_bar_alpha[i] == 0 {
+                        Color::BLACK
+                    } else {
+                        self.light_bar[i]
+                    };
+                    [c.red, c.green, c.blue]
+                })
+            })
+    }
+
+    /// Legacy single-color previews only describe a uniform strip.
     pub fn light_bar(&self) -> Option<Color> {
-        (self.light_bar_alpha != 0).then_some(self.light_bar)
+        let colors = self.light_bar_colors()?;
+        let [r, g, b] = colors[0];
+        colors
+            .iter()
+            .all(|c| *c == colors[0])
+            .then_some(Color::new(r, g, b))
     }
 
     pub fn as_bytes(&self) -> &[u8] {

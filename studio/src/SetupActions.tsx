@@ -161,7 +161,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           return <section key={layer.id}>
             <strong>{layer.name}</strong>
             {layer.show_when && <p>{conditionSummary(draft,layer)}</p>}
-            <p>{!layer.visualization?"Read-only layer":visualizationNames[layer.visualization.kind]}
+            <p>{layer.solid?"Solid color":!layer.visualization?"Read-only layer":visualizationNames[layer.visualization.kind]}
               {signal && " · "+signal.name}{layer.target && " · "+coverage(layer.target)}</p>
             {layer.target?.kind==="selection" && layer.target.keys.length>3 &&
               <details><summary>See keys</summary><p>{layer.target.keys.join(", ")}</p></details>}
