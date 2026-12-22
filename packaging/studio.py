@@ -188,7 +188,8 @@ def main():
                 != release.run('git', '-C', ROOT, 'rev-parse', 'HEAD:external/wooting-rgb-sdk')):
             parser.error('initialize the pinned RGB SDK submodule before packaging')
         check_exports(args.rgb_sdk, 'wooting_rgb_', ['kbd_connected', 'close',
-                      'array_update_keyboard', 'array_auto_update', 'array_set_full', 'device_info', 'device_layout'])
+                      'array_update_keyboard', 'array_auto_update', 'array_set_full', 'device_info', 'device_layout',
+                      'direct_set_lightbar', 'direct_reset_lightbar'])
         check_exports(args.analog_sdk, 'wooting_analog_', ['version_semver', 'initialise', 'uninitialise',
                       'set_keycode_mode', 'get_connected_devices_info', 'read_full_buffer_device'])
     if args.output.exists() or args.output.is_symlink() or (system == 'Linux' and not args.output.name.endswith('.tar.gz')):

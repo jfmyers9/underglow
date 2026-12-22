@@ -349,6 +349,54 @@ fn studio_upgrades_paused_state_reopens_and_drives_the_fake_keyboard_until_pause
 }
 
 #[test]
+fn studio_light_bar_uses_direct_output_and_resets_when_disabled() {
+    use underglow::control::{self, Action};
+    use underglow::setup_edits::LayerEdit;
+
+    let mut h = Harness::new();
+    let profile = h.dir.join("bar.toml");
+    fs::write(
+        &profile,
+        r#"
+schema_version = 1
+brightness = 255
+[setup]
+schema_version = 1
+id = "bar-test"
+name = "Light bar"
+[[setup.layers]]
+id = "bar"
+name = "Bar"
+renderer = { kind = "solid", color = [20, 80, 150] }
+target = { kind = "selection", keys = ["LightBar"] }
+"#,
+    )
+    .unwrap();
+    h.start(profile.to_str().unwrap());
+    h.cli(&["control", "resume"]);
+    h.wait_frame(1, |_| true);
+    assert!(h.log().lines().any(|line| line == "bar 145096"));
+
+    let result = control::request(
+        &h.dir.join("runtime"),
+        Action::SetupEdit {
+            expected_revision: 0,
+            edits: vec![LayerEdit::Enable {
+                id: "bar".into(),
+                enabled: false,
+            }],
+        },
+    )
+    .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    h.wait_frame(h.frames().len() + 2, |_| true);
+    h.stop();
+    let log = h.log();
+    assert_eq!(log.matches("bar reset").count(), 1);
+    assert_eq!(log.matches("open").count(), 1);
+}
+
+#[test]
 fn studio_live_dashboard_matches_the_fake_keyboard_without_a_studio_client() {
     let mut h = Harness::new();
     let doc: underglow::setup::SetupDocument =

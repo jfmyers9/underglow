@@ -8,8 +8,9 @@ Analog SDK for key-travel effects such as Ripples.
 ## Build the RGB SDK
 
 Underglow loads the RGB SDK at runtime. The pinned [RGB SDK fork](https://github.com/jfmyers9/wooting-rgb-sdk)
-adds the `wooting_rgb_set_lightbar` and `wooting_rgb_reset_lightbar` functions
-used by Studio. The upstream RGB SDK continues to support key-only setups.
+provides `wooting_rgb_direct_set_lightbar` and `wooting_rgb_direct_reset_lightbar`.
+Studio uses these to control all ten LEDs as one target. The upstream RGB SDK
+continues to support key-only setups.
 
 If you already initialized the submodule before the switch to the fork, run
 `git submodule sync -- external/wooting-rgb-sdk` before updating it. Rebuild
