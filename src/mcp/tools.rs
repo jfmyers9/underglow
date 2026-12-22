@@ -9,16 +9,19 @@ use underglow::setup::{Layer, Renderer, SetupDocument, Target};
 use underglow::setup_edits::{self, LayerEdit, LayerPatch};
 use underglow::setup_library::{self, LibraryMutation, SetupSummary};
 
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 7] = [
     "list_setups",
     "get_setup",
     "get_capabilities",
     "propose_edit",
     "preview_setup",
     "save_setup_copy",
+    "delete_setup",
 ];
 const MAX_PROPOSALS: usize = 16;
 const MAX_EDITS: usize = 32;
+const INCOMPATIBLE_LIBRARY: &str =
+    "The engine returned an incompatible setup library. Start a matching Underglow build.";
 
 pub fn list() -> Vec<Value> {
     let id = json!({"type": "string", "minLength": 1, "maxLength": 128});
@@ -27,27 +30,24 @@ pub fn list() -> Vec<Value> {
     vec![
         tool(
             NAMES[0],
-            "List saved lighting setups and the current setup ID.",
+            "List saved lighting setups, layer counts, and the current setup ID. Pass an ID to get_setup to list that setup's layers.",
             json!({}),
             &[],
-            true,
-            false,
+            ToolEffect::ReadOnly,
         ),
         tool(
             NAMES[1],
-            "Inspect a saved setup by ID and get its editable system meters, signal IDs, and revision token.",
+            "Inspect a saved setup by ID. Lists all layers in saved order, including disabled and read-only layers. Also returns editable system meters, system signals, and a revision token when supported.",
             json!({"setup_id": id}),
             &["setup_id"],
-            true,
-            false,
+            ToolEffect::ReadOnly,
         ),
         tool(
             NAMES[2],
             "List the 80HE ANSI named keys and supported edit and simulation operations.",
             json!({}),
             &[],
-            true,
-            false,
+            ToolEffect::ReadOnly,
         ),
         tool(
             NAMES[3],
@@ -67,8 +67,7 @@ pub fn list() -> Vec<Value> {
                 }
             }),
             &["setup_id", "revision_token", "edits"],
-            true,
-            false,
+            ToolEffect::ReadOnly,
         ),
         tool(
             NAMES[4],
@@ -76,16 +75,21 @@ pub fn list() -> Vec<Value> {
             json!({"proposal_id": id, "signal_id": id,
                    "value_bp": {"type": "integer", "minimum": 0, "maximum": 10000}}),
             &["proposal_id", "signal_id", "value_bp"],
-            true,
-            false,
+            ToolEffect::ReadOnly,
         ),
         tool(
             NAMES[5],
             "Save the reviewed proposal as one new setup in the library. Call only on an explicit save request. The current setup and lighting stay as they are.",
             json!({"proposal_id": id, "name": id}),
             &["proposal_id", "name"],
-            false,
-            true,
+            ToolEffect::IdempotentWrite,
+        ),
+        tool(
+            NAMES[6],
+            "Delete one inactive saved lighting setup by exact ID. Call only when the user explicitly asks to delete that setup. The active setup is protected.",
+            json!({"setup_id": id}),
+            &["setup_id"],
+            ToolEffect::Delete,
         ),
     ]
 }
@@ -94,20 +98,27 @@ fn schema(properties: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
 }
 
+enum ToolEffect {
+    ReadOnly,
+    IdempotentWrite,
+    Delete,
+}
+
 fn tool(
     name: &str,
     description: &str,
     properties: Value,
     required: &[&str],
-    read_only: bool,
-    idempotent: bool,
+    effect: ToolEffect,
 ) -> Value {
     json!({
         "name": name,
         "description": description,
         "inputSchema": schema(properties, required),
-        "annotations": {"readOnlyHint": read_only, "destructiveHint": false,
-                        "idempotentHint": idempotent, "openWorldHint": false}
+        "annotations": {"readOnlyHint": matches!(effect, ToolEffect::ReadOnly),
+                        "destructiveHint": matches!(effect, ToolEffect::Delete),
+                        "idempotentHint": matches!(effect, ToolEffect::IdempotentWrite),
+                        "openWorldHint": false}
     })
 }
 
@@ -117,7 +128,7 @@ struct Empty {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inspect {
+struct SetupId {
     setup_id: String,
 }
 
@@ -146,11 +157,34 @@ struct Save {
 }
 
 #[derive(Deserialize)]
-struct Library {
+struct Library<D> {
     revision: u64,
     current_id: Option<String>,
     setups: Vec<SetupSummary>,
-    document: Option<SetupDocument>,
+    document: Option<D>,
+}
+
+// The inventory reads just the stable fields of the engine's document. Full
+// decoding is still required to propose or save edits without dropping data.
+#[derive(Deserialize)]
+struct SetupInventory {
+    id: String,
+    name: String,
+    layers: Vec<LayerInventory>,
+}
+
+#[derive(Deserialize)]
+struct LayerInventory {
+    id: String,
+    name: String,
+    enabled: bool,
+    renderer: RendererInventory,
+    target: Value,
+}
+
+#[derive(Deserialize)]
+struct RendererInventory {
+    kind: String,
 }
 
 struct Proposal {
@@ -209,7 +243,7 @@ impl Session {
         let value = match name {
             "list_setups" => {
                 arguments_as::<Empty>(arguments)?;
-                let library = self.library(None)?;
+                let library = self.library::<SetupDocument>(None)?;
                 json!({"current_setup_id": library.current_id, "setups": library.setups,
                        "supported_edits": "Use get_setup to discover editable system gradient meters."})
             }
@@ -229,6 +263,7 @@ impl Session {
                 return super::preview::result(&proposal.document, args);
             }
             "save_setup_copy" => self.save(arguments_as(arguments)?)?,
+            "delete_setup" => self.delete(arguments_as(arguments)?)?,
             _ => unreachable!("tool name validated by dispatcher"),
         };
         Ok(result(value))
@@ -256,29 +291,43 @@ impl Session {
         Ok(reply)
     }
 
-    fn library(&self, id: Option<String>) -> Result<Library, String> {
+    fn library<D: DeserializeOwned>(&self, id: Option<String>) -> Result<Library<D>, String> {
         let action = match id {
             Some(id) => Action::LibraryGet { id },
             None => Action::LibraryList,
         };
         let mut reply = self.request(action)?;
-        serde_json::from_value(reply["library"].take())
-            .map_err(|_| "The engine returned an incompatible setup library. Start a matching Underglow build.".into())
+        serde_json::from_value(reply["library"].take()).map_err(|_| INCOMPATIBLE_LIBRARY.into())
     }
 
-    fn inspect(&self, args: Inspect) -> Result<Value, String> {
-        let library = self.library(Some(args.setup_id))?;
+    fn inspect(&self, args: SetupId) -> Result<Value, String> {
+        let library = self.library::<Value>(Some(args.setup_id))?;
         let document = library
             .document
             .ok_or("The engine did not return the requested setup.")?;
+        let inventory = SetupInventory::deserialize(&document).map_err(|_| INCOMPATIBLE_LIBRARY)?;
+        let layers = inventory
+            .layers
+            .into_iter()
+            .map(|layer| {
+                json!({"layer_id": layer.id, "name": layer.name, "kind": layer.renderer.kind,
+                   "enabled": layer.enabled, "target": layer.target})
+            })
+            .collect::<Vec<_>>();
+        let mut result = json!({"setup_id": inventory.id, "name": inventory.name,
+                               "layers": layers, "meters": [], "system_signals": []});
+        let Ok(document) = serde_json::from_value::<SetupDocument>(document) else {
+            result["edit_unavailable_reason"] = json!(INCOMPATIBLE_LIBRARY);
+            return Ok(result);
+        };
         let meters = document
             .layers
             .iter()
             .filter_map(|layer| editable(&document, layer))
             .collect::<Vec<_>>();
-        let mut result = json!({"setup_id": document.id, "name": document.name,
-            "revision_token": revision_token(library.revision, &document),
-            "meters": meters, "system_signals": document.signals});
+        result["revision_token"] = json!(revision_token(library.revision, &document));
+        result["meters"] = json!(meters);
+        result["system_signals"] = json!(document.signals);
         let scales: Vec<_> = document
             .layers
             .iter()
@@ -338,7 +387,7 @@ impl Session {
         if !(1..=MAX_EDITS).contains(&args.edits.len()) {
             return Err(format!("Supply 1 to {MAX_EDITS} meter edits."));
         }
-        let library = self.library(Some(args.setup_id))?;
+        let library = self.library::<SetupDocument>(Some(args.setup_id))?;
         let base = library
             .document
             .ok_or("The engine did not return the requested setup.")?;
@@ -412,10 +461,10 @@ impl Session {
         document.revision = 0;
         document.validate()?;
 
-        let library = self.library(None)?;
+        let library = self.library::<SetupDocument>(None)?;
         if library.setups.iter().any(|entry| entry.id == document.id) {
             let existing = self
-                .library(Some(document.id.clone()))?
+                .library::<SetupDocument>(Some(document.id.clone()))?
                 .document
                 .ok_or("The engine did not return the saved copy.")?;
             if setup_library::same_content(&existing, &document) {
@@ -443,6 +492,25 @@ impl Session {
             }
         })?;
         Ok(json!({"setup_id": document.id, "name": document.name, "already_saved": false}))
+    }
+
+    fn delete(&self, args: SetupId) -> Result<Value, String> {
+        let setup_id = args.setup_id;
+        let library = self.library::<SetupDocument>(None)?;
+        if library.current_id.as_deref() == Some(setup_id.as_str()) {
+            return Err(format!("Cannot delete the active setup {setup_id:?}."));
+        }
+        if !library.setups.iter().any(|entry| entry.id == setup_id) {
+            return Err(format!("Unknown saved setup {setup_id:?}."));
+        }
+
+        self.request(Action::LibraryUpdate {
+            expected_revision: library.revision,
+            mutation: LibraryMutation::Delete {
+                id: setup_id.clone(),
+            },
+        })?;
+        Ok(json!({"setup_id": setup_id, "deleted": true}))
     }
 }
 

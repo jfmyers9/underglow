@@ -50,17 +50,30 @@ another process. Underglow's existing controls handle selection and activation.
 
 | Tool | Behavior |
 | --- | --- |
-| `list_setups` | Lists saved setup IDs, names, and the current selection. |
-| `get_setup` | Reads editable fields, stable layer IDs, and the setup revision. |
+| `list_setups` | Lists saved setup IDs, names, layer counts, and `current_setup_id`. |
+| `get_setup` | Lists all layers in saved order and returns the editable system meters and setup revision when supported. |
 | `get_capabilities` | Lists the supported layout, named keys, and options for editing and simulation. |
 | `propose_edit` | Validates a batch of edits against the inspected revision and returns a proposal ID and change summary. |
 | `preview_setup` | Renders the proposal at a simulated value and returns a PNG and a list of lit keys. |
 | `save_setup_copy` | Saves the reviewed proposal as a new library entry after the user asks to save. |
+| `delete_setup` | Deletes one inactive saved setup by ID after an explicit request. |
+
+To inspect the active setup, pass `current_setup_id` from `list_setups` as
+`setup_id` to `get_setup`. The `layers` array includes each layer's ID, name,
+renderer kind, enabled state, and target, including disabled and read-only
+layers. The `meters` array describes the system gradient meters eligible for
+editing. If the CLI can read the inventory but cannot decode the full setup
+for edits, `get_setup` reports `edit_unavailable_reason` and omits the revision
+token. Use an Underglow CLI build that supports the setup format to edit it.
 
 If a proposal becomes stale, reopen the setup and preview it again. Retrying a
 save for the same proposal and destination returns the existing result or an
-already-saved error. The tools preserve the original setup, current selection
-and lighting state.
+already-saved error. Saving a copy preserves the original setup, current
+selection, and lighting state.
+
+`delete_setup` takes an exact `setup_id` from `list_setups`. It rejects the
+active setup and unknown IDs. The engine checks the library revision and
+current selection again before committing a deletion.
 
 ### Verify the workflow with Studio closed
 
