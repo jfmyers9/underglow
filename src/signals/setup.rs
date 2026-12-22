@@ -217,6 +217,102 @@ mod tests {
     }
 
     #[test]
+    fn signal_condition_live_battery_uses_one_worker_and_no_keyboard() {
+        use underglow::meter::Health;
+        use underglow::signal_condition::{
+            Comparison, Condition, ConditionGroup, MatchMode, Verdict,
+        };
+
+        use underglow::setup::{Metric, SignalDefinition};
+
+        let mut doc: SetupDocument =
+            serde_json::from_str(include_str!("../../examples/battery-pulse.json")).unwrap();
+        doc.signals.push(SignalDefinition {
+            id: "charging".into(),
+            name: "Charging".into(),
+            metric: Metric::BatteryCharging,
+            ..doc.signals[0].clone()
+        });
+        let mut other = doc.layers[0].clone();
+        other.id = "not-charging".into();
+        doc.layers.push(other);
+        let rules = [
+            ("battery-arrows", Comparison::IsOn),
+            ("not-charging", Comparison::IsOff),
+        ]
+        .map(|(id, comparison)| {
+            (
+                id.to_owned(),
+                ConditionGroup {
+                    mode: MatchMode::All,
+                    conditions: vec![Condition {
+                        signal_id: "charging".into(),
+                        comparison,
+                    }],
+                },
+            )
+        })
+        .into();
+        let runtime = CompiledSetup::compile_with_conditions(&doc, &[], &rules).unwrap();
+        assert!(!runtime.requirements().analog_input);
+        let sources = SharedSources::default();
+        let mut program = SetupProgram::from_runtime(runtime, sources.clone(), 30);
+        program.initialize().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let level = loop {
+            program.tick(&AtomicBool::new(false)).unwrap();
+            let level = program
+                .runtime
+                .signal_reading("battery-arrows")
+                .unwrap()
+                .sample;
+            if level.health() != Health::Warming {
+                break level;
+            }
+            assert!(Instant::now() < deadline, "battery worker did not publish");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let [on, off] = ["battery-arrows", "not-charging"]
+            .map(|id| program.runtime.signal_condition(id).unwrap().result);
+        println!(
+            "Live battery {:?}, charging on {on:?}, off {off:?}",
+            level.value_milli()
+        );
+        assert!(matches!(
+            (on, off),
+            (Verdict::Pass, Verdict::Fail)
+                | (Verdict::Fail, Verdict::Pass)
+                | (Verdict::Unknown, Verdict::Unknown)
+        ));
+
+        let info = DeviceInfo::synthetic_80he();
+        let layout = KeyboardLayout::for_device(&info);
+        let ctx = RenderContext {
+            info: &info,
+            layout: &layout,
+            brightness: 255,
+            palette: PaletteName::Heat,
+            tick: 0,
+            animation_seconds: 0.,
+        };
+        program.prepare_render(&ctx);
+        let visible = level.health() == Health::Ready && on != Verdict::Unknown;
+        assert_eq!(program.render(&ctx).get(4, 15) != Color::BLACK, visible);
+        let layers = program.runtime.visualizations();
+        assert_eq!(
+            layers["battery-arrows"].active,
+            visible && on == Verdict::Pass
+        );
+        assert_eq!(
+            layers["not-charging"].active,
+            visible && off == Verdict::Pass
+        );
+        assert!(sources.battery.started());
+        assert!(!sources.cpu.started() && !sources.memory.started());
+        program.shutdown(false).unwrap();
+    }
+
+    #[test]
     fn explicit_prepare_matches_scenario_transition_without_sdk_and_shutdown_clears_history() {
         use underglow::scenarios::Scenario;
         let doc: SetupDocument = serde_json::from_value(serde_json::json!({"schema_version":1,"id":"fade","name":"Fade","layers":[

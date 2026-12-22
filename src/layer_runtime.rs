@@ -17,8 +17,10 @@ use crate::reactive::ReactiveSimulation;
 use crate::render::{Color, Frame, PaletteName, RenderContext};
 use crate::ripple::{KeyGeometry, RippleSimulation};
 use crate::setup::{Activation, Layer, Renderer, SetupDocument, Target};
+use crate::signal_condition::{CompiledGroup, ConditionGroup, Evaluation, Verdict};
 use crate::signal_pulse::Breath;
 use crate::transitions::{FrameTransition, TransitionInspection};
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,6 +41,7 @@ struct CompiledLayer {
     transition: FrameTransition,
     definition: Layer,
     signal: Option<SignalSlot>,
+    show_when: Option<CompiledGroup>,
     // Simulation never latches an alert into the live reading.
     live_band: Option<usize>,
     preview_band: Option<usize>,
@@ -132,6 +135,7 @@ pub struct LayerInspection<'a> {
     pub covers: bool,
     pub target_mask: KeyMask,
     pub conditions: Vec<AppearanceCondition<'a>>,
+    pub show_when: Option<Evaluation>,
 }
 
 impl CompiledSetup {
@@ -201,6 +205,7 @@ impl CompiledSetup {
                     covers: false,
                     target_mask: layer.target_mask(ctx),
                     conditions,
+                    show_when: layer.evaluation(),
                 }
             })
             .collect()
@@ -217,7 +222,41 @@ impl CompiledSetup {
         document: &SetupDocument,
         fields: &[FieldSignal],
     ) -> Result<Self, String> {
+        Self::compile_with_conditions(document, fields, &BTreeMap::new())
+    }
+
+    /// In-memory rules keyed by layer ID. No persisted schema or source
+    /// permissions are implied. Field inputs come only from supplied caches.
+    pub fn compile_with_conditions(
+        document: &SetupDocument,
+        fields: &[FieldSignal],
+        rules: &BTreeMap<String, ConditionGroup>,
+    ) -> Result<Self, String> {
         document.validate_with_fields(fields)?;
+        for (id, group) in rules {
+            let layer = document
+                .layers
+                .iter()
+                .find(|l| l.id == *id)
+                .ok_or_else(|| format!("condition references unknown layer {id:?}"))?;
+            if layer.renderer.signal_id().is_none() {
+                return Err(format!(
+                    "layer {id:?} requires a signal renderer for conditions"
+                ));
+            }
+            group
+                .validate(document, fields)
+                .map_err(|e| format!("layer {id:?}: {e}"))?;
+        }
+        // Bindings are shared. A disabled consumer can precede an enabled
+        // layer, and a closed gate must keep sampling to reopen.
+        let mut required = BTreeSet::new();
+        for layer in document.layers.iter().filter(|l| l.enabled) {
+            required.extend(layer.renderer.signal_id());
+            if let Some(group) = rules.get(&layer.id) {
+                required.extend(group.conditions.iter().map(|c| c.signal_id.as_str()));
+            }
+        }
         let mut readings = Readings::default();
         let mut requirements = Requirements::default();
         let mut analog_count = 0;
@@ -229,10 +268,17 @@ impl CompiledSetup {
             .insert("condition".into(), Scene::default());
         let mut layers = Vec::new();
         for definition in &document.layers {
-            let signal = definition
-                .renderer
-                .signal_id()
-                .map(|id| readings.bind(id, &mut requirements.metrics, document, fields));
+            let mut bind = |id: &str| {
+                readings.bind(
+                    id,
+                    &mut requirements.metrics,
+                    document,
+                    fields,
+                    required.contains(id),
+                )
+            };
+            let signal = definition.renderer.signal_id().map(&mut bind);
+            let show_when = rules.get(&definition.id).map(|group| group.bind(bind));
             let simulation = Simulation::for_renderer(&definition.renderer);
             let variant_simulations = definition
                 .variants
@@ -289,6 +335,7 @@ impl CompiledSetup {
                 transition: FrameTransition::default(),
                 definition: definition.clone(),
                 signal,
+                show_when,
                 live_band: None,
                 preview_band: None,
                 band: None,
@@ -330,7 +377,7 @@ impl CompiledSetup {
         read: impl FnMut(FieldProvider, &str) -> Option<FieldBatch>,
     ) {
         self.readings.capture(metrics, read);
-        self.update_bands();
+        self.update_signal_state();
     }
 
     pub fn set_preview_samples(&mut self, mut lookup: impl FnMut(&str) -> Option<MetricSample>) {
@@ -340,11 +387,20 @@ impl CompiledSetup {
     /// Replace private preview inputs by signal ID before normalization.
     pub fn set_preview_readings(&mut self, lookup: impl FnMut(&str) -> Option<ReadingSample>) {
         self.readings.set_preview(lookup);
-        self.update_bands();
+        self.update_signal_state();
     }
 
-    fn update_bands(&mut self) {
+    fn update_signal_state(&mut self) {
         for layer in &mut self.layers {
+            if layer.definition.enabled
+                && let Some(group) = &mut layer.show_when
+            {
+                group.update(&self.readings);
+                if group.evaluation.result != Verdict::Pass || !layer.has_sample(&self.readings) {
+                    layer.breath = None;
+                }
+            }
+            // Track threshold history independently of conditional visibility.
             let Renderer::ThresholdIndicator { threshold, .. } = &layer.definition.renderer else {
                 continue;
             };
@@ -437,6 +493,14 @@ impl CompiledSetup {
                 ))
             })
             .collect()
+    }
+
+    /// Cached evidence independent of renderer health and external activation.
+    pub fn signal_condition(&self, layer_id: &str) -> Option<Evaluation> {
+        self.layers
+            .iter()
+            .find(|l| l.definition.id == layer_id)?
+            .evaluation()
     }
 
     pub fn signal_reading(&self, layer_id: &str) -> Option<SignalReading<'_>> {
@@ -537,7 +601,7 @@ impl CompiledSetup {
             self.requirements.metrics,
             candidate.requirements.metrics,
         );
-        candidate.update_bands();
+        candidate.update_signal_state();
         *self = candidate;
     }
 
@@ -570,7 +634,7 @@ impl CompiledSetup {
             return;
         }
         self.readings.advance(now - self.conditions.observed_at());
-        self.update_bands();
+        self.update_signal_state();
         self.conditions.observe(snapshot, events, now);
         for layer in &mut self.layers {
             layer.variant_conditions.observe(snapshot, events, now);
@@ -884,6 +948,13 @@ impl CompiledSetup {
 }
 
 impl CompiledLayer {
+    fn evaluation(&self) -> Option<Evaluation> {
+        self.show_when
+            .as_ref()
+            .filter(|_| self.definition.enabled)
+            .map(|g| g.evaluation)
+    }
+
     fn has_sample(&self, readings: &Readings) -> bool {
         if let Renderer::ThresholdIndicator { threshold, .. } = &self.definition.renderer
             && threshold.color(self.band).is_none()
@@ -965,7 +1036,12 @@ impl CompiledLayer {
         conditions: &AutomationRuntime,
     ) -> Option<(SelectedAppearance<'a>, &'a Simulation)> {
         let layer = &self.definition;
-        if !layer.enabled {
+        if !layer.enabled
+            || self
+                .show_when
+                .as_ref()
+                .is_some_and(|g| g.evaluation.result != Verdict::Pass)
+        {
             return None;
         }
         let selected = layer

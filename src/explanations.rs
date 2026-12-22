@@ -7,6 +7,7 @@ use crate::layer_runtime::{AppearanceCondition, CompiledSetup};
 use crate::layout::MatrixCoord;
 use crate::render::{Color, Frame, RenderContext};
 use crate::setup::{Activation, Renderer};
+use crate::signal_condition::{Evaluation, Verdict};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -225,7 +226,13 @@ pub fn analyze_coverage(
                 .map(|condition| {
                     let is_selected =
                         selected.is_some_and(|s| s.variant_id == condition.variant_id);
-                    explain_condition(condition, is_selected, context.snapshot, context.now)
+                    explain_condition(
+                        condition,
+                        is_selected,
+                        inspection.show_when,
+                        context.snapshot,
+                        context.now,
+                    )
                 })
                 .collect();
             let deadline = selected.and_then(|appearance| {
@@ -272,6 +279,11 @@ pub fn analyze_coverage(
                     CoverageStatus::Disabled
                 } else if definition.opacity == 0 {
                     CoverageStatus::Transparent
+                } else if inspection
+                    .show_when
+                    .is_some_and(|g| g.result == Verdict::Fail)
+                {
+                    CoverageStatus::Inactive
                 } else if selected.is_none() && conditions.iter().any(|c| c.enabled && c.active) {
                     CoverageStatus::InputUnavailable
                 } else if selected.is_none() {
@@ -329,7 +341,7 @@ pub fn analyze_coverage(
             }
         }
     }
-    for layer in &mut layers {
+    for (layer, inspection) in layers.iter_mut().zip(&inspections) {
         if layer.status == CoverageStatus::Noncovering && !layer.targeted.is_empty() {
             layer.status = CoverageStatus::Transparent;
         }
@@ -355,9 +367,9 @@ pub fn analyze_coverage(
                 .map(|c| format!("{}: {}", c.name, c.reason))
                 .collect::<Vec<_>>()
                 .join("; "),
-            CoverageStatus::InputUnavailable => {
-                "Eligible appearance, but preview input unavailable".into()
-            }
+            CoverageStatus::InputUnavailable => signal_blocker(inspection.show_when)
+                .unwrap_or("Eligible appearance, but preview input unavailable")
+                .into(),
             CoverageStatus::Noncovering => "No LED positions in this layout are targeted".into(),
             CoverageStatus::Visible => {
                 "All contributing positions visible (RGB may depend on lower layers)".into()
@@ -452,6 +464,8 @@ fn explain_key_from_layers(
                 "Disabled layer".into()
             } else if !inspection.covers {
                 "Does not target this key".into()
+            } else if let Some(reason) = signal_blocker(inspection.show_when) {
+                reason.into()
             } else if !active {
                 "Inactive: no eligible appearance, or input unavailable".into()
             } else if definition.opacity == 0 {
@@ -496,7 +510,13 @@ fn explain_key_from_layers(
                     .map(|condition| {
                         let is_selected =
                             selected.is_some_and(|s| s.variant_id == condition.variant_id);
-                        explain_condition(condition, is_selected, context.snapshot, context.now)
+                        explain_condition(
+                            condition,
+                            is_selected,
+                            inspection.show_when,
+                            context.snapshot,
+                            context.now,
+                        )
                     })
                     .collect(),
                 reason,
@@ -524,9 +544,18 @@ fn state_report(state: &StateSnapshot, now: Duration) -> SourceState {
     }
 }
 
+fn signal_blocker(group: Option<Evaluation>) -> Option<&'static str> {
+    match group?.result {
+        Verdict::Pass => None,
+        Verdict::Fail => Some("Signal condition is false"),
+        Verdict::Unknown => Some("Waiting for a signal condition reading"),
+    }
+}
+
 fn explain_condition(
     condition: AppearanceCondition<'_>,
     selected: bool,
+    show_when: Option<Evaluation>,
     snapshot: &Snapshot,
     now: Duration,
 ) -> ConditionExplanation {
@@ -567,6 +596,8 @@ fn explain_condition(
         "Disabled appearance".into()
     } else if selected {
         "Selected by cached evaluator".into()
+    } else if let Some(reason) = signal_blocker(show_when) {
+        reason.into()
     } else if condition.active {
         "Eligible but not selected: transient variants outrank persistent; later variants win ties; base is fallback".into()
     } else {

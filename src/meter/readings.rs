@@ -168,12 +168,11 @@ impl Readings {
         metrics: &mut MetricSet,
         document: &SetupDocument,
         fields: &[FieldSignal],
+        enabled: bool,
     ) -> SignalSlot {
         if let Some(i) = self.bindings.iter().position(|b| b.id == id) {
             return SignalSlot(i);
         }
-        // A disabled layer may appear before another consumer of this signal.
-        let enabled = document.requires_signal(id);
         let (key, name, unit, min, max) =
             if let Some(s) = document.signals.iter().find(|s| s.id == id) {
                 (

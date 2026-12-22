@@ -1,0 +1,20 @@
+[
+  {"level_bp": 0,     "charging_bp": 0,     "active": "battery-critical"},
+  {"level_bp": 1499,  "charging_bp": 0,     "active": "battery-critical"},
+  {"level_bp": 1500,  "charging_bp": 0,     "active": "battery-low"},
+  {"level_bp": 1501,  "charging_bp": 0,     "active": "battery-low"},
+  {"level_bp": 2999,  "charging_bp": 0,     "active": "battery-low"},
+  {"level_bp": 3000,  "charging_bp": 0,     "active": null},
+  {"level_bp": 3001,  "charging_bp": 0,     "active": null},
+  {"level_bp": 10000, "charging_bp": 0,     "active": null},
+  {"level_bp": 0,     "charging_bp": 10000, "active": "battery-charging", "period_ms": 1500},
+  {"level_bp": 1000,  "charging_bp": 10000, "active": "battery-charging", "period_ms": 1950},
+  {"level_bp": 1500,  "charging_bp": 10000, "active": "battery-charging", "period_ms": 2175},
+  {"level_bp": 3000,  "charging_bp": 10000, "active": "battery-charging", "period_ms": 2850},
+  {"level_bp": 5000,  "charging_bp": 10000, "active": "battery-charging", "period_ms": 3750},
+  {"level_bp": 10000, "charging_bp": 10000, "active": "battery-charging", "period_ms": 6000},
+  {"level_bp": 1000,  "charging_bp": null,  "active": null},
+  {"level_bp": null,  "charging_bp": 0,     "active": null},
+  {"level_bp": null,  "charging_bp": 10000, "active": null},
+  {"level_bp": null,  "charging_bp": null,  "active": null}
+]
