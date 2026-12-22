@@ -1,30 +1,27 @@
-//! Interactive toys sharing the signal runtime and hardware-free previews.
+//! Pressure-driven Ripples used by the engine and hardware-free previews.
 use crate::layout::KeyboardLayout;
 #[cfg(test)]
 use crate::layout::MatrixCoord;
 use crate::preview::{self, PreviewFormat};
 use crate::render::{Color, Frame, PaletteName};
-use crate::runner::{SignalRunOptions, run_session};
+use crate::runner::SignalRunOptions;
 use crate::sdk::analog::{AnalogKeyPressure, AnalogSdk};
 use crate::sdk::rgb::{DeviceInfo, DeviceType, Layout};
 use crate::signals::{ProgramResult, SignalProgram};
 use clap::{Args, Subcommand};
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 #[derive(Debug, Subcommand)]
 pub enum ToyCommand {
-    /// Key travel launches expanding rings of color (80HE ANSI).
+    /// Preview expanding rings on the 80HE ANSI using synthetic key travel.
     Ripples(RippleOptions),
 }
 
 #[derive(Debug, Args)]
 pub struct RippleOptions {
-    /// Official Analog SDK distributable library (0.9.1 or newer 0.9.x).
-    #[arg(long)]
-    analog_sdk_path: Option<PathBuf>,
     #[arg(long, value_enum, default_value_t = PaletteName::Ocean)]
     palette: PaletteName,
     /// Maximum RGB channel value (0–255); independent of Wootility brightness.
@@ -32,51 +29,25 @@ pub struct RippleOptions {
     brightness: u8,
     #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=120))]
     fps: u32,
-    /// Stop after this many seconds; otherwise run until Ctrl-C.
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=86400))]
-    seconds: Option<u64>,
     /// Render synthetic key presses without loading either SDK or touching hardware.
-    #[arg(long)]
-    pub(crate) preview: bool,
-    #[arg(long, requires = "preview", default_value_t = 12, value_parser = clap::value_parser!(u32).range(1..=600))]
+    #[arg(long = "preview", required = true)]
+    _preview: bool,
+    #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(1..=600))]
     ticks: u32,
-    #[arg(long, requires = "preview", value_enum, default_value_t = PreviewFormat::Ansi)]
+    #[arg(long, value_enum, default_value_t = PreviewFormat::Ansi)]
     format: PreviewFormat,
 }
 
-pub fn run(
-    command: ToyCommand,
-    rgb_path: Option<&Path>,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    match command {
-        ToyCommand::Ripples(options) => run_ripples(&options, rgb_path, interrupted),
-    }
-}
-
-fn run_ripples(
-    options: &RippleOptions,
-    rgb_path: Option<&Path>,
-    interrupted: &AtomicBool,
-) -> ProgramResult {
-    let mut signal = RippleSignal::new(RippleConfig {
-        analog_sdk_path: options.analog_sdk_path.clone(),
-        ..RippleConfig::default()
-    });
+pub fn preview(command: ToyCommand) {
+    let ToyCommand::Ripples(options) = command;
+    let mut signal = RippleSignal::new(RippleConfig::default());
     let run = SignalRunOptions {
         palette: options.palette,
         brightness: options.brightness,
         fps: options.fps,
-        speed: underglow::animation::DEFAULT_SPEED,
-        seconds: options.seconds,
-        continuous: options.seconds.is_none(),
+        ..SignalRunOptions::default()
     };
-    if options.preview {
-        preview::print_signal_preview(&mut signal, &run, options.ticks, options.format);
-        Ok(())
-    } else {
-        run_session(rgb_path, &run, &mut signal, true, interrupted)
-    }
+    preview::print_signal_preview(&mut signal, &run, options.ticks, options.format);
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -305,7 +276,9 @@ mod tests {
     fn brighter_default_preserves_explicit_brightness() {
         for (extra, expected) in [(vec![], 255), (vec!["--brightness", "96"], 96)] {
             let cli = crate::Cli::try_parse_from(
-                ["underglow", "toy", "ripples"].into_iter().chain(extra),
+                ["underglow", "toy", "ripples", "--preview"]
+                    .into_iter()
+                    .chain(extra),
             )
             .unwrap();
             let crate::Command::Toy {

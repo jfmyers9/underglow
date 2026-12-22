@@ -1,3 +1,4 @@
+use clap::{Parser, error::ErrorKind};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -9,7 +10,7 @@ use underglow::setup::{Layer, Renderer, SetupDocument, Target};
 use underglow::setup_edits::{self, LayerEdit, LayerPatch};
 use underglow::setup_library::{self, LibraryMutation, SetupSummary};
 
-pub const NAMES: [&str; 7] = [
+pub const NAMES: [&str; 9] = [
     "list_setups",
     "get_setup",
     "get_capabilities",
@@ -17,6 +18,8 @@ pub const NAMES: [&str; 7] = [
     "preview_setup",
     "save_setup_copy",
     "delete_setup",
+    "inspect_engine",
+    "change_engine",
 ];
 const MAX_PROPOSALS: usize = 16;
 const MAX_EDITS: usize = 32;
@@ -91,7 +94,28 @@ pub fn list() -> Vec<Value> {
             &["setup_id"],
             ToolEffect::Delete,
         ),
+        tool(
+            NAMES[7],
+            "Run a read-only Underglow engine command. Pass the arguments after 'underglow control' as separate strings. Use [\"--help\"] to discover commands or [\"library\", \"--help\"] for a group. Examples include [\"status\"] and [\"setup\", \"show\"].",
+            engine_arguments(),
+            &["arguments"],
+            ToolEffect::ReadOnly,
+        ),
+        tool(
+            NAMES[8],
+            "Run an engine command the user requested, such as pausing or resuming lighting, changing settings, or editing the library. Pass arguments after 'underglow control' as separate strings and provide a JSON payload for commands that take JSON on stdin. Review the target and intended changes before destructive operations. Prefer delete_setup for deletion.",
+            engine_arguments(),
+            &["arguments"],
+            ToolEffect::EngineMutation,
+        ),
     ]
+}
+
+fn engine_arguments() -> Value {
+    json!({
+        "arguments": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "payload": {"description": "Engine command's JSON stdin, when required."}
+    })
 }
 
 fn schema(properties: Value, required: &[&str]) -> Value {
@@ -102,6 +126,7 @@ enum ToolEffect {
     ReadOnly,
     IdempotentWrite,
     Delete,
+    EngineMutation,
 }
 
 fn tool(
@@ -116,9 +141,9 @@ fn tool(
         "description": description,
         "inputSchema": schema(properties, required),
         "annotations": {"readOnlyHint": matches!(effect, ToolEffect::ReadOnly),
-                        "destructiveHint": matches!(effect, ToolEffect::Delete),
+                        "destructiveHint": matches!(effect, ToolEffect::Delete | ToolEffect::EngineMutation),
                         "idempotentHint": matches!(effect, ToolEffect::IdempotentWrite),
-                        "openWorldHint": false}
+                        "openWorldHint": matches!(effect, ToolEffect::EngineMutation)}
     })
 }
 
@@ -130,6 +155,20 @@ struct Empty {}
 #[serde(deny_unknown_fields)]
 struct SetupId {
     setup_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EngineCommand {
+    arguments: Vec<String>,
+    payload: Option<Value>,
+}
+
+#[derive(Parser)]
+#[command(name = "underglow control")]
+struct ControlInvocation {
+    #[command(flatten)]
+    options: crate::engine::ControlOptions,
 }
 
 #[derive(Deserialize)]
@@ -268,9 +307,33 @@ impl Session {
             }
             "save_setup_copy" => self.save(arguments_as(arguments)?)?,
             "delete_setup" => self.delete(arguments_as(arguments)?)?,
+            "inspect_engine" | "change_engine" => {
+                self.engine_command(arguments_as(arguments)?, name == "inspect_engine")?
+            }
             _ => unreachable!("tool name validated by dispatcher"),
         };
         Ok(result(value))
+    }
+
+    fn engine_command(&self, args: EngineCommand, read_only: bool) -> Result<Value, String> {
+        let options = match ControlInvocation::try_parse_from(
+            std::iter::once("underglow control".to_owned()).chain(args.arguments),
+        ) {
+            Ok(command) => command.options,
+            Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+                return Ok(json!({"help": error.to_string()}));
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let payload = args
+            .payload
+            .map(|value| serde_json::to_vec(&value).map_err(|error| error.to_string()))
+            .transpose()?
+            .unwrap_or_default();
+        let action = options
+            .action_for_tool(&self.dir, payload.as_slice(), read_only)
+            .map_err(|error| error.to_string())?;
+        self.request(action)
     }
 
     fn request(&self, action: Action) -> Result<Value, String> {

@@ -1,4 +1,4 @@
-.PHONY: check fmt clippy test run-info run-test run-effect run-command-pulse config-dry-run command-pulse-dry-run github-ci-dry-run focus-dry-run market-dry-run sports-dry-run app-aura-dry-run soundwave-dry-run install-dry-run uninstall-dry-run
+.PHONY: check fmt clippy test config-dry-run command-pulse-dry-run github-ci-dry-run focus-dry-run market-dry-run sports-dry-run app-aura-dry-run soundwave-dry-run install-dry-run uninstall-dry-run
 
 check: fmt clippy test
 
@@ -10,18 +10,6 @@ clippy:
 
 test:
 	cargo test
-
-run-info:
-	cargo run -- info
-
-run-test:
-	cargo run -- test --brightness 96 --seconds 3
-
-run-effect:
-	cargo run -- effect comet --palette cyberpunk --brightness 128 --seconds 10 --fps 30
-
-run-command-pulse:
-	cargo run -- signal run command-pulse -- make check
 
 config-dry-run:
 	cargo run -- run --config examples/underglow.toml --dry-run

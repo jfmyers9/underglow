@@ -1,4 +1,5 @@
 //! Local stdio adapter. The engine still owns the saved library and the keyboard.
+pub(crate) mod cli;
 mod preview;
 mod tools;
 
@@ -11,15 +12,29 @@ const LEGACY_VERSIONS: [&str; 4] = [LEGACY_PROTOCOL, "2025-06-18", "2025-03-26",
 const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
-const INSTRUCTIONS: &str = "Use list_setups to find saved setups and the current setup ID. Use get_setup to list all layers in a setup. Propose and preview edits, then call save_setup_copy only when the user asks to save the reviewed proposal.";
+const INSTRUCTIONS: &str = "Use list_setups to find saved setups and the current setup ID. Use get_setup to list all layers in a setup. Propose and preview edits, then call save_setup_copy only when the user asks to save the reviewed proposal. Use inspect_engine to discover persistent engine controls and change_engine for requested mutations.";
 const CATALOG_TTL_MS: u32 = 300_000;
 const MAX_MESSAGE: u64 = 1024 * 1024;
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut tools = tools::Session::new(underglow::control::state_dir()?);
-    let mut input = io::stdin().lock();
-    let mut output = io::stdout().lock();
     let mut legacy_version = None;
+    Ok(serve_lines(
+        io::stdin().lock(),
+        io::stdout().lock(),
+        |request| dispatch(&mut tools, &mut legacy_version, request),
+        |message| error(Value::Null, -32700, message),
+        "MCP message exceeds 1 MiB",
+    )?)
+}
+
+fn serve_lines(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    mut handle: impl FnMut(Value) -> Option<Value>,
+    invalid_input: impl Fn(&str) -> Value,
+    oversize_message: &str,
+) -> io::Result<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -31,15 +46,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         if line.len() as u64 > MAX_MESSAGE {
-            send(
-                &mut output,
-                &error(Value::Null, -32700, "MCP message exceeds 1 MiB"),
-            )?;
+            send(&mut output, &invalid_input(oversize_message))?;
             return Ok(());
         }
         let reply = match serde_json::from_slice::<Value>(&line) {
-            Ok(request) => dispatch(&mut tools, &mut legacy_version, request),
-            Err(_) => Some(error(Value::Null, -32700, "Invalid JSON")),
+            Ok(request) => handle(request),
+            Err(_) => Some(invalid_input("Invalid JSON")),
         };
         if let Some(reply) = reply {
             send(&mut output, &reply)?;
@@ -150,10 +162,7 @@ fn dispatch(
             }
             match tools.call(name, arguments) {
                 Ok(result) => result,
-                Err(failure) => json!({
-                    "isError": true,
-                    "content": [{"type": "text", "text": failure}]
-                }),
+                Err(failure) => tool_error(&failure),
             }
         }
         _ => return Some(error(id, -32601, "Method not found")),
@@ -173,6 +182,10 @@ fn dispatch(
             .remove("structuredContent");
     }
     Some(success(id, result))
+}
+
+fn tool_error(failure: &str) -> Value {
+    json!({"isError": true, "content": [{"type": "text", "text": failure}]})
 }
 
 fn supported_versions() -> Vec<&'static str> {

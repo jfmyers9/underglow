@@ -46,6 +46,23 @@ pub struct ControlOptions {
     #[command(subcommand)]
     command: ControlCommand,
 }
+
+impl ControlOptions {
+    pub(crate) fn action_for_tool(
+        self,
+        dir: &Path,
+        input: impl Read,
+        read_only: bool,
+    ) -> Result<Action, Error> {
+        if self.state_dir.is_some() {
+            return Err("Use the state directory configured for this Underglow session.".into());
+        }
+        if read_only && !self.command.read_only() {
+            return Err("This command needs the engine mutation tool.".into());
+        }
+        self.command.action(dir, input)
+    }
+}
 #[derive(Debug, Subcommand)]
 enum ControlCommand {
     /// Review, test, approve, inspect or stop a saved command source.
@@ -2154,15 +2171,43 @@ pub fn run(
     released?;
     stopped
 }
-pub fn control(options: ControlOptions) -> ProgramResult {
-    let result = (|| -> Result<serde_json::Value, Error> {
-        let dir = options.state_dir.unwrap_or(ownership::state_dir()?);
-        let action = match options.command {
+impl ControlCommand {
+    fn read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Status
+                | Self::StudioInfo
+                | Self::StudioSample { .. }
+                | Self::StudioSamples { .. }
+                | Self::Library {
+                    command: LibraryCommand::List | LibraryCommand::Get { .. },
+                }
+                | Self::Setup {
+                    command: SetupCommand::Show,
+                }
+                | Self::Connections {
+                    command: ConnectionCommand::Show,
+                }
+                | Self::Connectors {
+                    command: ConnectorCommand::Status,
+                }
+                | Self::Diagnostics
+                | Self::Preview
+                | Self::Command {
+                    command: control::command::Operation::List
+                        | control::command::Operation::Review { .. }
+                        | control::command::Operation::Result { .. },
+                }
+        )
+    }
+
+    fn action(self, dir: &Path, input: impl Read) -> Result<Action, Error> {
+        Ok(match self {
             ControlCommand::Command { command } => {
                 let generation = if matches!(command, control::command::Operation::Stop { .. }) {
                     String::new()
                 } else {
-                    control::discover(&dir)?
+                    control::discover(dir)?
                         .studio
                         .filter(|s| s.features.iter().any(|f| f == control::command::FEATURE))
                         .ok_or("Upgrade the engine for command sources")?
@@ -2178,7 +2223,7 @@ pub fn control(options: ControlOptions) -> ProgramResult {
             ControlCommand::StudioSave { expected, mode } => Action::StudioSave {
                 expected,
                 mode,
-                document: read_setup_json(std::io::stdin().lock())?,
+                document: read_setup_json(input)?,
             },
             ControlCommand::StudioResume { expected } => Action::StudioResume { expected },
             ControlCommand::StudioPause { expected } => Action::StudioPause { expected },
@@ -2189,25 +2234,25 @@ pub fn control(options: ControlOptions) -> ProgramResult {
                 LibraryCommand::Get { id } => Action::LibraryGet { id },
                 LibraryCommand::Update { expected_revision } => Action::LibraryUpdate {
                     expected_revision,
-                    mutation: read_setup_json(std::io::stdin().lock())?,
+                    mutation: read_setup_json(input)?,
                 },
             },
             ControlCommand::Connections { command } => match command {
                 ConnectionCommand::Show => Action::ConnectionsShow,
                 ConnectionCommand::Replace { expected_revision } => Action::ConnectionsReplace {
                     expected_revision,
-                    registry: crate::connection_store::read_json(std::io::stdin().lock())?,
+                    registry: crate::connection_store::read_json(input)?,
                 },
             },
             ControlCommand::Setup { command } => match command {
                 SetupCommand::Show => Action::SetupShow,
                 SetupCommand::Edit { expected_revision } => Action::SetupEdit {
                     expected_revision,
-                    edits: read_setup_json(std::io::stdin().lock())?,
+                    edits: read_setup_json(input)?,
                 },
                 SetupCommand::Replace { expected_revision } => Action::SetupReplace {
                     expected_revision,
-                    document: read_setup_json(std::io::stdin().lock())?,
+                    document: read_setup_json(input)?,
                 },
             },
             ControlCommand::Diagnostics => Action::Diagnostics,
@@ -2248,7 +2293,14 @@ pub fn control(options: ControlOptions) -> ProgramResult {
                 ripple_color,
                 ripple_palette,
             },
-        };
+        })
+    }
+}
+
+pub fn control(options: ControlOptions) -> ProgramResult {
+    let result = (|| -> Result<serde_json::Value, Error> {
+        let dir = options.state_dir.unwrap_or(ownership::state_dir()?);
+        let action = options.command.action(&dir, std::io::stdin().lock())?;
         Ok(control::request(&dir, action)?)
     })();
     match result {

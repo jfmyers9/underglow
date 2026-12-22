@@ -6,7 +6,6 @@ mod config;
 mod connection_store;
 mod cpu;
 mod diagnostics;
-mod doctor;
 mod engine;
 mod external_rules;
 mod http_workers;
@@ -31,21 +30,13 @@ use underglow::{effects, layout, render, scenes};
 use clap::{Parser, Subcommand};
 use config::AppConfig;
 use effects::EffectKind;
-use layout::KeyboardLayout;
 use preview::PreviewFormat;
 use profile::ProfileRuntimeSignal;
-use render::{Color, PaletteName};
-use runner::{RunOptions, SignalRunOptions, run_session, sleep_interruptibly};
-use sdk::rgb::{DeviceInfo, WootingRgb};
-use signals::{
-    AppAuraConfig, CommandPulseConfig, CommandPulseOutput, FixtureConfig, FocusConfig,
-    GitHubCiConfig, MarketConfig, SignalKind, SoundwaveConfig, SportsConfig, build_signal,
-};
-use std::collections::BTreeMap;
+use render::PaletteName;
+use signals::{SignalKind, build_signal};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 #[derive(Debug, Parser)]
 #[command(author, version, about)]
@@ -81,102 +72,32 @@ enum Command {
     SourceDev(command_sources::store::Options),
     /// Control a running engine over its user-private Unix socket; emits JSON.
     Control(engine::ControlOptions),
-    /// Serve lighting setup tools over local MCP stdio.
+    /// Serve Underglow setup and engine tools over local MCP stdio.
     Mcp,
+    /// Invoke Underglow's tool catalog from the terminal.
+    Tools(mcp::cli::Options),
     /// Publish external facts without changing engine controls or acquiring hardware.
     External(ingress::ExternalOptions),
     /// Isolated synthetic connector diagnostics and hardware-free overlay previews.
     Diagnostics(diagnostics::DiagnosticsOptions),
-    /// Check SDK access and restoration (opens/resets RGB; opt in to an animation).
-    Doctor(doctor::DoctorOptions),
-    /// Play an interactive keyboard toy; stop to restore normal lighting.
+    /// Render a hardware-free preview of a toy.
     Toy {
         #[command(subcommand)]
         command: toys::ToyCommand,
-    },
-    /// Print connected keyboard metadata.
-    Info,
-    /// Print the inferred keyboard layout summary.
-    LayoutInfo,
-    /// Paint a short row test pattern, then reset.
-    Test {
-        /// Maximum RGB channel value.
-        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
-        brightness: u8,
-        /// Seconds to keep the pattern visible.
-        #[arg(long, default_value_t = 3)]
-        seconds: u64,
-    },
-    /// Try the SDK direct single-key feature call, then reset.
-    Direct {
-        /// Matrix row to light.
-        #[arg(long, default_value_t = 0)]
-        row: u8,
-        /// Matrix column to light.
-        #[arg(long, default_value_t = 0)]
-        column: u8,
-        /// Maximum RGB channel value.
-        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
-        brightness: u8,
-        /// Seconds to keep the key visible.
-        #[arg(long, default_value_t = 3)]
-        seconds: u64,
-    },
-    /// Run a device-bounded rainbow animation, then reset.
-    Rainbow {
-        /// Maximum RGB channel value.
-        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
-        brightness: u8,
-        /// Seconds to run the animation.
-        #[arg(long, default_value_t = 10)]
-        seconds: u64,
-        /// Animation frames per second.
-        #[arg(long, default_value_t = 30)]
-        fps: u32,
-        /// Static-effect animation speed in percent; independent of FPS.
-        #[arg(long, default_value_t = underglow::animation::DEFAULT_SPEED, value_parser = clap::value_parser!(u32).range(10..=400))]
-        speed: u32,
-    },
-    /// Run any named RGB demo effect.
-    Effect {
-        /// Effect to run.
-        #[arg(value_enum)]
-        effect: EffectKind,
-        /// Palette for palette-aware effects.
-        #[arg(long, value_enum, default_value_t = PaletteName::Wooting)]
-        palette: PaletteName,
-        /// Maximum RGB channel value.
-        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
-        brightness: u8,
-        /// Seconds to run the effect.
-        #[arg(long, default_value_t = 10)]
-        seconds: u64,
-        /// Animation frames per second.
-        #[arg(long, default_value_t = 30)]
-        fps: u32,
-        /// Static-effect animation speed in percent; independent of FPS.
-        #[arg(long, default_value_t = underglow::animation::DEFAULT_SPEED, value_parser = clap::value_parser!(u32).range(10..=400))]
-        speed: u32,
-    },
-    /// Run a signal directly.
-    #[command(alias = "extension")]
-    Signal {
-        #[command(subcommand)]
-        command: SignalCommand,
     },
     /// Preview deterministic frames without opening the keyboard SDK.
     Preview {
         #[command(subcommand)]
         command: PreviewCommand,
     },
-    /// Run a TOML signals profile.
+    /// Validate or preview a TOML signals profile.
     Run {
         /// Config file path.
         #[arg(long)]
         config: PathBuf,
         /// Print resolved config without touching the keyboard.
-        #[arg(long)]
-        dry_run: bool,
+        #[arg(long = "dry-run", required_unless_present = "preview")]
+        _dry_run: bool,
         /// Render a preview without touching the keyboard.
         #[arg(long)]
         preview: bool,
@@ -217,164 +138,14 @@ enum PreviewCommand {
     },
 }
 
-#[derive(Debug, Subcommand)]
-enum SignalCommand {
-    /// Run a named signal. Use `--` before command-pulse commands.
-    Run {
-        /// Signal to run.
-        #[arg(value_enum)]
-        signal: SignalKind,
-        /// Static effect used by the static-effect signal.
-        #[arg(long, value_enum, default_value_t = EffectKind::Comet)]
-        effect: EffectKind,
-        /// Palette for signal renderers.
-        #[arg(long, value_enum, default_value_t = PaletteName::Wooting)]
-        palette: PaletteName,
-        /// Maximum RGB channel value.
-        #[arg(long, default_value_t = underglow::DEFAULT_BRIGHTNESS)]
-        brightness: u8,
-        /// Animation frames per second.
-        #[arg(long, default_value_t = 30)]
-        fps: u32,
-        /// Static-effect animation speed in percent; independent of FPS.
-        #[arg(long, default_value_t = underglow::animation::DEFAULT_SPEED, value_parser = clap::value_parser!(u32).range(10..=400))]
-        speed: u32,
-        /// Seconds to run static or key-reactive effects.
-        #[arg(long, default_value_t = 10)]
-        seconds: u64,
-        /// Analog SDK for key-reactive effects; otherwise use WOOTING_ANALOG_SDK_PATH.
-        #[arg(long)]
-        analog_sdk_path: Option<PathBuf>,
-        /// Working directory for command-pulse.
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        /// Environment override for command-pulse, in KEY=VALUE form. Repeatable.
-        #[arg(long = "env", value_name = "KEY=VALUE")]
-        env: Vec<String>,
-        /// Command stdout/stderr policy for command-pulse.
-        #[arg(long, value_enum, default_value_t = CommandPulseOutput::Inherit)]
-        output: CommandPulseOutput,
-        /// Print a command-pulse status summary when the command completes.
-        #[arg(long)]
-        summary: bool,
-        /// Command timeout for command-pulse.
-        #[arg(long, default_value_t = 600)]
-        timeout_seconds: u64,
-        /// Command-pulse success hold seconds.
-        #[arg(long, default_value_t = 3)]
-        success_hold_seconds: u64,
-        /// Command-pulse failure/timeout hold seconds.
-        #[arg(long, default_value_t = 6)]
-        failure_hold_seconds: u64,
-        /// Command-pulse interrupted hold seconds.
-        #[arg(long, default_value_t = 2)]
-        interrupted_hold_seconds: u64,
-        /// GitHub repository for github-ci, in owner/repo form.
-        #[arg(long)]
-        repo: Option<String>,
-        /// GitHub branch filter for github-ci.
-        #[arg(long)]
-        branch: Option<String>,
-        /// GitHub pull request number for github-ci.
-        #[arg(long)]
-        pull_request: Option<u64>,
-        /// Environment variable containing the GitHub token.
-        #[arg(long, default_value = "GITHUB_TOKEN")]
-        token_env: String,
-        /// GitHub API base URL.
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-        /// Provider API URL for market-pulse or sports-alerts.
-        #[arg(long)]
-        api_url: Option<String>,
-        /// Watched market symbol. Repeatable.
-        #[arg(long = "watchlist")]
-        watchlist: Vec<String>,
-        /// Market threshold percentage for alerts.
-        #[arg(long, default_value_t = 2.0)]
-        threshold_percent: f64,
-        /// Favorite team/driver for sports alerts. Repeatable.
-        #[arg(long = "favorite")]
-        favorites: Vec<String>,
-        /// External source polling interval.
-        #[arg(long, default_value_t = 60)]
-        poll_seconds: u64,
-        /// Focus phase duration for focus-cockpit.
-        #[arg(long, default_value_t = 25)]
-        focus_minutes: u64,
-        /// Break phase duration for focus-cockpit.
-        #[arg(long, default_value_t = 5)]
-        break_minutes: u64,
-        /// Number of focus/break cycles before overtime.
-        #[arg(long, default_value_t = 1)]
-        cycles: u32,
-        /// Start focus-cockpit in paused mode.
-        #[arg(long)]
-        start_paused: bool,
-        /// Start focus-cockpit in meeting-safe dim mode.
-        #[arg(long)]
-        meeting_safe: bool,
-        /// Dim focus-cockpit or app-aura output.
-        #[arg(long)]
-        dim: bool,
-        /// Manual App Aura profile.
-        #[arg(long, default_value = "manual")]
-        profile: String,
-        /// Permit future macOS Accessibility automation for app-aura.
-        #[arg(long)]
-        accessibility_enabled: bool,
-        /// Enable soundwave rendering. Disabled by default.
-        #[arg(long)]
-        enabled: bool,
-        /// Manual soundwave level for the opt-in prototype.
-        #[arg(long, default_value_t = 0.0)]
-        level: f32,
-        /// Manual soundwave bass level for the opt-in prototype.
-        #[arg(long, default_value_t = 0.0)]
-        bass: f32,
-        /// CPU limit target for future sound capture.
-        #[arg(long, default_value_t = 10)]
-        cpu_limit_percent: u8,
-        /// Seconds before GitHub status is treated as stale.
-        #[arg(long, default_value_t = 300)]
-        stale_seconds: u64,
-        /// Command and args for command-pulse.
-        #[arg(last = true, allow_hyphen_values = true)]
-        command: Vec<String>,
-    },
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    if matches!(cli.command, Command::Mcp) {
-        return mcp::run();
+    match cli.command {
+        Command::Mcp => return mcp::run(),
+        Command::Tools(options) => return mcp::cli::run(options),
+        _ => {}
     }
     let interrupted = install_ctrlc_handler()?;
-
-    let needs_hardware = match &cli.command {
-        Command::Engine(_)
-        | Command::Mcp
-        | Command::ApiDev(_)
-        | Command::ColorScaleDev { .. }
-        | Command::DiskDev(_)
-        | Command::SourceDev(_)
-        | Command::Control(_)
-        | Command::External(_)
-        | Command::Diagnostics(_)
-        | Command::Preview { .. } => false,
-        Command::Run {
-            dry_run, preview, ..
-        } => !dry_run && !preview,
-        Command::Toy {
-            command: toys::ToyCommand::Ripples(options),
-        } => !options.preview,
-        _ => true,
-    };
-    let _hardware = if needs_hardware {
-        Some(ownership::Lease::acquire("hardware")?)
-    } else {
-        None
-    };
 
     match cli.command {
         Command::SourceDev(options) => command_sources::store::run(options)?,
@@ -385,80 +156,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Engine(options) => engine::run(options, cli.sdk_path, &interrupted)?,
         Command::Control(options) => engine::control(options)?,
-        Command::Mcp => unreachable!(),
+        Command::Mcp | Command::Tools(_) => unreachable!(),
         Command::External(options) => ingress::external(options)?,
         Command::Diagnostics(options) => diagnostics::run(options)?,
-        Command::Doctor(options) => doctor::run(options, cli.sdk_path.as_deref(), &interrupted)?,
-        Command::Toy { command } => toys::run(command, cli.sdk_path.as_deref(), &interrupted)?,
-        Command::Info => {
-            let keyboard = WootingRgb::open(cli.sdk_path.as_deref())?;
-            print_info(keyboard.info());
-        }
-        Command::LayoutInfo => {
-            let keyboard = WootingRgb::open(cli.sdk_path.as_deref())?;
-            print_info(keyboard.info());
-            let layout = KeyboardLayout::for_device(keyboard.info());
-            println!("layout: {}", layout.summary());
-        }
-        Command::Test {
-            brightness,
-            seconds,
-        } => {
-            let options = RunOptions {
-                effect: EffectKind::RowTest,
-                brightness,
-                seconds: Some(seconds),
-                ..RunOptions::default()
-            };
-            run_keyboard(cli.sdk_path, &options, &interrupted)?;
-        }
-        Command::Direct {
-            row,
-            column,
-            brightness,
-            seconds,
-        } => {
-            let mut keyboard = WootingRgb::open(cli.sdk_path.as_deref())?;
-            print_info(keyboard.info());
-            keyboard.direct_set_key(row, column, Color::new(brightness, brightness, brightness))?;
-            sleep_interruptibly(Duration::from_secs(seconds), &interrupted);
-            close_best_effort(&mut keyboard, true);
-        }
-        Command::Rainbow {
-            brightness,
-            seconds,
-            fps,
-            speed,
-        } => {
-            let options = RunOptions {
-                effect: EffectKind::Rainbow,
-                brightness,
-                seconds: Some(seconds),
-                fps,
-                speed,
-                ..RunOptions::default()
-            };
-            run_keyboard(cli.sdk_path, &options, &interrupted)?;
-        }
-        Command::Effect {
-            effect,
-            palette,
-            brightness,
-            seconds,
-            fps,
-            speed,
-        } => {
-            let options = RunOptions {
-                effect,
-                palette,
-                brightness,
-                seconds: Some(seconds),
-                fps,
-                speed,
-                continuous: false,
-            };
-            run_keyboard(cli.sdk_path, &options, &interrupted)?;
-        }
+        Command::Toy { command } => toys::preview(command),
         Command::Preview { command } => match command {
             PreviewCommand::Effect {
                 effect,
@@ -474,237 +175,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
         },
-        Command::Signal { command } => match command {
-            SignalCommand::Run {
-                signal,
-                effect,
-                palette,
-                brightness,
-                fps,
-                speed,
-                seconds,
-                cwd,
-                env,
-                output,
-                summary,
-                timeout_seconds,
-                success_hold_seconds,
-                failure_hold_seconds,
-                interrupted_hold_seconds,
-                repo,
-                branch,
-                pull_request,
-                token_env,
-                api_base,
-                api_url,
-                watchlist,
-                threshold_percent,
-                favorites,
-                poll_seconds,
-                focus_minutes,
-                break_minutes,
-                cycles,
-                start_paused,
-                meeting_safe,
-                dim,
-                profile,
-                accessibility_enabled,
-                enabled,
-                level,
-                bass,
-                cpu_limit_percent,
-                stale_seconds,
-                analog_sdk_path,
-                command,
-            } => {
-                let env = parse_env_vars(env)?;
-                let (config, options) = match signal {
-                    SignalKind::Constellation | SignalKind::Heatmap | SignalKind::Afterimage => (
-                        signals::SignalConfig::reactive(
-                            signal.reactive_kind().expect("reactive mode"),
-                            signals::ReactiveConfig { analog_sdk_path },
-                        ),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: Some(seconds),
-                            continuous: false,
-                        },
-                    ),
-                    SignalKind::Ripples => (
-                        signals::SignalConfig::ripples(toys::RippleConfig {
-                            analog_sdk_path,
-                            ..Default::default()
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: Some(seconds),
-                            continuous: false,
-                        },
-                    ),
-                    SignalKind::StaticEffect => (
-                        signals::SignalConfig::static_effect(effect),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: Some(seconds),
-                            continuous: false,
-                        },
-                    ),
-                    SignalKind::CommandPulse => (
-                        signals::SignalConfig::command_pulse(CommandPulseConfig {
-                            command,
-                            cwd,
-                            env,
-                            output,
-                            summary,
-                            timeout_seconds,
-                            success_hold_seconds,
-                            failure_hold_seconds,
-                            interrupted_hold_seconds,
-                            ..CommandPulseConfig::default()
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::GitHubCi => (
-                        signals::SignalConfig::github_ci(GitHubCiConfig {
-                            repo: repo.unwrap_or_default(),
-                            branch,
-                            pull_request,
-                            token_env,
-                            api_base,
-                            poll_seconds,
-                            stale_seconds,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::FocusCockpit => (
-                        signals::SignalConfig::focus_cockpit(FocusConfig {
-                            focus_minutes,
-                            break_minutes,
-                            cycles,
-                            start_paused,
-                            meeting_safe,
-                            dim,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::MarketPulse => (
-                        signals::SignalConfig::market_pulse(MarketConfig {
-                            api_url: api_url.unwrap_or_default(),
-                            token_env,
-                            watchlist,
-                            threshold_percent,
-                            poll_seconds,
-                            stale_seconds,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::SportsAlerts => (
-                        signals::SignalConfig::sports_alerts(SportsConfig {
-                            api_url: api_url.unwrap_or_default(),
-                            token_env,
-                            favorites,
-                            poll_seconds,
-                            stale_seconds,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::AppAura => (
-                        signals::SignalConfig::app_aura(AppAuraConfig {
-                            profile: parse_app_aura_profile(&profile)?,
-                            accessibility_enabled,
-                            dim,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::Soundwave => (
-                        signals::SignalConfig::soundwave(SoundwaveConfig {
-                            enabled,
-                            level,
-                            bass,
-                            cpu_limit_percent,
-                        }),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                    SignalKind::FixtureReplay => (
-                        signals::SignalConfig::fixture_replay(FixtureConfig::default()),
-                        SignalRunOptions {
-                            palette,
-                            brightness,
-                            fps,
-                            speed,
-                            seconds: None,
-                            continuous: true,
-                        },
-                    ),
-                };
-                let mut signal = build_signal(&config, effect)?;
-                run_keyboard_signal(cli.sdk_path, &options, &mut *signal, true, &interrupted)?;
-            }
-        },
         Command::Run {
             config,
-            dry_run,
             preview,
             preview_format,
             preview_ticks,
+            ..
         } => {
             let config = AppConfig::load(&config)?;
             if preview {
@@ -715,19 +191,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     preview_ticks,
                     preview_format,
                 );
-            } else if !dry_run {
-                if config.setup.as_ref().is_some_and(command_sources::required) {
-                    return Err(command_sources::UNAVAILABLE.into());
-                }
-                let sdk_path = cli.sdk_path.or(config.sdk_path.clone());
-                let mut signal = build_config_signal(&config)?;
-                run_keyboard_signal(
-                    sdk_path,
-                    &config.signal_run_options(),
-                    &mut *signal,
-                    config.warn_on_close_error,
-                    &interrupted,
-                )?;
             } else {
                 // Validate constructors without acquiring hardware or starting providers.
                 let _ = build_config_signal(&config)?;
@@ -765,56 +228,6 @@ fn build_config_signal_with_sources(
         };
     let base = notifications::wrap(base, &config.notifications, config.effect)?;
     external_rules::wrap(base, &config.automation, sources)
-}
-
-fn run_keyboard(
-    sdk_path: Option<PathBuf>,
-    options: &RunOptions,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    run_keyboard_with_close_policy(sdk_path, options, true, interrupted)
-}
-
-fn run_keyboard_with_close_policy(
-    sdk_path: Option<PathBuf>,
-    options: &RunOptions,
-    warn_on_close_error: bool,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut signal = signals::StaticEffectSignal::new(options.effect);
-    run_session(
-        sdk_path.as_deref(),
-        &SignalRunOptions::from(options),
-        &mut signal,
-        warn_on_close_error,
-        interrupted,
-    )
-}
-
-fn run_keyboard_signal(
-    sdk_path: Option<PathBuf>,
-    options: &SignalRunOptions,
-    signal: &mut dyn signals::SignalProgram,
-    warn_on_close_error: bool,
-    interrupted: &AtomicBool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    run_session(
-        sdk_path.as_deref(),
-        options,
-        signal,
-        warn_on_close_error,
-        interrupted,
-    )
-}
-
-fn close_best_effort(keyboard: &mut WootingRgb, warn: bool) {
-    if let Err(error) = keyboard.close()
-        && warn
-    {
-        eprintln!(
-            "warning: {error}; SDK close/reset was not acknowledged, but the handle was closed"
-        );
-    }
 }
 
 fn print_config(config: &AppConfig) {
@@ -983,35 +396,6 @@ fn print_config(config: &AppConfig) {
     }
 }
 
-fn parse_app_aura_profile(value: &str) -> Result<signals::app_aura::AppAuraProfile, String> {
-    match value {
-        "manual" => Ok(signals::app_aura::AppAuraProfile::Manual),
-        "ide" => Ok(signals::app_aura::AppAuraProfile::Ide),
-        "terminal" => Ok(signals::app_aura::AppAuraProfile::Terminal),
-        "meeting" => Ok(signals::app_aura::AppAuraProfile::Meeting),
-        "game" => Ok(signals::app_aura::AppAuraProfile::Game),
-        "recording" => Ok(signals::app_aura::AppAuraProfile::Recording),
-        "late-night" => Ok(signals::app_aura::AppAuraProfile::LateNight),
-        _ => Err(format!(
-            "unknown app-aura profile {value:?}; expected manual, ide, terminal, meeting, game, recording, or late-night"
-        )),
-    }
-}
-
-fn parse_env_vars(values: Vec<String>) -> Result<BTreeMap<String, String>, String> {
-    let mut env = BTreeMap::new();
-    for value in values {
-        let (key, var_value) = value
-            .split_once('=')
-            .ok_or_else(|| format!("--env must use KEY=VALUE, got {value:?}"))?;
-        if key.is_empty() {
-            return Err(format!("--env key cannot be empty in {value:?}"));
-        }
-        env.insert(key.to_string(), var_value.to_string());
-    }
-    Ok(env)
-}
-
 fn redacted_url(url: &str) -> String {
     if url.is_empty() {
         return "<unset>".to_string();
@@ -1027,21 +411,6 @@ fn path_display(path: Option<&PathBuf>) -> String {
         .unwrap_or_else(|| "<auto>".to_string())
 }
 
-fn print_info(info: &DeviceInfo) {
-    println!("model: {}", info.model);
-    println!("connected: {}", info.connected);
-    println!(
-        "matrix: {} rows x {} columns",
-        info.max_rows, info.max_columns
-    );
-    println!("led_index_max: {}", info.led_index_max);
-    println!("device_type: {:?}", info.device_type);
-    println!("layout: {:?}", info.layout);
-    println!("v2_interface: {}", info.v2_interface);
-    println!("uses_small_packets: {}", info.uses_small_packets);
-    println!("uses_multi_report: {}", info.uses_multi_report);
-}
-
 fn install_ctrlc_handler() -> Result<Arc<AtomicBool>, ctrlc::Error> {
     let interrupted = Arc::new(AtomicBool::new(false));
     let handler_flag = Arc::clone(&interrupted);
@@ -1052,86 +421,42 @@ fn install_ctrlc_handler() -> Result<Arc<AtomicBool>, ctrlc::Error> {
 }
 
 #[cfg(test)]
-mod brightness_tests {
+mod preview_argument_tests {
     use super::*;
 
     #[test]
-    fn speed_flags_default_and_validate_independently_of_fps() {
-        for command in [
-            vec!["rainbow"],
-            vec!["effect", "matrix"],
-            vec!["preview", "effect", "matrix"],
-            vec!["signal", "run", "static-effect"],
+    fn effect_preview_defaults_and_overrides() {
+        let parse = |extra: &[&str]| {
+            Cli::try_parse_from(
+                ["underglow", "preview", "effect", "matrix"]
+                    .into_iter()
+                    .chain(extra.iter().copied()),
+            )
+        };
+        for (extra, expected) in [
+            (&[][..], (255, 100, 30)),
+            (&["--brightness", "0"][..], (0, 100, 30)),
+            (
+                &["--brightness", "96", "--speed", "75", "--fps", "60"][..],
+                (96, 75, 60),
+            ),
         ] {
-            for (extra, expected) in [(vec![], 100), (vec!["--speed", "75", "--fps", "60"], 75)] {
-                let cli = Cli::try_parse_from(
-                    std::iter::once("ws")
-                        .chain(command.iter().copied())
-                        .chain(extra),
-                )
-                .unwrap();
-                let speed = match cli.command {
-                    Command::Rainbow { speed, .. }
-                    | Command::Effect { speed, .. }
-                    | Command::Preview {
-                        command: PreviewCommand::Effect { speed, .. },
-                    }
-                    | Command::Signal {
-                        command: SignalCommand::Run { speed, .. },
-                    } => speed,
-                    _ => panic!("unexpected command"),
-                };
-                assert_eq!(speed, expected);
-            }
-            for invalid in ["0", "9", "401", "-1", "1.5"] {
-                assert!(
-                    Cli::try_parse_from(
-                        std::iter::once("ws")
-                            .chain(command.iter().copied())
-                            .chain(["--speed", invalid])
-                    )
-                    .is_err()
-                );
-            }
+            let Command::Preview {
+                command:
+                    PreviewCommand::Effect {
+                        brightness,
+                        speed,
+                        fps,
+                        ..
+                    },
+            } = parse(extra).unwrap().command
+            else {
+                panic!("expected an effect preview");
+            };
+            assert_eq!((brightness, speed, fps), expected);
         }
-    }
-
-    #[test]
-    fn cli_brightness_defaults_to_full_and_preserves_overrides() {
-        for command in [
-            vec!["test"],
-            vec!["direct"],
-            vec!["rainbow"],
-            vec!["effect", "comet"],
-            vec!["preview", "effect", "comet"],
-            vec!["signal", "run", "static-effect"],
-        ] {
-            for (extra, expected) in [
-                (vec![], 255),
-                (vec!["--brightness", "0"], 0),
-                (vec!["--brightness", "96"], 96),
-            ] {
-                let cli = Cli::try_parse_from(
-                    std::iter::once("ws")
-                        .chain(command.iter().copied())
-                        .chain(extra),
-                )
-                .unwrap();
-                let brightness = match cli.command {
-                    Command::Test { brightness, .. }
-                    | Command::Direct { brightness, .. }
-                    | Command::Rainbow { brightness, .. }
-                    | Command::Effect { brightness, .. }
-                    | Command::Preview {
-                        command: PreviewCommand::Effect { brightness, .. },
-                    }
-                    | Command::Signal {
-                        command: SignalCommand::Run { brightness, .. },
-                    } => brightness,
-                    _ => panic!("unexpected command"),
-                };
-                assert_eq!(brightness, expected, "{command:?}");
-            }
+        for invalid in ["0", "9", "401", "-1", "1.5"] {
+            assert!(parse(&["--speed", invalid]).is_err());
         }
     }
 }

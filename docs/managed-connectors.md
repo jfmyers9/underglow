@@ -47,7 +47,6 @@ stderr goes to the null device, never an unbounded log or blocking reader.
 
 - Only `underglow engine` constructs the supervisor. Parsing, validation,
   `run --dry-run`, `run --preview`, and offline diagnostics never launch it.
-  Foreground `run` does not supervise connectors; use the persistent engine.
 - Explicitly enabled/trusted connectors start on engine startup and explicit
   connection configuration, **including while lighting is paused**. They observe facts, never
   resume lighting or acquire an SDK. Pausing lighting does not stop connectors.
