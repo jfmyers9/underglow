@@ -31,10 +31,10 @@ models/layouts are explicitly rejected without modifying the document.
   matrix positions are dots, not selectable/invented keys. Whole/legacy zones
   still highlight these positions and count them, matching the compositor.
   Saving such coverage as a named-key group is refused rather than silently
-  dropping unnamed cells. Fn, remaps, Mode, right Meta, numpad, and light bar
+  dropping unnamed cells. Remaps, right Meta, numpad, and the light bar
   have no physical named selector. Hover shows the canonical key/address.
-- Legacy zone geometry is unchanged: the `Arrows` zone includes right Ctrl
-  and omits ArrowUp; use **Arrow keys (4 physical)** for actual arrows.
+- The legacy `Arrows` zone covers bottom-row columns 13–16. Use **Arrow keys
+  (4 physical)** to include ArrowUp.
   Clearing the final selector is visibly invalid, never implicit Whole. The
   enclosing setup editor must validate drafts before persistence/activation.
 
@@ -135,20 +135,19 @@ Whole-keyboard/zone-only profiles retain their existing behavior.
 Supported names:
 
 - `A`–`Z`, `0`–`9`, `F1`–`F12` (enumerated individually in config).
-- `Escape`, `PrintScreen`, `Pause`.
+- `Escape`, `Mode`, `PrintScreen`, `Pause`.
 - `Grave`, `Minus`, `Equal`, `Backspace`, `Tab`, `BracketLeft`,
   `BracketRight`, `Backslash`, `CapsLock`, `Semicolon`, `Quote`, `Enter`,
   `ShiftLeft`, `ShiftRight`, `Comma`, `Period`, `Slash`, `Space`.
 - `Insert`, `Home`, `PageUp`, `Delete`, `End`, `PageDown`.
 - `ArrowUp`, `ArrowLeft`, `ArrowDown`, `ArrowRight`.
-- `ControlLeft`, `MetaLeft`, `AltLeft`, `AltRight`, `ControlRight`.
+- `ControlLeft`, `MetaLeft`, `AltLeft`, `AltRight`, `ControlRight`, `Fn`.
 
-These identify physical ANSI positions, not characters produced by your OS
-layout or a Wootility remap. Fn/custom namespaces, right Meta, numpad keys, and
-the light bar are deliberately unsupported. The SDK's column-16 `SCR MODE`
-cell has a model-dependent legend (Mode on 80HE), so neither `ScrollLock` nor
-`Mode` is exposed as a named selector. Typing positions share the reactive input
-map. On the 80HE ANSI, Escape is row 0, column 0 and F1 through F12 occupy
+These names identify physical ANSI positions independently of OS layout and
+Wootility remaps. `Mode` uses row 0, column 14 and `Fn` uses row 5, column 12.
+Studio shows the indicator light bar as part of the keyboard preview. Wootility
+controls it separately. Typing positions share the reactive input map. On the
+80HE ANSI, Escape is row 0, column 0 and F1 through F12 occupy
 columns 1 through 12. The visual gaps between groups take no RGB cells.
 Saved setups use key names, so they pick up this mapping automatically.
 

@@ -47,7 +47,7 @@ fn desktop_temperature_contract_matches_the_control_frame_and_keeps_simulation_p
     let saved = editor.draft.doc.clone();
     let first = frame(&mut editor, 180);
     assert_eq!(first["generation"], view["generation"]);
-    assert_eq!(first["rgb"], json!(vec![[33, 151, 143]; 84]));
+    assert_eq!(first["rgb"], json!(vec![[33, 151, 143]; 86]));
     assert_eq!(first["meters"], json!({}));
     assert_eq!(
         first["visualizations"]["scale-1"],
@@ -67,7 +67,7 @@ fn desktop_temperature_contract_matches_the_control_frame_and_keeps_simulation_p
         )
         .unwrap();
         let next = frame(&mut editor, 255);
-        assert_eq!(next["rgb"], json!(vec![rgb; 84]));
+        assert_eq!(next["rgb"], json!(vec![rgb; 86]));
         assert_eq!(next["visualizations"]["scale-1"]["clamped"], clamped);
         assert_eq!(editor.draft.doc, saved);
         assert!(
@@ -82,13 +82,39 @@ fn desktop_temperature_contract_matches_the_control_frame_and_keeps_simulation_p
     }
     edit(&mut editor, json!({"kind":"all-live"})).unwrap();
     let missing = frame(&mut editor, 255);
-    assert_eq!(missing["rgb"], json!(vec![[0; 3]; 84]));
+    assert_eq!(missing["rgb"], json!(vec![[0; 3]; 86]));
     assert_eq!(missing["visualizations"]["scale-1"]["active"], false);
     assert!(missing["visualizations"]["scale-1"]["resolved_rgb"].is_null());
     assert_eq!(editor.draft.doc, saved);
     assert!(editor.draft.live());
     edit(&mut editor, json!({"kind":"undo"})).unwrap();
     assert!(editor.draft.doc.layers.is_empty());
+}
+
+#[test]
+fn mode_and_fn_are_independent_lighting_targets() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    let view = edit(
+        &mut editor,
+        json!({"kind":"layer","id":"scale-1","change":{
+            "kind":"set-target","target":{"kind":"selection","keys":["Mode","Fn"]}
+        }}),
+    )
+    .unwrap();
+    assert_eq!(view["layers"][0]["target"]["keys"], json!(["Mode", "Fn"]));
+
+    let preview = frame(&mut editor, 255);
+    let black = json!([0, 0, 0]);
+    let lit: Vec<_> = editor
+        .keys
+        .iter()
+        .zip(preview["rgb"].as_array().unwrap())
+        .filter_map(|((name, coord), rgb)| {
+            (rgb != &black).then_some((name.as_str(), coord.row, coord.column))
+        })
+        .collect();
+    assert_eq!(lit, [("Mode", 0, 14), ("Fn", 5, 12)]);
 }
 
 #[test]
@@ -198,7 +224,7 @@ fn scale_edits_validate_before_commit_and_bind_native_system_values() {
     )
     .unwrap();
     let result = frame(&mut editor, 255);
-    assert_eq!(result["rgb"], json!(vec![[127, 50, 0]; 84]));
+    assert_eq!(result["rgb"], json!(vec![[127, 50, 0]; 86]));
     assert_eq!(result["visualizations"]["scale-1"]["value_bp"], 5000);
     edit(&mut editor, json!({"kind":"undo"})).unwrap();
     assert_eq!(editor.draft.doc, before);
@@ -292,7 +318,7 @@ fn new_background_selects_the_bottom_and_reordering_is_undoable() {
     assert_eq!(mixed["meters"]["meter-1"]["lit"], 1);
     edit(&mut editor, change(json!({"kind":"move","up":true}))).unwrap();
     let hidden = frame(&mut editor, 255);
-    assert_eq!(hidden["rgb"], json!(vec![[146, 146, 144]; 84]));
+    assert_eq!(hidden["rgb"], json!(vec![[146, 146, 144]; 86]));
     assert_ne!(hidden["rgb"], mixed["rgb"]);
     edit(&mut editor, change(json!({"kind":"move-to-bottom"}))).unwrap();
     assert_eq!(frame(&mut editor, 255)["rgb"], mixed["rgb"]);
@@ -385,7 +411,7 @@ fn unlinked_temperature_example_cannot_be_saved_even_as_a_copy() {
     assert_eq!(undone["overrides"]["temperature"], 4800);
     assert_eq!(
         frame(&mut editor, 180)["rgb"],
-        json!(vec![[33, 151, 143]; 84])
+        json!(vec![[33, 151, 143]; 86])
     );
 }
 

@@ -60,7 +60,7 @@
       return lit.length===keys.length && keys.every(k=>lit.includes(k));
     });
     const rows = count => wait(count+" color stops",()=>document.querySelectorAll(".stop-row").length===count);
-    const wash = rgb => wait("all 84 keys at "+rgb, () => {
+    const wash = rgb => wait("all 84 mapped keycaps at "+rgb, () => {
       const caps = Array.from(document.querySelectorAll(".cap[data-key]"));
       return caps.length === 84 && caps.every(cap =>
         cap.style.getPropertyValue("--rgb").replace(/\s/g,"") === rgb);

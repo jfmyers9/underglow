@@ -1125,7 +1125,7 @@ groups = ['WASD']
     #[test]
     fn named_target_validation_reports_unknown_keys_groups_and_bounds() {
         for (input, expected) in [
-            ("[scenes.x]\nkeys=['Fn']", "unsupported key"),
+            ("[scenes.x]\nkeys=['LightBar']", "unsupported key"),
             ("[scenes.x]\nkeys=['F1-F4']", "unsupported key"),
             ("[scenes.x]\ngroups=['missing']", "unknown group"),
             ("[groups]\nempty=[]", "1..128 keys"),

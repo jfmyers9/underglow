@@ -489,7 +489,7 @@ fn key_label(coord: MatrixCoord) -> &'static str {
     const LABELS: [[&str; 17]; 6] = [
         [
             "esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "",
-            "prt", "del", "",
+            "mode", "prt", "pau",
         ],
         [
             "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "−", "=", "back", "ins", "home",
@@ -506,7 +506,7 @@ fn key_label(coord: MatrixCoord) -> &'static str {
             "shift", "", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "", "shift", "", "↑", "",
         ],
         [
-            "ctrl", "⌘", "alt", "", "", "", "SP", "", "", "", "alt", "fn", "ctrl", "", "←", "↓",
+            "ctrl", "⌘", "alt", "", "", "", "SP", "", "", "", "alt", "ctrl", "fn", "", "←", "↓",
             "→",
         ],
     ];

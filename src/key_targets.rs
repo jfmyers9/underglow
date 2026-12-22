@@ -2,7 +2,7 @@
 //!
 //! Typing positions share the reactive-input map. On the 80HE the visual
 //! gap after Escape occupies no RGB cell. F1–F12 use row 0, columns 1–12.
-//! Fn, custom remaps, and the light bar have no named selector.
+//! Custom remaps and the light bar have no named selector.
 //! Other models/layouts must not reuse this map.
 use crate::device::{DeviceInfo, DeviceType, Layout};
 use crate::layout::MatrixCoord;
@@ -71,8 +71,9 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
     }
     let (row, column) = match name.as_str() {
         "escape" => (0, 0),
-        "printscreen" => (0, 14),
-        "pause" => (0, 15),
+        "mode" => (0, 14),
+        "printscreen" => (0, 15),
+        "pause" => (0, 16),
         "insert" => (1, 14),
         "home" => (1, 15),
         "pageup" => (1, 16),
@@ -87,7 +88,8 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
         "metaleft" => (5, 1),
         "altleft" => (5, 2),
         "altright" => (5, 10),
-        "controlright" => (5, 13),
+        "controlright" => (5, 11),
+        "fn" => (5, 12),
         _ => return None,
     };
     Some(MatrixCoord { row, column })
@@ -103,6 +105,7 @@ pub fn names() -> Vec<String> {
     names.extend(
         [
             "Escape",
+            "Mode",
             "PrintScreen",
             "Pause",
             "Grave",
@@ -138,6 +141,7 @@ pub fn names() -> Vec<String> {
             "AltLeft",
             "AltRight",
             "ControlRight",
+            "Fn",
         ]
         .map(str::to_owned),
     );
@@ -162,11 +166,16 @@ mod tests {
             ("F1", 0, 1),
             ("F4", 0, 4),
             ("f12", 0, 12),
+            ("mode", 0, 14),
+            ("PrintScreen", 0, 15),
+            ("Pause", 0, 16),
             ("W", 2, 2),
             ("A", 3, 1),
             ("S", 3, 2),
             ("D", 3, 3),
             ("Space", 5, 6),
+            ("ControlRight", 5, 11),
+            ("fn", 5, 12),
             ("ArrowUp", 4, 15),
             ("ArrowRight", 5, 16),
         ] {
@@ -181,8 +190,6 @@ mod tests {
             assert_eq!(canonical_coord(&name), typing_coord(code));
         }
         for unsupported in [
-            "Fn",
-            "Mode",
             "ScrollLock",
             "LightBar",
             "F13",
