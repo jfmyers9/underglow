@@ -16,13 +16,16 @@ on F1–F12. The saved v9 setup is the compatibility case for this work.
 - [Edit and expected results](phase-12/battery-edits.json) exercise 20% and 35% cutoffs on the light bar.
 - [Implementation sequence](#implementation-sequence) lists six independently testable steps.
 
-**12.1 and 12.2 implemented.** The Rust engine reads v1–v10. Studio now
+**Implemented through 12.3.** The Rust engine reads v1–v10. Studio now
 [groups adjacent layers](../studio/README.md#group-layers-and-change-their-target)
-and edits a shared target. See the [storage contract](setup-format.md#layer-groups-in-v10),
+and edits a shared target. [Link thresholds](../studio/README.md#link-a-battery-cutoff)
+shares one value across numeric Show when comparisons. See the [storage contract](setup-format.md#layer-groups-in-v10),
 [block operations](../src/layer_groups/edit.rs) and
 [desktop test](../studio/tests/groups-smoke.js). The current Battery status
 starter creates a flat v9 setup. Group its three layers manually for now.
-The role recognition, linked controls and reusable presets below are planned.
+[Shared edits](../src/layer_groups/thresholds.rs) resolve each reference again
+on Apply. An imported Battery status group can edit both cutoffs in one action.
+Role recognition, grouped starter insertion and reusable presets remain planned.
 
 ## First use
 
@@ -422,7 +425,7 @@ layer fails before a document can replace the active setup.
 Then add persistence, snapshot and protocol tests, including inactive
 library entries and older clients. Advertise the capability only after
 the engine can validate both kinds and save and restore them safely.
-The existing starter continues to emit v9 until the grouped editor is ready.
+The existing starter continues to emit v9 until Phase 12.4.
 
 ## Verification plan
 

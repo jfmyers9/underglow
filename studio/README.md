@@ -231,9 +231,8 @@ Review the overlaps, then apply. One **Undo** reverses the whole edit.
 | Not charging at 30% or above, or a missing reading | Underlying layer or dark |
 
 The [starter](../examples/battery-context.json) adds three independent layers
-above your existing ones. Select **Low battery → Show when → Edit** to change
-the amber interval. To move the red boundary too, edit **Critical battery**
-separately.
+above your existing ones. To adjust the boundary between red and amber in
+one place, [link the two 15% conditions](#link-a-battery-cutoff).
 
 ### Group layers and change their target
 
@@ -264,7 +263,35 @@ The first upgrade backs up the library. Opening a flat setup preserves its
 format. The Battery status starter still uses v9 until you group it. Removing the last
 group restores the setup’s minimum format. Other grouped setups in the
 library can still require v10. Imported [Battery status groups](../docs/phase-12/battery-status.v10.json)
-have fixed roles. Ungroup them to change roles independently.
+have fixed roles. Editing an individual condition that breaks a role requires
+confirmation to convert the group to a custom group.
+
+### Link a battery cutoff
+
+1. Choose **Group** and select **Charging pulse**, **Critical battery** and
+   **Low battery**. Name the group and choose **Create group**.
+2. On the group header, open **Shared thresholds → Link thresholds**.
+   Name the control **Critical below**.
+3. Check **Critical battery · Battery level < 15%** and
+   **Low battery · Battery level ≥ 15%**. Leave the 30% upper limit unchecked.
+   Confirm the shared value and choose **Link conditions**. If the two values
+   differ, Studio asks for a common replacement.
+4. Open **Critical below**, enter **20** and choose **Apply changes**.
+   With charging off, 19.99% now shows red and 20% shows amber. The amber
+   interval still ends at 30%. **Undo** restores both previous values.
+
+You can also open the control from either member’s **Show when** panel.
+**Unlink** keeps every current value. Removing or changing a linked row
+requires a review of the links that will be removed. Cancel keeps the draft
+intact. Save the setup to keep the links for next time.
+
+Each custom group can have eight shared controls. Each links 2–64 numeric
+conditions on the same signal. A repeated comparison on the same layer and
+signal is ambiguous. Choose other conditions or edit the duplicates first.
+System percentages accept two decimal places. API and command fields accept
+three decimal places in the signal’s own unit, including negative values.
+For a group saved with the built-in Battery status roles, open **Battery
+cutoffs** to adjust the critical and warning limits together.
 
 ### Try a battery state
 

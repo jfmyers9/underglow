@@ -18,6 +18,11 @@
       .find(b=>b.offsetWidth && !b.disabled && b.textContent.trim()===label))).click();
   }
   const press = async selector=>(await wait(selector,()=>find(selector))).click();
+  async function input(label,value) {
+    const field=await wait(label,()=>find('dialog [aria-label="'+label+'"]'));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,value);
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  }
   const arrows = ()=>all(".cap.lit").length===4 && all(".cap.lit").every(k=>k.dataset.key.startsWith("arrow"));
   const bar = ()=>!all(".cap.lit").length &&
     find(".indicator-bar")?.style.getPropertyValue("--rgb").replace(/\s/g,"")==="255,170,0";
@@ -81,6 +86,49 @@
     await wait("all off",()=>!find(".cap.lit") && find(".group-inspector .badge")?.textContent==="Off");
     await click("↶ Undo");
     await wait("undo disable",arrows);
+    // A fixed 22% battery crosses the cutoff when both linked comparisons move.
+    const color = rgb=>arrows() && all(".cap.lit").every(k=>k.style.getPropertyValue("--rgb").replace(/\s/g,"")===rgb);
+    const control=".shared-thresholds .member-detail";
+    await click("Link thresholds");
+    await input("Control name","Critical below");
+    const choices=all(".threshold-choice input");
+    await wait("numeric comparisons only",()=>choices.length===3);
+    choices[0].click();
+    choices[2].click();
+    await wait("unequal values need replacement",()=>find(".threshold-form .primary").disabled &&
+      find('.threshold-form [aria-label="Shared value"]').value==="" && find(".threshold-form .warning"));
+    choices[2].click();
+    choices[1].click();
+    await wait("common 15% threshold",()=>find('.threshold-form [aria-label="Shared value"]').value==="15" &&
+      find(".threshold-form .primary").getBoundingClientRect().bottom<=innerHeight &&
+      find("dialog").scrollWidth<=find("dialog").clientWidth+1);
+    await click("Link conditions","dialog");
+    await wait("saved link",()=>find(control)?.textContent.includes("15%") && color("255,170,0"));
+    await press(control);
+    await input("Shared value","25.001");
+    await wait("reject fractional basis point",()=>find(".threshold-form .primary").disabled);
+    await input("Shared value","25");
+    await wait("two changes in review",()=>all(".threshold-choice").every(c=>c.textContent.includes("→ 25%")));
+    await click("Apply changes","dialog");
+    await wait("critical preview",()=>find(control)?.textContent.includes("25%") && color("255,35,35"));
+    await click("↶ Undo");
+    await wait("undo shared change",()=>find(control)?.textContent.includes("15%") && color("255,170,0"));
+    await press(".group-children .layer:last-child button");
+    await press('[aria-label="Edit Show when"]');
+    await wait("linked field read only",()=>find('.rule-row:nth-child(2) input')?.readOnly);
+    await press('[aria-label="Remove condition 2"]');
+    await wait("review unlink",()=>find(".link-review") && find(".condition-form .primary").disabled);
+    await press(".link-review input");
+    await click("Apply","dialog");
+    await wait("single layer edit",()=>!find("dialog") && all(".rule-evidence li").length===2);
+    await click("↶ Undo");
+    await click("Edit Critical below",".show-when");
+    await input("Shared value","20");
+    await click("Apply changes","dialog");
+    await wait("shared lower bound",()=>find(".rule-evidence")?.textContent.includes("≥ 20%"));
+    await press(".group-children .layer:nth-child(2) button");
+    await wait("shared upper bound",()=>find(".rule-evidence")?.textContent.includes("< 20%"));
+    await press(".group-title");
     await click("Duplicate group");
     await click("Duplicate","dialog");
     await wait("two blocks",()=>all(".layer-group").length===2 && all(".layer").length===6);
@@ -112,6 +160,13 @@
     await wait("reopened",()=>all(".group-children .layer").length===3 &&
       find(".group-title")?.textContent.startsWith("Battery lights") && bar());
     await press(".group-title");
+    await wait("reopened threshold",()=>find(control)?.textContent.includes("20%"));
+    await press(control);
+    await click("Unlink","dialog");
+    await click("Confirm unlink","dialog");
+    await wait("unlink keeps light bar",()=>!find("dialog") && !find(control) && bar());
+    await click("↶ Undo");
+    await wait("undo unlink",()=>find(control)?.textContent.includes("20%"));
     await click("Ungroup");
     await click("Ungroup","dialog");
     await wait("flat light bar",()=>!find(".layer-group") && all(".layer").length===3 && bar());

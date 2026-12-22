@@ -1,3 +1,4 @@
+import { affectedControls, memberEdit } from "./thresholdLinks";
 import { parentOf, type LayerGroup } from "./groups";
 import { PulseEditor } from "./PulseEditor";
 import { useRef, useState } from "react";
@@ -126,17 +127,17 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
 
 export function Inspector({ draft, layer, edit, sources, namedKeys, value, band, visibility, parent, selectGroup }: {
   parent?:LayerGroup; selectGroup:(id:string)=>void;
-  visibility: Pick<React.ComponentProps<typeof ShowWhen>, "open" | "inspect" | "result">;
+  visibility: Pick<React.ComponentProps<typeof ShowWhen>, "open" | "inspect" | "result" | "openThreshold">;
   band:number|null;
   value:number|null;
   namedKeys: string[];
-  draft: Draft; layer: Layer; edit: (edit: Edit, group?: string) => void; sources: (newSignal: boolean) => void;
+  draft: Draft; layer: Layer; edit: (edit: Edit, group?: string, reviewed?:string) => void; sources: (newSignal: boolean) => void;
 }) {
   const gesture = useRef<string | undefined>(undefined);
   const [relink, setRelink] = useState("");
   const locked = parent?.kind==="battery-status";
-  const linked = parent?.kind==="custom" && parent.parameters?.some(p=>p.comparisons.some(c=>c.layer_id===layer.id));
-  const [removing,setRemoving] = useState(false);
+  const linked = affectedControls(parent,layer);
+  const [removing,setRemoving] = useState<string>();
   const view = layer.visualization!;
   const signal = draft.signals.find(s => s.id === view.signal);
   const fields = [...draft.api_signals, ...draft.command_signals];
@@ -165,9 +166,10 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
       {parent && <button className="link" onClick={()=>selectGroup(parent.id)}>↑ {parent.name}</button>}
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
-    {locked ? <div className="block"><b>Battery status member</b>
-      <p>Select the group to change its target. Ungroup to edit roles and conditions independently.</p>
-    </div> : <ShowWhen draft={draft} layer={layer} {...visibility}/>}
+    <ShowWhen draft={draft} layer={layer} {...visibility}/>
+    {locked && <div className="block"><b>Battery status member</b>
+      <p>Select the group to change its target or shared cutoffs.</p>
+    </div>}
     {view.kind==="signal-pulse" && <PulseEditor key={view.signal} id={layer.id}
       pulse={view.pulse} signal={signal} field={field} edit={edit}/>}
     {view.kind==="threshold-indicator" && <ThresholdEditor key={view.signal} id={layer.id} signal={view.signal}
@@ -238,14 +240,17 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band,
         onPointerUp={() => gesture.current = undefined}
         onChange={e => change({kind:"brightness", brightness:e.currentTarget.valueAsNumber}, gesture.current)}/>
     </div>
+    </>}
     <div className="block">
-      {linked ? <p>Ungroup to remove this linked layer.</p> : removing ? <>
+      {removing ? <>
         <p>Remove {layer.name}? {parent?.kind==="custom" && parent.members.length===2 &&
           "The remaining layer will be ungrouped."} Signals stay in this setup.</p>
-        <button onClick={()=>setRemoving(false)}>Cancel</button>
-        <button className="remove" onClick={()=>change({kind:"remove"})}>Confirm removal</button>
-      </> : <button className="link remove" onClick={() => parent ? setRemoving(true) : change({kind:"remove"})}>Remove layer</button>}
-    </div></>}
+        {locked && <p>Convert Battery status to a custom group and remove this role. The remaining layers keep their rules.</p>}
+        {!!linked.length && <p>Also unlink {linked.map(p=>p.name).join(", ")}. Other conditions keep their values.</p>}
+        <button onClick={()=>setRemoving(undefined)}>Cancel</button>
+        <button className="remove" onClick={()=>edit(memberEdit(parent,layer,{kind:"remove"}),undefined,removing)}>Confirm removal</button>
+      </> : <button className="link remove" onClick={() => parent ? setRemoving(draft.generation) : change({kind:"remove"})}>Remove layer</button>}
+    </div>
   </aside>;
 }
 

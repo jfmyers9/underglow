@@ -164,6 +164,20 @@ impl TryFrom<ConditionWire> for Condition {
 }
 
 impl Comparison {
+    /// Use the same operator and numeric bounds as a saved condition.
+    pub(crate) fn with_value(self, value: i64) -> Result<Self, &'static str> {
+        let n = Milli::new(value)?;
+        Ok(match self {
+            Self::Lt(_) => Self::Lt(n),
+            Self::Lte(_) => Self::Lte(n),
+            Self::Gt(_) => Self::Gt(n),
+            Self::Gte(_) => Self::Gte(n),
+            Self::Eq(_) => Self::Eq(n),
+            Self::Ne(_) => Self::Ne(n),
+            Self::IsOn | Self::IsOff => return Err("Only numeric comparisons have thresholds."),
+        })
+    }
+
     pub fn parts(self) -> (Operator, Option<i64>) {
         use Comparison::*;
         match self {

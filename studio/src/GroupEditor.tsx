@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Dialog } from "./Dialog";
+import { SharedThresholds, type OpenThreshold } from "./SharedThresholds";
 import { Field } from "./Inspector";
 import { Keyboard } from "./Keyboard";
 import { layerReason } from "./conditions";
@@ -19,7 +20,8 @@ function describe(target?:Target) {
   return coverage(target);
 }
 
-export function GroupInspector({draft,group,layers,edit,select,readings,review}:{
+export function GroupInspector({draft,group,layers,edit,select,readings,review,openThreshold}:{
+  openThreshold:OpenThreshold;
   draft:Draft; group:LayerGroup; layers:Layer[]; edit:EditorEdit; select:(id:string)=>void;
   readings?:Record<string,VisualizationReading>; review:(action:Review)=>void;
 }) {
@@ -35,6 +37,7 @@ export function GroupInspector({draft,group,layers,edit,select,readings,review}:
           onClick={()=>edit({kind:"group",id:group.id,change:{kind:"enable",enabled}})}>
           {enabled?"Enable all":"Disable all"}</button>)}</div>
     </div>
+    <SharedThresholds draft={draft} group={group} layers={layers} open={openThreshold}/>
     <div className="block">
       <div className="line"><b>Shared target</b><span>{describe(target)}</span></div>
       {!target && <p>Members use different keys or key orders. Changing the target replaces all of them.</p>}

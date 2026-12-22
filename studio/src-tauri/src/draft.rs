@@ -7,6 +7,7 @@ use underglow::control::{self, Action, SaveMode, StudioBase, StudioInfo};
 use underglow::layer_groups::{
     LayerGroup,
     edit::{self as groups, Direction, GroupChange},
+    thresholds,
 };
 use underglow::meter::{
     FieldProvider, FieldSample, FieldSignal, MetricSample, Milli, NumericRange, ReadingSample,
@@ -46,6 +47,20 @@ pub enum PreviewValue {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
+    #[serde(rename = "edit-battery-status")]
+    BatteryCutoffs {
+        id: String,
+        critical_milli: i64,
+        warning_milli: i64,
+        target: Option<LayerTarget>,
+    },
+    ResolveLayer {
+        id: String,
+        group_id: String,
+        unlink: Vec<String>,
+        convert_battery: bool,
+        change: Change,
+    },
     CreateGroup {
         name: String,
         members: Vec<String>,
@@ -797,6 +812,42 @@ impl Draft {
                 stops,
                 temperature,
             } => add_scale(&mut doc, signal, target, stops.clone(), *temperature)?,
+            Edit::BatteryCutoffs {
+                id,
+                critical_milli,
+                warning_milli,
+                target,
+            } => {
+                thresholds::battery(
+                    &mut doc,
+                    id,
+                    *critical_milli,
+                    *warning_milli,
+                    target.as_ref().map(LayerTarget::target).as_ref(),
+                )?;
+            }
+            Edit::ResolveLayer {
+                id,
+                group_id,
+                unlink,
+                convert_battery,
+                change,
+            } => {
+                let next = match change {
+                    Change::SetConditions { group, .. } => Some(group),
+                    Change::ClearCondition | Change::Remove => None,
+                    _ => return Err("Review a condition edit or layer removal.".into()),
+                };
+                thresholds::prepare_member_edit(
+                    &mut doc,
+                    id,
+                    group_id,
+                    next,
+                    unlink,
+                    *convert_battery,
+                )?;
+                edit_layer(&mut doc, id, change)?;
+            }
             Edit::CreateGroup { name, members } => groups::create(&mut doc, name, members)?,
             Edit::Group { id, change } => groups::change(&mut doc, id, change)?,
             Edit::Layer { id, change } => edit_layer(&mut doc, id, change)?,
@@ -1165,6 +1216,11 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
         .ok_or("Layer no longer exists.")?;
     if doc.layers[i].renderer.signal_id().is_none() {
         return Err("This layer is read-only.".into());
+    }
+    // Even if every reference lives on this layer, use the shared control
+    // or a reviewed unlink to change its values.
+    if let Change::SetConditions { group, .. } = change {
+        thresholds::check_conditions(doc, &doc.layers[i], group)?;
     }
     match change {
         Change::ClearCondition => doc.layers[i].show_when = None,

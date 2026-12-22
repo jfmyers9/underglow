@@ -356,3 +356,26 @@ dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--
   .editor .group-title small { display:block; font-size:11px }
   .editor .layer-actions .primary { flex:none }
 }
+
+.shared-thresholds .member-detail { justify-content:space-between; gap:10px }
+.shared-thresholds .member-detail b { color:#dbcaff; font-variant-numeric:tabular-nums }
+.editor .shared-link { margin-top:5px; text-align:left; justify-content:start; overflow-wrap:anywhere }
+.editor dialog:has(.threshold-form) { width:min(500px,94vw); padding:18px 20px }
+.threshold-form { display:flex; flex-direction:column; gap:12px; max-height:calc(94vh - 96px) }
+.threshold-form .rule-list { grid-template-columns:minmax(0,1fr); align-content:start }
+.threshold-form label { color:#d0ccdf; overflow-wrap:anywhere; min-width:0 }
+.threshold-form input:not([type]) { margin-top:5px }
+.threshold-form .threshold-choice, .condition-form .link-review {
+  display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; background:var(--soft);
+  border:1px solid transparent; color:var(--ink)
+}
+.threshold-choice:has(input), .condition-form .link-review { cursor:pointer }
+.threshold-choice input, .link-review input { accent-color:var(--accent); flex:none }
+.threshold-form .threshold-choice[data-picked=true] { background:#352c4b; border-color:#70599b }
+.threshold-choice:has(:disabled) { opacity:.7; cursor:default }
+.threshold-values { display:flex; gap:12px }
+.threshold-values > label { flex:1 }
+.threshold-form .actions, .threshold-form p { margin:0 }
+.threshold-form .warning, .condition-form .link-review { color:#ffd5a6 }
+.threshold-form [role=alert] { color:#ffb8ad }
+.condition-form .rule-value input[readonly] { color:#dac6ff; background:#302941 }

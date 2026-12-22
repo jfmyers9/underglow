@@ -1,4 +1,4 @@
-import { selectionAfter, type Selection, type LayerGroup } from "./groups";
+import { selectionAfter, type Selection, type LayerGroup, type ComparisonRef } from "./groups";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
@@ -89,8 +89,13 @@ export type PreviewInput = {id:string; value:
   | {kind:"system"; value_bp:number} | {kind:"field"; value_milli:number}
   | {kind:"unavailable"} | {kind:"live"}};
 export type GroupChange = Extract<Change,{kind:"move"|"enable"|"name"|"set-target"|"remove"}> |
-  {kind:"duplicate"|"ungroup"};
+  {kind:"duplicate"|"ungroup"} |
+  {kind:"link-thresholds"; name:string; signal_id:string; comparisons:ComparisonRef[]; value_milli:number} |
+  {kind:"update-threshold"; parameter_id:string; name:string; value_milli:number} |
+  {kind:"unlink-threshold"; parameter_id:string};
 export type Edit =
+  | {kind:"edit-battery-status";id:string;critical_milli:number;warning_milli:number;target?:Target}
+  | {kind:"resolve-layer";id:string;group_id:string;unlink:string[];convert_battery:boolean;change:Change}
   | { kind:"create-group"; name:string; members:string[] }
   | { kind:"group"; id:string; change:GroupChange }
   | {kind:"simulate-batch"; inputs:PreviewInput[]}

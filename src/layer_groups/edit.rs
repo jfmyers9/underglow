@@ -1,6 +1,6 @@
 //! Mutate a draft candidate only. The caller recomputes the minimum schema
 //! and compiles the complete result before publishing it.
-use super::{LayerGroup, MAX_LAYERS, SetupDocument, label};
+use super::{ComparisonRef, LayerGroup, MAX_LAYERS, SetupDocument, label, thresholds};
 use crate::setup::{Renderer, Target};
 use serde::Deserialize;
 use std::{collections::BTreeMap, ops::Range};
@@ -8,10 +8,32 @@ use std::{collections::BTreeMap, ops::Range};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum GroupChange {
-    Name { name: String },
-    Move { up: bool },
-    Enable { enabled: bool },
-    SetTarget { target: Target },
+    LinkThresholds {
+        name: String,
+        signal_id: String,
+        comparisons: Vec<ComparisonRef>,
+        value_milli: Option<i64>,
+    },
+    UpdateThreshold {
+        parameter_id: String,
+        name: String,
+        value_milli: i64,
+    },
+    UnlinkThreshold {
+        parameter_id: String,
+    },
+    Name {
+        name: String,
+    },
+    Move {
+        up: bool,
+    },
+    Enable {
+        enabled: bool,
+    },
+    SetTarget {
+        target: Target,
+    },
     Duplicate,
     Ungroup,
     Remove,
@@ -168,6 +190,20 @@ pub fn change(doc: &mut SetupDocument, id: &str, change: &GroupChange) -> Result
         .ok_or("Group no longer exists.")?;
     let block = bounds(doc, group);
     match change {
+        GroupChange::LinkThresholds {
+            name,
+            signal_id,
+            comparisons,
+            value_milli,
+        } => thresholds::link(doc, group, name, signal_id, comparisons, *value_milli)?,
+        GroupChange::UpdateThreshold {
+            parameter_id,
+            name,
+            value_milli,
+        } => thresholds::update(doc, group, parameter_id, name, *value_milli)?,
+        GroupChange::UnlinkThreshold { parameter_id } => {
+            thresholds::unlink(doc, group, parameter_id)?
+        }
         GroupChange::Name { name } => match &mut doc.layer_groups[group] {
             LayerGroup::Custom { name: title, .. }
             | LayerGroup::BatteryStatus { name: title, .. } => *title = display_name(name)?,
@@ -263,7 +299,7 @@ pub fn remove_layer(doc: &mut SetupDocument, i: usize) -> Result<(), String> {
             .flat_map(|p| &p.comparisons)
             .any(|link| link.layer_id == *id)
         {
-            return Err("Ungroup before removing a layer with linked thresholds.".into());
+            return Err("Review the linked thresholds before removing this layer.".into());
         }
         members.retain(|member| member != id);
         if members.len() < 2 {

@@ -1,13 +1,24 @@
 import { useRef, useState } from "react";
-import type { Condition, ConditionGroup, Draft, Edit, Layer, VisualizationReading } from "./draft";
+import type { OpenThreshold } from "./SharedThresholds";
+import { affectedControls, memberEdit, ownerOf } from "./thresholdLinks";
+import { parentOf, type LayerGroup } from "./groups";
+import type { Condition, ConditionGroup, Draft, Layer, VisualizationReading, useDraft } from "./draft";
 import { overlaps } from "./scale";
 import { Dialog } from "./Dialog";
 import { display, nativeValue, override, type ApiReading, type Metric, type SourceReading } from "./signals";
 import { activationText, canMatch, conditionRows, layerReason, comparison, conditionInputs, groupChange, type RuleRow, operators, switches, visibility, type Input } from "./conditions";
 
-export function ShowWhen({draft, layer, result, open, inspect}: {
+function shared(group:LayerGroup|undefined,layer:Layer,row?:Condition) {
+  if (!row || !group || !("value_milli" in row)) return;
+  if (group.kind==="battery-status") return {name:"Battery cutoffs",id:undefined};
+  return ownerOf(group,layer,row);
+}
+
+export function ShowWhen({draft, layer, result, open, inspect, openThreshold}: {
+  openThreshold:OpenThreshold;
   draft:Draft; layer:Layer; result?:VisualizationReading; open:()=>void; inspect:(id:string)=>void;
 }) {
+  const parent=parentOf(draft,layer.id);
   const group = layer.show_when;
   const multiple = group && group.conditions.length > 1;
   const rows=conditionRows(draft,layer,result);
@@ -28,13 +39,17 @@ export function ShowWhen({draft, layer, result, open, inspect}: {
         </div>
         {reason && <p className="rule-reason">{reason}</p>}
         <ol className="rule-evidence" aria-label="Condition results">
-          {rows.map((row,index)=><li key={index} data-verdict={row.verdict}>
+          {rows.map((row,index)=>{
+            const control=shared(parent,layer,group.conditions[index]);
+            return <li key={index} data-verdict={row.verdict}>
             <div className="line">
               <span>{row.label}</span>
               {row.verdict && <strong>{{pass:"Pass", fail:"Fail", unknown:"Unknown"}[row.verdict]}</strong>}
             </div>
             <small>{row.verdict && row.source+" · "}{row.actual}</small>
-          </li>)}
+            {parent && control && <button className="link shared-link"
+              onClick={()=>openThreshold(parent,control.id)}>Edit {control.name}</button>}
+          </li>;})}
         </ol>
       </div>
       {rows.map((row,index)=>rows.findIndex(r=>r.id===row.id)===index &&
@@ -48,7 +63,7 @@ export function ShowWhen({draft, layer, result, open, inspect}: {
 
 type Props = {
   layer:Layer; draft:Draft; error:string;
-  edit:(edit:Edit)=>Promise<Draft|undefined>; close:()=>void; sources:()=>void;
+  edit:ReturnType<typeof useDraft>["edit"]; openThreshold:OpenThreshold; close:()=>void; sources:()=>void;
   sample:(metric:Metric)=>SourceReading;
   apiSample:(signal:Draft["api_signals"][number])=>ApiReading;
   commandSample:(signal:Draft["command_signals"][number])=>ApiReading;
@@ -75,6 +90,9 @@ const empty = (key:number):Row => ({key,id:"",op:"gte",text:""});
 export function ConditionDialog(props:Props) {
   const {draft,layer,edit,close,error,sources} = props;
   const saved = layer.show_when;
+  const parent=parentOf(draft,layer.id);
+  const [generation]=useState(draft.generation);
+  const [confirmed,setConfirmed]=useState("");
   const inputs = conditionInputs(draft);
   const [mode,setMode] = useState<ConditionGroup["match"]>(saved?.match ?? "all");
   const [rows,setRows] = useState<Row[]>(()=>saved?.conditions.map((c,key)=>({
@@ -90,17 +108,34 @@ export function ConditionDialog(props:Props) {
   const clashes = change && possible && layer.target ? draft.layers.filter(other=>
     other.id!==layer.id && overlaps(layer.target!,other) && canMatch(inputs,group,other.show_when)) : [];
   const selected = inputs.filter(s=>rows.some(r=>r.id===s.id));
-  const disabled = pending || full || !change || (!saved && !rows.length);
+  const unchanged=mode===saved?.match && rows.length===saved.conditions.length && rows.every((row,i)=>{
+    const c=saved.conditions[i];
+    return row.id===c.signal_id && row.op===c.op && (!("value_milli" in c) || row.text===String(c.value_milli/1000));
+  });
+  const affected=affectedControls(parent,layer,group);
+  const convert=parent?.kind==="battery-status";
+  const review=change && !unchanged && (convert || affected.length) ? JSON.stringify(change) : "";
+  const disabled = pending || full || !change || (!saved && !rows.length) ||
+    (convert && unchanged) || (!!review && review!==confirmed);
   function add() {
     setRows([...rows,empty(next.current++)]);
   }
   function update(key:number, patch:Partial<RuleRow>) {
-    setRows(rows.map(row=>row.key===key ? {...row,...patch} : row));
+    setRows(rows.map(row=>{
+      if (row.key!==key) return row;
+      const updated={...row,...patch};
+      const original=saved?.conditions[key];
+      if (original && "value_milli" in original && original.signal_id===updated.id &&
+        original.op===updated.op && shared(parent,layer,original)) {
+        updated.text=String(original.value_milli/1000);
+      }
+      return updated;
+    }));
   }
   async function apply() {
     if (disabled || !change) return;
     setPending(true);
-    const accepted = await edit({kind:"layer",id:layer.id,change});
+    const accepted = await edit(memberEdit(parent,layer,change),undefined,generation);
     if (accepted) close();
     else setPending(false);
   }
@@ -123,6 +158,9 @@ export function ConditionDialog(props:Props) {
           const input = inputs.find(s=>s.id===row.id);
           const charging = input?.metric==="battery.charging";
           const current = input && reading(input,props);
+          const original=saved?.conditions[row.key];
+          const control=original && original.signal_id===row.id && original.op===row.op ?
+            shared(parent,layer,original) : undefined;
           const invalid = !!input && !!row.text && !comparison(input,row.op,row.text);
           const help = "condition-help-"+row.key;
           return <div key={row.key} className="rule-row" role="group" aria-label={"Condition "+(index+1)}>
@@ -159,15 +197,18 @@ export function ConditionDialog(props:Props) {
                 </select>
               </label>}
               {input && !charging && <label className="rule-value">Value{input.unit && " · "+input.unit}
-                <input aria-label="Condition value" aria-describedby={help} inputMode="decimal"
+                <input readOnly={!!control} aria-label="Condition value" aria-describedby={control?undefined:help} inputMode="decimal"
                   value={row.text} maxLength={24} placeholder={input.metric?"0–100":"Number"}
                   aria-invalid={invalid} onChange={e=>update(row.key,{text:e.currentTarget.value})}/>
               </label>}
             </div>
+            {control && parent && (unchanged ?
+              <button type="button" className="link shared-link" onClick={()=>props.openThreshold(parent,control.id)}>
+                Edit {control.name}</button> : <small>Shared value · {control.name}. Finish these changes before editing the control.</small>)}
             {input && current && <div className="condition-reading">
               <span>{current.status}</span><output aria-label="Current condition value">{current.text}</output>
             </div>}
-            {input && !charging && <p id={help} className={invalid?"invalid":""}>
+            {input && !control && !charging && <p id={help} className={invalid?"invalid":""}>
               {input.metric?"Use 0–100% with up to two decimal places." :
                 "Use the raw value with up to three decimal places, even outside the display range."}
             </p>}
@@ -187,6 +228,12 @@ export function ConditionDialog(props:Props) {
       {!!clashes.length && <p className="rule-overlap" title={clashes.map(l=>l.name).join(", ")}>
         May light the same keys as {clashes[0].name}{clashes.length>1?" and "+(clashes.length-1)+" more":""}. Check layer order.
       </p>}
+      {review && <label className="link-review">
+        <input type="checkbox" checked={confirmed===review}
+          onChange={e=>setConfirmed(e.currentTarget.checked?review:"")}/>
+        <span>{convert?"Convert Battery status to a custom group. This removes its shared cutoffs." :
+          "Unlink "+affected.map(p=>p.name).join(", ")+" across this group."} Other layers keep their current rules.</span>
+      </label>}
       {error && <p role="alert" className="invalid">{error}</p>}
       <div className="actions">
         <button type="button" disabled={pending} onClick={close}>Cancel</button>

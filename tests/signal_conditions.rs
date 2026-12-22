@@ -562,7 +562,7 @@ fn preview_evidence_preserves_order_health_and_activation_with_bounded_size() {
 
 #[test]
 fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
-    // Exercise the persisted result independently of the future group editor.
+    // Build the expected document independently from the published fixture.
     let fixture: Value =
         serde_json::from_str(include_str!("../docs/phase-12/battery-edits.json")).unwrap();
     let mut doc: Value =
@@ -576,7 +576,19 @@ fn edited_group_hits_only_the_light_bar_at_custom_boundaries() {
             }
         }
     }
-    let doc: SetupDocument = serde_json::from_value(doc).unwrap();
+    let expected: SetupDocument = serde_json::from_value(doc).unwrap();
+    let mut doc: SetupDocument =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    let edit = &fixture["edit"];
+    underglow::layer_groups::thresholds::battery(
+        &mut doc,
+        edit["id"].as_str().unwrap(),
+        edit["critical_milli"].as_i64().unwrap(),
+        edit["warning_milli"].as_i64().unwrap(),
+        Some(&serde_json::from_value(edit["target"].clone()).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(doc, expected);
     let mut grouped = CompiledSetup::compile(&doc).unwrap();
     let mut plain = doc.clone();
     plain.layer_groups.clear();

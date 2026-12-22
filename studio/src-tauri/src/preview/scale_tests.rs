@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-fn edit(editor: &mut Editor, value: Value) -> Result<Value, String> {
+pub(super) fn edit(editor: &mut Editor, value: Value) -> Result<Value, String> {
     let edit: Edit = serde_json::from_value(value).map_err(|e| e.to_string())?;
     let view = editor.edit(&editor.draft.view().generation, edit, None)?;
     Ok(json!(view))

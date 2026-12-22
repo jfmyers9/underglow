@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLiveSamples } from "./useLiveSamples";
-import { blocks, sharedTarget } from "./groups";
+import { blocks, sharedTarget, type LayerGroup } from "./groups";
+import { ThresholdDialog, type OpenThreshold } from "./SharedThresholds";
 import { LayerStack } from "./LayerStack";
 import { GroupDialog, GroupInspector, type GroupReview, type Review } from "./GroupEditor";
 import { hex, useDraft, useFrame, sameOrigin, type Origin } from "./draft";
@@ -30,6 +31,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const [picker, setPicker] = useState<{ initial?: string; bind?: boolean; weather?: boolean; wash?:boolean }>({});
   const [brightness, setBrightness] = useState(255);
   const layer = draft?.layers.find(l => l.id === selected);
+  const [threshold,setThreshold]=useState<{group:LayerGroup;parameterId?:string;generation:string}>();
   const [groupReview, setGroupReview] = useState<GroupReview>();
   const stack = draft ? blocks(draft) : [];
   const block = stack.find(b => b.group?.id===selectedGroup);
@@ -98,6 +100,11 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   }, [draft, modal, visible, loading]);
   if (!draft) return <p role="status">{error || "Opening Studio…"}</p>;
 
+  const openThreshold:OpenThreshold=(group,parameterId)=>{
+    setError("");
+    close();
+    setThreshold({group,parameterId,generation:draft.generation});
+  };
   const review = (action:Review)=>{
     setError("");
     setGroupReview({...action,generation:draft.generation});
@@ -272,10 +279,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
           <output>{brightness} / 255</output></div>
       </div>
       {block?.group ? <GroupInspector key={formEpoch+":"+selectedGroup} draft={draft} edit={edit} select={select}
-        group={block.group} layers={block.layers} readings={evidence?.visualizations} review={review}/>
+        group={block.group} layers={block.layers} openThreshold={openThreshold} readings={evidence?.visualizations} review={review}/>
         : layer && visualization ? <Inspector parent={parent} selectGroup={selectGroup} key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
         value={result?.value_milli ?? (result?.value_bp!=null ? result.value_bp*10 : null)}
-        visibility={{result, inspect:id=>sources(id), open:()=>{setError("");setModal("condition");}}}
+        visibility={{result, openThreshold, inspect:id=>sources(id), open:()=>{setError("");setModal("condition");}}}
         band={alert?.band??null} namedKeys={keys.map(([name]) => name)}
         sources={bind => sources(bind ? undefined : visualization.signal, bind)}/>
         : <aside className="inspector"><div className="block">
@@ -284,10 +291,12 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
+    {threshold && <ThresholdDialog {...threshold} draft={draft} edit={edit} error={error}
+      close={()=>{setThreshold(undefined);setError("");}}/>}
     {groupReview && <GroupDialog action={groupReview} draft={draft} keys={keys} selected={selected}
       group={block?.group} layers={block?.layers??[]} edit={edit} error={error}
       close={()=>{setGroupReview(undefined);setError("");}}/>}
-    {modal === "condition" && layer && <ConditionDialog layer={layer} draft={draft}
+    {modal === "condition" && layer && <ConditionDialog openThreshold={openThreshold} layer={layer} draft={draft}
       sample={sample} apiSample={apiSample} commandSample={commandSample} edit={edit}
       error={error} close={close} sources={()=>sources()}/>}
     {modal === "new" && <Dialog title="New setup" close={close}>

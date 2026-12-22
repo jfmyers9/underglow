@@ -1,6 +1,7 @@
 //! Layer groups organize a contiguous part of the existing render stack.
 //! The children own every render value, including linked condition operands.
 pub mod edit;
+pub mod thresholds;
 use crate::{
     setup::{
         Activation, BlendMode, Layer, MAX_LAYERS, Metric, Renderer, SetupDocument, label, token,
@@ -156,12 +157,17 @@ fn rows(layer: &Layer) -> &[Condition] {
 
 /// Row order is editable. A link must resolve to exactly one numeric row.
 fn operand(layer: &Layer, signal: &str, op: Operator) -> Result<i64, &'static str> {
-    let mut matching = rows(layer)
+    resolve(rows(layer), signal, op).map(|(_, value)| value)
+}
+
+fn resolve(rows: &[Condition], signal: &str, op: Operator) -> Result<(usize, i64), &'static str> {
+    let mut matching = rows
         .iter()
-        .filter(|r| r.signal_id == signal && r.comparison.parts().0 == op);
+        .enumerate()
+        .filter(|(_, r)| r.signal_id == signal && r.comparison.parts().0 == op);
     let value = matching
         .next()
-        .and_then(|r| r.comparison.parts().1)
+        .and_then(|(index, r)| r.comparison.parts().1.map(|n| (index, n)))
         .ok_or("missing numeric comparison")?;
     if matching.next().is_some() {
         return Err("ambiguous numeric comparison");

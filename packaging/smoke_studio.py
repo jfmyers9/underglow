@@ -595,6 +595,9 @@ def check_scale_editors(folder, home, env):
                 check(saved['schema_version'] == 10 and group['kind'] == 'custom'
                       and group['members'] == [layer['id'] for layer in saved['layers']]
                       and len(group['members']) == 3 and len(saved['signals']) == 2
+                      and len(group['parameters']) == 1 and len(group['parameters'][0]['comparisons']) == 2
+                      and all(saved['layers'][i]['show_when']['conditions'][1]['value_milli'] == 20000
+                              for i in (0, 1))
                       and all(layer['target']['keys'] == ['LightBar'] for layer in saved['layers']),
                       'incorrect saved custom group')
             elif mode == 'conditions':

@@ -1,8 +1,12 @@
-import type { Draft, Layer, Target } from "./draft";
+import type { Condition, Draft, Layer, Target } from "./draft";
+
+export type NumericCondition = Extract<Condition,{value_milli:number}>;
+export type ComparisonRef = {layer_id:string; op:NumericCondition["op"]};
+export type Parameter = {id:string; name:string; signal_id:string; comparisons:ComparisonRef[]};
 
 export type LayerGroup = { id: string; name: string } & (
   | { kind: "battery-status"; members: { low: string; critical: string; charging: string } }
-  | { kind: "custom"; members: string[]; parameters?: { name: string; comparisons: {layer_id:string}[] }[] }
+  | { kind: "custom"; members: string[]; parameters?: Parameter[] }
 );
 export type Selection = {kind:"group" | "layer"; id:string};
 export type Block = { group?: LayerGroup; layers: Layer[] };
