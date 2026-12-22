@@ -24,6 +24,7 @@ mod sdk;
 mod signals;
 mod source_store;
 mod toys;
+mod visualization_store;
 
 use underglow::{effects, layout, render, scenes};
 

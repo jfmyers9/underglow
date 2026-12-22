@@ -14,6 +14,7 @@ import { covers } from "./scale";
 import { BatteryLimits } from "./BatteryControls";
 import { BatteryStatus } from "./BatteryStatus";
 import { TemperatureWash } from "./TemperatureWash";
+import { MyVisualizations } from "./MyVisualizations";
 import { Sources } from "./Sources";
 import { fieldTokens } from "./liveSamples";
 import { type ApiSignal, type CommandSignal } from "./draft";
@@ -25,7 +26,7 @@ import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
 type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
-type Modal = "battery-add" | "battery-new" | "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
+type Modal = "visualizations" | "save-visualization" | "battery-add" | "battery-new" | "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, selectedGroup, selectGroup, edit, loading, error, setError, formEpoch, stackEpoch } = useDraft(active, refresh);
@@ -291,7 +292,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             onChange={e => setBrightness(e.currentTarget.valueAsNumber)}/>
           <output>{brightness} / 255</output></div>
       </div>
-      {block?.group ? <GroupInspector key={formEpoch+":"+selectedGroup} draft={draft} edit={edit} select={select}
+      {block?.group ? <GroupInspector save={()=>{setError("");setModal("save-visualization");}} key={formEpoch+":"+selectedGroup} draft={draft} edit={edit} select={select}
         group={block.group} layers={block.layers} openThreshold={openThreshold} readings={evidence?.visualizations} review={review}/>
         : layer?.solid ? <SolidInspector key={layer.id} layer={layer} color={layer.solid} edit={edit}/>
         : layer && visualization ? <Inspector parent={parent} selectGroup={selectGroup} key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
@@ -365,7 +366,10 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       setup={()=>{setPicker({weather:true,wash:true});setModal("sources");}}/>}
     {(modal==="battery-new" || modal==="battery-add") && <BatteryStatus draft={draft} layer={layer}
       newSetup={modal==="battery-new"} edit={edit} close={close} error={error}/>}
-    {modal === "sources" && <Sources key={generation} battery={()=>{setError("");setModal("battery-add");}} wash={picker.wash} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
+    {(modal==="visualizations" || modal==="save-visualization") && <MyVisualizations
+      engine={generation} supported={!!output?.visualizations} draft={draft} keys={keys} edit={edit} close={close}
+      error={error} sources={()=>sources()} save={modal==="save-visualization"?block:undefined}/>}
+    {modal === "sources" && <Sources visualizations={()=>{setError("");setModal("visualizations");}} key={generation} battery={()=>{setError("");setModal("battery-add");}} wash={picker.wash} commands={!!output?.commands} changed={refresh} apiActivation={!!output?.apiActivation} focus={focus} commandSample={commandSample} apiSample={apiSample} apiReadings={!!output?.apiReadings} api={!!output?.apiSources} fixtures={!!output?.apiFixtures} weather={picker.weather} draft={draft} keys={keys} sample={sample} generation={generation}
       edit={edit} error={error} close={close} initial={picker.initial} bind={picker.bind ? layer : undefined}/>}
     {(modal === "discard" || modal === "load") && <Dialog title="Discard draft changes?" close={close}>
       <p>{modal === "load" ? "Load the active setup from the engine" : "Restore the original draft"} and clear undo history. This cannot be undone.</p>

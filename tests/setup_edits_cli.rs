@@ -2456,6 +2456,41 @@ fn condition_only_providers(grouped: bool) {
                 command_revision: (provider == "command").then_some(1),
             }
         };
+        if grouped {
+            use underglow::control::visualizations::Operation;
+            let item = underglow::visualizations::Item::capture(
+                &document,
+                "pair",
+                "saved".into(),
+                "Warnings".into(),
+            )
+            .unwrap();
+            let catalog = |command| {
+                control::request(
+                    &dir,
+                    Action::Visualizations {
+                        generation: guard().generation,
+                        command,
+                    },
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                catalog(Operation::Create {
+                    revision: 0,
+                    item: Box::new(item.clone())
+                })["ok"],
+                true
+            );
+            let reviewed = catalog(Operation::Get {
+                id: item.id.clone(),
+            });
+            assert_eq!(reviewed["visualizations"]["item"], json!(item));
+            let encoded = fs::read_to_string(dir.join("visualizations.json")).unwrap();
+            assert!(!encoded.contains("connection_id") && !encoded.contains("field_id"));
+            assert_eq!(fs::read(&path).unwrap(), command);
+            assert!(!dir.join("api-sources.json").exists());
+        }
         let before = h.disk();
         let mut stale = guard();
         stale.source_revision = None;
@@ -2678,4 +2713,285 @@ fn studio_v10_active_group_save_restart_and_invalid_replacement() {
         json!(expected)
     );
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn visualization_catalog_is_private_revision_checked_and_independent_of_setup_state() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use underglow::{
+        control::{
+            self, Action,
+            visualizations::{FEATURE, Operation::*},
+        },
+        visualizations::Item,
+    };
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let path = dir.join("visualizations.json");
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    assert!(info.features.iter().any(|f| f == FEATURE));
+    let before = h.disk();
+    let send = |generation: &str, command| {
+        control::request(
+            &dir,
+            Action::Visualizations {
+                generation: generation.into(),
+                command,
+            },
+        )
+        .unwrap()
+    };
+    let session = &info.generation;
+    let list = send(session, List);
+    assert_eq!(list["visualizations"], json!({"revision":0,"items":[]}));
+    assert!(!path.exists());
+    let doc =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    let item = Item::capture(
+        &doc,
+        "battery-status",
+        "travel".into(),
+        "Travel battery".into(),
+    )
+    .unwrap();
+    let create = |revision, id: &str| {
+        let mut v = item.clone();
+        v.id = id.into();
+        Create {
+            revision,
+            item: Box::new(v),
+        }
+    };
+    for (n, id) in ["travel", "second"].into_iter().enumerate() {
+        let reply = send(session, create(n as u64, id));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert!(reply["visualizations"].get("item").is_none());
+        assert_eq!(
+            reply["visualizations"]["items"][n]["name"],
+            "Travel battery"
+        );
+        assert_eq!(reply["visualizations"]["revision"], n + 1);
+        assert_eq!(reply["status"]["state"], "paused");
+    }
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let saved = fs::read(&path).unwrap();
+    for op in [
+        create(2, "second"),
+        create(1, "third"),
+        Delete {
+            revision: 2,
+            id: "travel".into(),
+            confirmed: false,
+        },
+        Rename {
+            revision: 1,
+            id: "travel".into(),
+            name: "outdated".into(),
+        },
+    ] {
+        assert_eq!(send(session, op)["ok"], false);
+        assert_eq!(fs::read(&path).unwrap(), saved);
+    }
+    assert_eq!(h.disk(), before);
+    h.stop();
+    h.start();
+    assert_eq!(send(session, create(2, "stale"))["ok"], false);
+    let current = control::discover(&dir).unwrap().studio.unwrap().generation;
+    let get = || {
+        send(
+            &current,
+            Get {
+                id: "travel".into(),
+            },
+        )
+    };
+    assert_eq!(get()["visualizations"]["item"], json!(item));
+    assert_eq!(
+        send(
+            &current,
+            Rename {
+                revision: 2,
+                id: "travel".into(),
+                name: "Commute".into()
+            }
+        )["ok"],
+        true
+    );
+    assert_eq!(get()["visualizations"]["item"]["name"], "Commute");
+    assert_eq!(
+        send(
+            &current,
+            Delete {
+                revision: 3,
+                id: "travel".into(),
+                confirmed: true
+            }
+        )["ok"],
+        true
+    );
+    assert!(get()["visualizations"].get("item").is_none());
+    assert_eq!(
+        send(&current, List)["visualizations"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // A full catalog can still be read. A rejected addition leaves its bytes intact.
+    let items: Vec<_> = (0..underglow::visualizations::MAX_ITEMS)
+        .map(|n| {
+            let mut v = item.clone();
+            v.id = format!("item-{n}");
+            v
+        })
+        .collect();
+    let full =
+        serde_json::to_vec(&json!({"schema_version":1,"revision":64,"items":items})).unwrap();
+    fs::write(&path, &full).unwrap();
+    assert_eq!(
+        send(&current, List)["visualizations"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        64
+    );
+    assert_eq!(send(&current, create(64, "overflow"))["ok"], false);
+    assert_eq!(fs::read(&path).unwrap(), full);
+    // A competing source writer holds the same runtime lock.
+    let guard = fs::File::open(&dir).unwrap();
+    guard.try_lock().unwrap();
+    assert_eq!(
+        send(
+            &current,
+            Delete {
+                revision: 64,
+                id: "item-0".into(),
+                confirmed: true
+            }
+        )["ok"],
+        false
+    );
+    assert_eq!(fs::read(&path).unwrap(), full);
+    drop(guard);
+    for bytes in [
+        b"{".to_vec(),
+        br#"{"schema_version":2,"revision":0,"items":[]}"#.to_vec(),
+        vec![b' '; underglow::visualizations::MAX_BYTES + 1],
+    ] {
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(send(&current, List)["ok"], false);
+        assert_eq!(send(&current, create(0, "another"))["ok"], false);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    h.stop();
+    h.start();
+    let current = control::discover(&dir).unwrap().studio.unwrap().generation;
+    assert_eq!(send(&current, List)["ok"], false);
+    assert!(h.show()["document"].is_object());
+    let backup = dir.join("backup.json");
+    fs::rename(&path, &backup).unwrap();
+    fs::write(&backup, &saved).unwrap();
+    symlink(&backup, &path).unwrap();
+    assert_eq!(send(&current, List)["ok"], false);
+    assert_eq!(send(&current, create(2, "unsafe"))["ok"], false);
+    assert_eq!(fs::read(&backup).unwrap(), saved);
+    assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+}
+
+#[test]
+fn studio_v10_two_insertions_reopen_without_the_original_preset() {
+    use underglow::{
+        control::{self, Action, SaveMode, StudioBase, visualizations::Operation},
+        layer_groups::thresholds,
+        setup::{SetupDocument, Target},
+        visualizations::Item,
+    };
+    let mut h = Harness::new(include_str!("../examples/layers-profile.toml"));
+    let dir = h.dir.join("runtime");
+    let info = control::discover(&dir).unwrap().studio.unwrap();
+    let active = info.active_setup.unwrap();
+    let catalog = |command| {
+        control::request(
+            &dir,
+            Action::Visualizations {
+                generation: info.generation.clone(),
+                command,
+            },
+        )
+        .unwrap()
+    };
+    let mut battery: SetupDocument =
+        serde_json::from_str(include_str!("../docs/phase-12/battery-status.v10.json")).unwrap();
+    thresholds::battery(&mut battery, "battery-status", 20_000, 35_000, None).unwrap();
+    let item = Item::capture(
+        &battery,
+        "battery-status",
+        "travel".into(),
+        "Travel battery".into(),
+    )
+    .unwrap();
+    assert_eq!(
+        catalog(Operation::Create {
+            revision: 0,
+            item: Box::new(item)
+        })["ok"],
+        true
+    );
+    let get = catalog(Operation::Get {
+        id: "travel".into(),
+    });
+    let saved: Item = serde_json::from_value(get["visualizations"]["item"].clone()).unwrap();
+    let cpu: SetupDocument =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    let mut first = saved.insert(&cpu, &Default::default(), None).unwrap();
+    let group = first.layer_groups[0].id().to_owned();
+    thresholds::battery(&mut first, &group, 24_000, 35_000, None).unwrap();
+    let bar: Target =
+        serde_json::from_value(json!({"kind":"selection","keys":["LightBar"]})).unwrap();
+    let both = saved
+        .insert(&first, &Default::default(), Some(&bar))
+        .unwrap();
+    let reply = control::request(
+        &dir,
+        Action::StudioSave {
+            mode: SaveMode::Create,
+            expected: StudioBase {
+                generation: info.generation.clone(),
+                id: active.id,
+                revision: active.revision,
+                library_revision: info.library_revision,
+                source_revision: None,
+                command_revision: None,
+            },
+            document: both.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let before = h.disk();
+    assert_eq!(
+        catalog(Operation::Delete {
+            revision: 1,
+            id: "travel".into(),
+            confirmed: true
+        })["ok"],
+        true
+    );
+    assert_eq!(h.disk(), before);
+    h.stop();
+    h.start();
+    let reopened: SetupDocument = serde_json::from_value(h.show()["document"].clone()).unwrap();
+    assert_eq!(reopened.layers, both.layers);
+    assert_eq!(reopened.signals, both.signals);
+    assert_eq!(reopened.layer_groups, both.layer_groups);
+    assert_eq!(reopened.layers[0], cpu.layers[0]);
+    for (index, cutoff) in [(1, 24_000), (4, 20_000)] {
+        assert_eq!(
+            json!(reopened.layers[index])["show_when"]["conditions"][1]["value_milli"],
+            cutoff
+        );
+    }
 }

@@ -189,21 +189,34 @@ fn duplicate(doc: &mut SetupDocument, group: usize, block: Range<usize>) -> Resu
     }
     let mut copy = doc.layer_groups[group].clone();
     let mut layers = doc.layers[block.clone()].to_vec();
-    let mut ids = BTreeMap::new();
-    let mut available = (1..)
-        .map(|n| format!("layer-{n}"))
-        .filter(|id| doc.layers.iter().all(|l| l.id != *id));
-    for layer in &mut layers {
-        let id = available.next().unwrap();
-        ids.insert(layer.id.clone(), id.clone());
-        layer.id = id;
-    }
     let mut name = copy.name().to_owned();
     while name.len() + " copy".len() > 128 {
         name.pop();
     }
     name.push_str(" copy");
-    match &mut copy {
+    reidentify(doc, &mut copy, &mut layers, name);
+    doc.layers.splice(block.end..block.end, layers);
+    doc.layer_groups.insert(group + 1, copy);
+    Ok(())
+}
+
+/// Remap a validated block, including every parameter reference, into a new ID space.
+pub(crate) fn reidentify(
+    doc: &SetupDocument,
+    copy: &mut LayerGroup,
+    layers: &mut [crate::setup::Layer],
+    name: String,
+) {
+    let mut ids = BTreeMap::new();
+    let mut available = (1..)
+        .map(|n| format!("layer-{n}"))
+        .filter(|id| doc.layers.iter().all(|l| l.id != *id));
+    for layer in layers {
+        let id = available.next().unwrap();
+        ids.insert(layer.id.clone(), id.clone());
+        layer.id = id;
+    }
+    match copy {
         LayerGroup::Custom {
             id,
             name: title,
@@ -235,9 +248,6 @@ fn duplicate(doc: &mut SetupDocument, group: usize, block: Range<usize>) -> Resu
             }
         }
     }
-    doc.layers.splice(block.end..block.end, layers);
-    doc.layer_groups.insert(group + 1, copy);
-    Ok(())
 }
 
 pub fn change(doc: &mut SetupDocument, id: &str, change: &GroupChange) -> Result<(), String> {

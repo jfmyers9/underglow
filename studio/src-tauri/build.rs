@@ -25,6 +25,8 @@ fn main() {
         "engine_status",
         "live_samples",
         "smoke_presented",
+        "visualizations",
+        "insert_visualization",
         "open_editor",
         "edit_draft",
         "load_active",

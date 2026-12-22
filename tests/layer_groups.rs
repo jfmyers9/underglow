@@ -460,3 +460,149 @@ fn reviewing_custom_conversion_preserves_ids_and_rejects_partial_groups() {
     assert_eq!(doc.layer_groups[0].id(), "group-1");
     assert_eq!(json!(&doc.layer_groups[0])["kind"], "battery-status");
 }
+
+#[test]
+fn saved_battery_reuses_only_exact_inputs_and_inserts_independent_blocks() {
+    use underglow::{setup::Target, visualizations::Item};
+    let doc = document();
+    let item = Item::capture(
+        &doc,
+        "battery-status",
+        "travel".into(),
+        "Travel battery".into(),
+    )
+    .unwrap();
+    let mut dest: SetupDocument =
+        serde_json::from_str(include_str!("../examples/cpu-meter.json")).unwrap();
+    dest.layers[0].id = "layer-1".into();
+    dest.signals.push(doc.signals[0].clone());
+    dest.signals[1].min_bp = 500;
+    dest.signals[1].id = "signal-1".into();
+    dest.schema_version = dest.minimum_schema_version();
+    dest.validate().unwrap();
+    let first = item.insert(&dest, &Default::default(), None).unwrap();
+    assert_eq!(first.signals.len(), 4);
+    assert_eq!(first.signals[1], dest.signals[1]);
+    assert_eq!(first.layers[0], dest.layers[0]);
+    let bar: Target =
+        serde_json::from_value(json!({"kind":"selection","keys":["LightBar"]})).unwrap();
+    let mut both = item
+        .insert(&first, &Default::default(), Some(&bar))
+        .unwrap();
+    assert_eq!(both.signals, first.signals);
+    assert_eq!(both.layers[..4], first.layers);
+    assert_eq!(both.layer_groups[0], first.layer_groups[0]);
+    assert_eq!(both.layer_groups[1].name(), "Travel battery");
+    assert!(both.layers[4..].iter().all(|l| l.target == bar));
+    both.layers[4].enabled = false;
+    both.validate().unwrap();
+    assert!(both.layers[1].enabled && item.layers[0].enabled);
+    CompiledSetup::compile(&both).unwrap();
+    let mut duplicate = doc.signals[0].clone();
+    duplicate.id = "duplicate".into();
+    both.signals.push(duplicate);
+    assert!(item.insert(&both, &Default::default(), None).is_err());
+    let slot = item.slots[0].id.clone();
+    let bad = [(slot.clone(), "signal-1".to_owned())].into();
+    assert!(item.insert(&both, &bad, None).is_err());
+    let chosen = [(slot, "duplicate".to_owned())].into();
+    let resolved = item.insert(&both, &chosen, None).unwrap();
+    for layer in &resolved.layers[7..] {
+        assert_eq!(layer.renderer.signal_id(), Some("duplicate"));
+    }
+    let first_row = &resolved.layers[7].show_when.as_ref().unwrap().conditions[1];
+    assert_eq!(first_row.signal_id, "duplicate");
+}
+
+#[test]
+fn custom_preset_rewrites_links_and_explicit_condition_only_fields_without_source_identity() {
+    use underglow::{layer_groups::LayerGroup, meter::FieldProvider, visualizations::Item};
+    let mut source = custom();
+    source["signals"].as_array_mut().unwrap().extend([
+        json!({"id":"origin-api","name":"Weather","source":"api","unit":"°C","min_milli":-20000,"max_milli":50000,
+            "connection_id":"private-connection","field_id":"private-selector"}),
+        json!({"id":"origin-cmd","name":"Disk","source":"command","unit":"%","min_milli":0,"max_milli":100000,
+            "connection_id":"private-command","field_id":"private-output"}),
+    ]);
+    source["layer_groups"][0]["parameters"][0]["signal_id"] = json!("origin-api");
+    for i in 0..2 {
+        source["layers"][i]["show_when"]["conditions"][1]["signal_id"] = json!("origin-api");
+    }
+    source["layers"][0]["enabled"] = json!(false);
+    source["layers"][0]["show_when"]["conditions"][0] =
+        json!({"signal_id":"origin-cmd","op":"gt","value_milli":10000});
+    let doc: SetupDocument = serde_json::from_value(source).unwrap();
+    let item = Item::capture(&doc, "warnings", "saved".into(), "Warnings".into()).unwrap();
+    let json = serde_json::to_string(&item).unwrap();
+    for secret in [
+        "connection_id",
+        "field_id",
+        "origin-",
+        "private-",
+        "battery-low",
+        "battery-critical",
+    ] {
+        assert!(!json.contains(secret));
+    }
+    assert_eq!(item.slots.len(), 4);
+    let mut dest = document();
+    dest.field_signals = doc.field_signals.clone();
+    for field in &mut dest.field_signals {
+        field.id = field.name.clone();
+        field.connection_id = "new-source".into();
+        field.field_id = "new-field".into();
+    }
+    let mut choices = std::collections::BTreeMap::new();
+    for slot in &item.slots {
+        if matches!(slot.input, underglow::visualizations::Input::Field { .. }) {
+            assert!(item.insert(&dest, &choices, None).is_err());
+            choices.insert(slot.id.clone(), slot.name.clone());
+        }
+    }
+    let next = item.insert(&dest, &choices, None).unwrap();
+    assert_eq!(next.field_signals, dest.field_signals);
+    assert_eq!(next.required_fields(FieldProvider::Api).count(), 1);
+    assert_eq!(next.required_fields(FieldProvider::Command).count(), 0);
+    assert!(!next.layers[3].enabled);
+    let LayerGroup::Custom { parameters, .. } = &next.layer_groups[1] else {
+        panic!()
+    };
+    assert_eq!(parameters[0].signal_id, "Weather");
+    for (i, link) in parameters[0].comparisons.iter().enumerate() {
+        assert_eq!(link.layer_id, next.layers[3 + i].id);
+    }
+    for key in ["provider", "unit", "bounds"] {
+        let mut incompatible = dest.clone();
+        let field = &mut incompatible.field_signals[0];
+        match key {
+            "provider" => field.provider = FieldProvider::Command,
+            "unit" => field.unit = "°F".into(),
+            _ => field.range = dest.field_signals[1].range,
+        }
+        assert!(item.insert(&incompatible, &choices, None).is_err());
+    }
+}
+
+#[test]
+fn capture_rejects_external_activation_and_nonportable_payloads() {
+    use underglow::{setup::Activation, visualizations::Item};
+    let mut doc: SetupDocument = serde_json::from_value(custom()).unwrap();
+    let capture =
+        |d: &SetupDocument| Item::capture(d, "warnings", "saved".into(), "Warnings".into());
+    let mut item = capture(&doc).unwrap();
+    assert_eq!(item.layers.len(), 2);
+    let mut wire = json!(item);
+    wire["slots"][0]["input"]["connection_id"] = json!("bad");
+    assert!(serde_json::from_value::<Item>(wire).is_err());
+    let mut extra = item.slots[0].clone();
+    extra.id = "extra".into();
+    item.slots.push(extra);
+    assert!(item.validate().is_err());
+    doc.layers[1].enabled = false;
+    doc.layers[1].activation = Activation::WhileState {
+        source: "external".into(),
+        instance: None,
+        state: None,
+    };
+    assert!(capture(&doc).unwrap_err().contains("Critical battery"));
+}

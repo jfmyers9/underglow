@@ -16,8 +16,8 @@ function color(layer:Layer) {
 
 // Group recognition, pending limit edits and the saved group all describe the
 // same roles. This legend never substitutes factory colors for customized ones.
-function Intervals({draft,group,critical,warning}:{
-  draft:Draft; group:BatteryGroup; critical:number; warning:number;
+export function Intervals({draft,group,critical,warning}:{
+  draft:Pick<Draft,"layers">; group:BatteryGroup; critical:number; warning:number;
 }) {
   const c=critical/1000,w=warning/1000;
   const roles=[

@@ -30,6 +30,8 @@
     "allow-engine-status",
     "allow-live-samples",
     "allow-smoke-presented",
+    "allow-visualizations",
+    "allow-insert-visualization",
     "allow-open-editor",
     "allow-edit-draft",
     "allow-load-active",

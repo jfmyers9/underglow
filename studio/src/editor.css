@@ -405,3 +405,18 @@ dialog:has(.sources) > .line { padding:14px 22px; border-bottom:1px solid var(--
 .warning-color input[type=color] { width:28px; height:28px; padding:1px; border:0; background:none; cursor:pointer }
 .editor .warning-color input:not([type]) { font:12px monospace; height:31px }
 .editor .battery-output { font-weight:550; color:#e2d9ff; margin:10px 0 0 }
+
+.editor dialog:has(.preset-dialog) { width:min(560px,94vw) }
+.editor dialog:has(.preset-dialog .group-picker) { width:min(750px,94vw) }
+.preset-dialog { margin:0; border:none; padding:0; min-width:0; display:grid; gap:14px; font-size:13px }
+.preset-dialog p { margin:0; line-height:1.5; color:#c9c7d7 }
+.preset-dialog [role=alert], .preset-dialog .invalid { color:#ffb8ad }
+.preset-dialog .actions { position:sticky; bottom:-22px; padding:12px 0; margin:0; background:var(--surface); flex-wrap:wrap }
+.preset-dialog small { display:block; color:#b8b4c8; margin-top:3px }
+.preset-dialog label, .preset-members, .preset-inputs > div { display:grid; gap:6px; min-width:0 }
+.preset-dialog select { max-width:100%; min-width:0; text-overflow:ellipsis }
+.preset-dialog .line > select { width:75% }
+.preset-dialog .reuse { padding:0 0 12px }
+.preset-inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:8px }
+.preset-inputs > div, .preset-members .line { padding:10px; background:var(--soft); border-radius:8px; align-content:start }
+.preset-inputs span { color:#ddd0ff }

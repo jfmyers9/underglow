@@ -78,6 +78,21 @@ before going back to v9.
 Use matching Studio and engine builds for live RAM and battery readings.
 The CPU meter still works with older CPU-only engines.
 
+## Reuse a saved group
+
+With a disposable paused library, [save Travel battery](../studio/README.md#reuse-a-visualization-in-another-setup)
+at 20% and 35% on the light bar. Open a blank setup and review the preset.
+Expect three layers and two new signals. Add the group. Change only this
+copy’s critical cutoff to 24%. Add Travel battery again, choosing the arrows.
+Expect six layers and two signals, with 20% and 35% on the selected copy.
+At 22% off charge the bar should be red and the arrows amber.
+
+Rename and delete the preset. Both instances should remain. One Undo should
+remove only the second insertion. The [compact WebView test](../studio/tests/groups-smoke.js)
+runs this flow with simulated battery readings. For a custom group with a
+condition-only command or API field, verify that review requires an explicit
+compatible destination signal and creates no new source or approval.
+
 ## Battery status trial
 
 Start with lighting paused. Choose **New setup → Battery status → Create

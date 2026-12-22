@@ -270,6 +270,8 @@ struct Status {
 }
 #[derive(Serialize)]
 struct Response {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visualizations: Option<control::visualizations::Reply>,
     ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     api: Option<control::api::Reply>,
@@ -830,6 +832,7 @@ impl Runtime {
             control::SIGNAL_PULSE_FEATURE.into(),
             control::SIGNAL_CONDITIONS_FEATURE.into(),
             control::LAYER_GROUPS_FEATURE.into(),
+            control::visualizations::FEATURE.into(),
             "studio-sample".into(),
             control::SAMPLES_FEATURE.into(),
             control::api::FEATURE.into(),
@@ -1485,7 +1488,8 @@ impl Runtime {
                 return Err("Command sources require an engine identity check".into());
             }
             Action::Api { .. } => return Err("API commands require a generation check".into()),
-            Action::StudioSave { .. }
+            Action::Visualizations { .. }
+            | Action::StudioSave { .. }
             | Action::StudioPause { .. }
             | Action::StudioResume { .. } => {
                 return Err("Studio mutations require an engine identity check".into());
@@ -1849,6 +1853,7 @@ pub fn run(
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error.into()),
             };
+            let mut visualizations = None;
             let mut command_reply = None;
             let mut source_request = false;
             let mut api = None;
@@ -1877,6 +1882,19 @@ pub fn run(
                 if request.schema_version != control::SCHEMA_VERSION {
                     reason = Some(StudioReason::Incompatible);
                     return Err("unsupported protocol version".into());
+                }
+                if let Action::Visualizations {
+                    generation: expected,
+                    command,
+                } = request.action
+                {
+                    source_request = true;
+                    if expected != generation {
+                        return Err("The engine restarted. Reopen My visualizations.".into());
+                    }
+                    visualizations =
+                        Some(crate::visualization_store::handle(&runtime.dir, command)?);
+                    return Ok(());
                 }
                 if let Action::CommandSources {
                     generation: expected,
@@ -2112,6 +2130,7 @@ pub fn run(
                 Ok(())
             })();
             let response = Response {
+                visualizations,
                 command: command_reply,
                 api,
                 ok: result.is_ok(),

@@ -47,6 +47,13 @@ pub enum PreviewValue {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
+    // Only the desktop host can supply the rechecked catalog item.
+    #[serde(skip)]
+    InsertVisualization {
+        item: Box<underglow::visualizations::Item>,
+        choices: BTreeMap<String, String>,
+        target: Option<Target>,
+    },
     #[serde(rename = "edit-battery-status")]
     BatteryCutoffs {
         id: String,
@@ -441,7 +448,7 @@ pub struct View {
 }
 
 #[derive(Serialize)]
-struct LayerView {
+pub(crate) struct LayerView {
     #[serde(skip_serializing_if = "Option::is_none")]
     show_when: Option<ConditionGroup>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -796,6 +803,11 @@ impl Draft {
     pub fn candidate(&self, edit: &Edit) -> Result<SetupDocument, String> {
         let mut doc = self.doc.clone();
         match edit {
+            Edit::InsertVisualization {
+                item,
+                choices,
+                target,
+            } => return item.insert(&doc, choices, target.as_ref()),
             Edit::New => return Ok(blank()),
             Edit::Dashboard => return dashboard(meter_template()?),
             Edit::LightBarDashboard => {

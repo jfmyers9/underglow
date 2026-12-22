@@ -43,6 +43,7 @@ struct Details {
     signal_pulse: bool,
     signal_conditions: bool,
     layer_groups: bool,
+    visualizations: bool,
     gradient_meter: bool,
     can_save: bool,
     can_resume: bool,
@@ -95,6 +96,11 @@ impl From<Result<Discovery, ControlError>> for Connection {
                         signal_pulse: info.supports_signal_pulse(),
                         signal_conditions: info.supports_signal_conditions(),
                         layer_groups: info.supports_layer_groups(),
+                        visualizations: info.supports_layer_groups()
+                            && info
+                                .features
+                                .iter()
+                                .any(|f| f == control::visualizations::FEATURE),
                         gradient_meter: info.features.iter().any(|f| f == "gradient-meter"),
                         can_save: info.features.iter().any(|f| f == "studio-save"),
                         can_resume: info.features.iter().any(|f| f == "studio-resume"),
@@ -329,6 +335,8 @@ fn main() {
             engine_status,
             live_samples,
             smoke::smoke_presented,
+            preview::presets::visualizations,
+            preview::presets::insert_visualization,
             preview::open_editor,
             preview::edit_draft,
             preview::load_active,

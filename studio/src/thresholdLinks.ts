@@ -54,7 +54,7 @@ export function memberEdit(group:LayerGroup|undefined, layer:Layer, change:Chang
   return {kind:"layer",id:layer.id,change};
 }
 
-export function batteryBounds(group:LayerGroup, draft:Draft) {
+export function batteryBounds(group:LayerGroup, draft:Pick<Draft,"layers">) {
   if (group.kind!=="battery-status") return;
   const low=draft.layers.find(l=>l.id===group.members.low);
   const rows=low?.show_when?.conditions;

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 pub mod api;
 pub mod command;
+pub mod visualizations;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 
@@ -85,6 +86,10 @@ fn parse_metrics<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Metri
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Action {
+    Visualizations {
+        generation: String,
+        command: visualizations::Operation,
+    },
     CommandSources {
         generation: String,
         command: command::Operation,

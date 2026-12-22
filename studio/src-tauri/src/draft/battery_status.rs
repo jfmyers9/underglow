@@ -1,6 +1,6 @@
 //! Instantiate the v9 layers and attach validated Battery status roles.
 use super::*;
-use underglow::setup::{MAX_LAYERS, MAX_SIGNALS};
+use underglow::{setup::MAX_LAYERS, visualizations::Slot};
 
 fn arrow_pulse(doc: &SetupDocument, layer: &Layer) -> bool {
     let Renderer::SignalPulse { signal_id, .. } = &layer.renderer else {
@@ -24,43 +24,6 @@ fn arrow_pulse(doc: &SetupDocument, layer: &Layer) -> bool {
             .signals
             .iter()
             .any(|s| s.id == *signal_id && s.metric == Metric::BatteryLevel)
-}
-
-fn resolve(
-    doc: &mut SetupDocument,
-    mut input: SignalDefinition,
-    choice: Option<&str>,
-) -> Result<String, String> {
-    let mut candidates = doc.signals.iter().filter(|s| {
-        s.metric == input.metric && s.min_bp == input.min_bp && s.max_bp == input.max_bp
-    });
-    if let Some(id) = choice {
-        return candidates
-            .find(|s| s.id == id)
-            .map(|s| s.id.clone())
-            .ok_or_else(|| format!("Choose a full-range {} signal.", input.name));
-    }
-    if let Some(signal) = candidates.next() {
-        if candidates.next().is_some() {
-            return Err(format!("Choose which {} signal to reuse.", input.name));
-        }
-        return Ok(signal.id.clone());
-    }
-    if doc.signals.len() + doc.field_signals.len() >= MAX_SIGNALS {
-        return Err("Battery status would exceed the 16-signal limit.".into());
-    }
-    input.id = fresh_signal(doc);
-    let name = input.name.clone();
-    let mut n = 2;
-    while doc.signals.iter().any(|s| s.name == input.name)
-        || doc.field_signals.iter().any(|s| s.name == input.name)
-    {
-        input.name = format!("{name} {n}");
-        n += 1;
-    }
-    let id = input.id.clone();
-    doc.signals.push(input);
-    Ok(id)
 }
 
 pub(super) fn insert(
@@ -93,7 +56,7 @@ pub(super) fn insert(
             Metric::BatteryCharging => charging,
             _ => return Err("Unexpected Battery status input.".into()),
         };
-        bindings.insert(input.id.clone(), resolve(doc, input, choice)?);
+        bindings.insert(input.id.clone(), Slot::resolve_system(doc, input, choice)?);
     }
     let bind = |id: &mut String| -> Result<(), String> {
         *id = bindings

@@ -8,7 +8,7 @@ import { Dialog } from "./Dialog";
 import { visualizationNames, sameOrigin, type Draft, type Edit, type Origin } from "./draft";
 
 export type Output = {
-  gradientMeter:boolean; layerGroups:boolean; signalConditions:boolean; signalPulse:boolean; thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
+  visualizations:boolean; gradientMeter:boolean; layerGroups:boolean; signalConditions:boolean; signalPulse:boolean; thresholdIndicator:boolean; colorScale:boolean; commands:boolean; commandActivation:boolean; commandFixtures:boolean; commandRevision: string | null;
   apiSources: boolean; apiActivation:boolean; apiReadings:boolean; apiFixtures: boolean;
   state: string; error: boolean; brightness: number;
   liveMetrics: string[]; batch: boolean; setupVersions: number[]; canSave: boolean; canResume: boolean; name?: string;

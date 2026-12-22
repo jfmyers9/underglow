@@ -21,8 +21,8 @@ function describe(target?:Target) {
   return coverage(target);
 }
 
-export function GroupInspector({draft,group,layers,edit,select,readings,review,openThreshold}:{
-  openThreshold:OpenThreshold;
+export function GroupInspector({save,draft,group,layers,edit,select,readings,review,openThreshold}:{
+  save:()=>void; openThreshold:OpenThreshold;
   draft:Draft; group:LayerGroup; layers:Layer[]; edit:EditorEdit; select:(id:string)=>void;
   readings?:Record<string,VisualizationReading>; review:(action:Review)=>void;
 }) {
@@ -38,6 +38,7 @@ export function GroupInspector({draft,group,layers,edit,select,readings,review,o
         <button key={String(enabled)} disabled={state===(enabled?"On":"Off")}
           onClick={()=>edit({kind:"group",id:group.id,change:{kind:"enable",enabled}})}>
           {enabled?"Enable all":"Disable all"}</button>)}</div>
+      <button onClick={save}>Save as visualization</button>
     </div>
     {candidate && !candidate.problem && <div className="block">
       <button onClick={()=>review({kind:"convert-battery"})}>Group as Battery status</button>

@@ -45,3 +45,4 @@ pub const DEFAULT_BRIGHTNESS: u8 = 255;
 #[cfg(test)]
 #[path = "../tests/fixtures/session_capabilities.rs"]
 mod session_capabilities;
+pub mod visualizations;

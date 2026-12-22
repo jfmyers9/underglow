@@ -16,7 +16,7 @@ on F1–F12. The saved v9 setup is the compatibility case for this work.
 - [Edit and expected results](phase-12/battery-edits.json) exercise 20% and 35% cutoffs on the light bar.
 - [Implementation sequence](#implementation-sequence) lists six independently testable steps.
 
-**Implemented through 12.4.** The Rust engine reads v1–v10. Studio now
+**Implemented through 12.5.** The Rust engine reads v1–v10. Studio now
 [groups adjacent layers](../studio/README.md#group-layers-and-change-their-target)
 and edits a shared target. [Link thresholds](../studio/README.md#link-a-battery-cutoff)
 shares one value across numeric Show when comparisons. See the [storage contract](setup-format.md#layer-groups-in-v10),
@@ -26,7 +26,10 @@ creates a v10 group. [Upgrade an existing trio](../studio/README.md#upgrade-an-e
 after reviewing its current values.
 [Shared edits](../src/layer_groups/thresholds.rs) resolve each reference again
 on Apply. Battery status groups can edit both cutoffs in one action and
-preview the applied boundaries. The reusable preset catalog is planned for 12.5.
+preview the applied boundaries. [My visualizations](../studio/README.md#reuse-a-visualization-in-another-setup)
+saves independent copies through the [engine catalog](../src/visualization_store.rs).
+The [shared model](../src/visualizations.rs) rewrites references and validates
+the complete destination before the editor commits an insertion.
 
 ## First use
 

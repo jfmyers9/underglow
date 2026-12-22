@@ -28,7 +28,7 @@ function uniqueName(draft: Draft, metric: Metric) {
 }
 
 type Props = {
-  battery:()=>void;
+  battery:()=>void; visualizations:()=>void;
   commandSample:(signal:Draft["command_signals"][number])=>ApiReading; commands:boolean;changed:()=>void;
   focus:(id?:string)=>void; apiReadings:boolean; apiSample:(signal:ApiSignal)=>ApiReading;
   api:boolean; apiActivation:boolean; fixtures:boolean; weather?:boolean; wash?:boolean;
@@ -100,7 +100,8 @@ export function Sources(props: Props) {
           </button>;
         })}
         {!props.bind && !props.weather && <>
-          <div className="label">Layer starter</div>
+          <div className="label">Visualizations</div>
+          <button className="add-api" onClick={props.visualizations}>My visualizations</button>
           <button className="add-api" onClick={props.battery}>
             <span>Battery status<small>Grouped · Arrow keys</small></span>
           </button>

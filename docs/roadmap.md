@@ -64,13 +64,15 @@ confirmed that the idle arrows reveal the wash while the CPU meter moves.
 Keep charging transitions, low-battery colors, hardware recovery, physical
 Linux and first-use checks on the [test plan](studio-testing.md#battery-status-trial).
 
-**Phase 12.4 · Grouped Battery status.** Studio can [group adjacent layers](../studio/README.md#group-layers-and-change-their-target)
+**Phase 12.5 · My visualizations.** Studio can [group adjacent layers](../studio/README.md#group-layers-and-change-their-target)
 and [link numeric conditions](../studio/README.md#link-a-battery-cutoff).
 Changing a cutoff updates every linked condition in one edit. The
 [Rust v10 format](setup-format.md#layer-groups-in-v10) preserves flat setups
 until you group their layers. [Battery status](../studio/README.md#add-battery-status-to-the-arrows)
 now starts grouped with critical and warning controls. Existing matching
-layers can be upgraded in place. Next comes the local preset catalog. See the [six-step plan](studio-phase-12-design.md#implementation-sequence).
+layers can be upgraded in place. [Save a group](../studio/README.md#reuse-a-visualization-in-another-setup)
+and insert independent copies in other setups. Package, performance and
+hardware trials are next in the [six-step plan](studio-phase-12-design.md#implementation-sequence).
 
 ### 1. Make the system dashboard easy to try and run
 

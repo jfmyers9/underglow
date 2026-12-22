@@ -11,6 +11,7 @@
       if (result) return result;
       await new Promise(resolve=>setTimeout(resolve,40));
     }
+    stage+=" "+(find("dialog [role=alert]")?.textContent??"");
     throw Error(stage);
   }
   async function click(label,scope="") {
@@ -111,6 +112,12 @@
     await wait("recolored both endpoints",()=>barIs("34,170,68"));
     await click("↶ Undo");
     await wait("restore amber",bar);
+    await click("Save as visualization");
+    await input("Visualization name","Travel battery");
+    await click("Save visualization","dialog");
+    await wait("private catalog saved",()=>find("dialog [role=status]")?.textContent.includes("Travel battery"));
+    await click("Done","dialog");
+    await wait("save preserves preview",()=>!find("dialog") && pair("20","35") && bar());
     await click("Save setup");
     await click("Save and select");
     await wait("saved battery",()=>find(".toolbar .badge")?.textContent==="Saved");
@@ -257,6 +264,49 @@
     await wait("converted custom",()=>pair("20","30") && bar());
     await click("↶ Undo");
     await wait("restore custom link",()=>find(control)?.textContent.includes("20%"));
+    await click("New setup");
+    await press(".starters .starter:last-child");
+    await wait("other setup",()=>find(".empty"));
+    const browse=async()=>{
+      await click("＋ Add layer");
+      await click("My visualizations","dialog");
+      await wait("catalog",()=>find("dialog .reuse b")?.textContent==="Travel battery");
+    };
+    const review=async()=>{
+      await browse();
+      await click("Review","dialog");
+      await wait("applied boundaries",()=>find("dialog .battery-intervals")?.textContent.includes("20% to below 35%"));
+      await wait("compact catalog",()=>find("dialog").scrollWidth<=find("dialog").clientWidth+1);
+    };
+    await review();
+    await wait("create both signals",()=>find("dialog").textContent.includes("3 / 64 layers · 2 / 16 signals"));
+    await click("Add group","dialog");
+    await wait("first copy",()=>!find("dialog") && pair("20","35") && bar());
+    await input("Critical below","24",".battery-limits");
+    await click("Apply cutoffs");
+    await wait("independent edit",()=>pair("24","35") && barIs("255,35,35"));
+    await review();
+    await wait("reuse both and warn of overlap",()=>find("dialog").textContent.includes("6 / 64 layers · 2 / 16 signals") &&
+      find("dialog").textContent.includes("may cover"));
+    const target=find('dialog [aria-label="Visualization target"]');
+    target.value="selection";
+    target.dispatchEvent(new Event("change",{bubbles:true}));
+    await click("Arrows","dialog");
+    await click("Add group","dialog");
+    await wait("two copies",()=>!find("dialog") && all(".layer-group").length===2 && pair("20","35") && arrows() && find(".indicator-bar.lit"));
+    await browse();
+    await click("Rename","dialog");
+    await input("Visualization name","Commuting");
+    await click("Rename","dialog");
+    await wait("rename preset only",()=>find("dialog .reuse b")?.textContent==="Commuting" &&
+      all(".group-title").every(b=>b.textContent.startsWith("Travel battery")));
+    await click("Delete","dialog");
+    await click("Confirm delete","dialog");
+    await wait("delete preset",()=>!find("dialog .reuse") && find("dialog [role=status]")?.textContent.includes("deleted"));
+    await press('dialog [aria-label="Close"]');
+    await wait("copies survive deletion",()=>!find("dialog") && all(".layer-group").length===2 && arrows());
+    await click("↶ Undo");
+    await wait("undo second insertion alone",()=>all(".layer-group").length===1 && barIs("255,35,35"));
     await finish("passed");
   } catch { await finish(stage); }
 })();

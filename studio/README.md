@@ -313,6 +313,35 @@ library can still require v10. Imported [Battery status groups](../docs/phase-12
 have fixed roles. Editing an individual condition that breaks a role requires
 confirmation to convert the group to a custom group.
 
+### Reuse a visualization in another setup
+
+1. Select the **Battery status** group header. Set **Critical below** to
+   20% and **Warning below** to 35%, then choose **Apply cutoffs**.
+2. Choose **Save as visualization**, enter **Travel battery**, and choose
+   **Save visualization**. Studio saves the applied settings, including
+   targets, colors and disabled layers. Pending edits and simulated readings
+   stay out of the saved copy. You can also save custom groups with linked
+   thresholds. External activation rules prevent capture.
+3. Open another setup or start a new one. Choose **Add layer → My
+   visualizations → Review** on Travel battery. Check the signals, targets
+   and any layers the copy may cover. Keep the original targets or choose
+   new ones, then select **Add group**.
+4. Edit the new group independently. **Undo** removes the insertion and
+   any signals it created in one step. **Save setup** and **Resume lighting**
+   remain separate steps.
+
+Studio reuses a system signal with the same metric and range, asks if
+several match, and creates one if there’s no match. For API and command
+inputs, choose an existing signal with the same provider, unit and bounds.
+If none match, use **Open Sources** to create one and return to the review.
+Connections, credentials, commands and approvals stay with the destination
+setup’s sources.
+
+**My visualizations** is local to this engine. Saving the same name again
+creates another entry. Renaming or deleting an entry leaves all inserted
+copies intact. Catalog changes persist independently of draft Undo.
+An engine without catalog support can still run [compatible grouped setups](../docs/setup-format.md#layer-groups-in-v10).
+
 ### Link a battery cutoff
 
 Use these steps for a custom group. New Battery status groups already have

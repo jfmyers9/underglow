@@ -365,6 +365,23 @@ Opening an older setup never groups layers automatically. Remove the last
 group and recompute the minimum version to return to a flat document.
 The whole library can still require v10 if another grouped copy remains.
 
+### Local visualizations
+
+The optional `studio-visualization-presets-v1` engine capability adds a
+private `visualizations.json` alongside `state.json`. Its version 1 envelope
+contains a separate revision and up to 64 [items](../src/visualizations.rs).
+Each item contains one group, its ordered layers and typed input slots.
+Renderer, condition and parameter references use local IDs. System slots
+carry a metric and bounds. Field slots carry a provider, unit and bounds.
+There are no references back to a preset in a setup. Inserting one creates
+ordinary v10 content.
+
+The catalog limit is 768 KiB, with 256 KiB per item. A missing file means an
+empty catalog. If the engine refuses to read it, preserve the file before
+updating the engine or restoring a matching owner-only backup with both
+apps stopped. The engine reads this file only for catalog requests. Setup
+loading and lighting continue independently.
+
 ### Live readings
 
 The engine samples CPU once a second and physical RAM every two seconds on

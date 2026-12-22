@@ -55,6 +55,10 @@ pub fn lock(dir: &FsPath) -> Result<File> {
 }
 
 pub fn private_read(dir: &FsPath, name: &str) -> Result<Option<Vec<u8>>> {
+    read_bounded(dir, name, LIMIT)
+}
+
+pub fn read_bounded(dir: &FsPath, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
     let owner = directory(dir)?.metadata().map_err(|_| Error::Store)?.uid();
     let file = match OpenOptions::new()
         .read(true)
@@ -71,19 +75,23 @@ pub fn private_read(dir: &FsPath, name: &str) -> Result<Option<Vec<u8>>> {
         return Err(Error::Store);
     }
     let mut bytes = vec![];
-    file.take(LIMIT as u64 + 1)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::Store)?;
-    if bytes.len() > LIMIT {
+    if bytes.len() > limit {
         return Err(Error::Store);
     }
     Ok(Some(bytes))
 }
 
 pub fn private_write(dir: &FsPath, name: &str, value: &impl Serialize) -> Result<()> {
+    write_bounded(dir, name, value, LIMIT)
+}
+
+pub fn write_bounded(dir: &FsPath, name: &str, value: &impl Serialize, limit: usize) -> Result<()> {
     let mut bytes = serde_json::to_vec(value).map_err(|_| Error::Definition)?;
     bytes.push(b'\n');
-    if bytes.len() > LIMIT {
+    if bytes.len() > limit {
         return Err(Error::Definition);
     }
     let tmp = dir.join(id(".source-tmp")?);

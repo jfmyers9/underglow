@@ -96,6 +96,7 @@ export type GroupChange = Extract<Change,{kind:"move"|"enable"|"name"|"set-targe
   {kind:"update-threshold"; parameter_id:string; name:string; value_milli:number} |
   {kind:"unlink-threshold"; parameter_id:string};
 export type Edit =
+  | {kind:"insert-visualization";engine:string;revision:string;id:string;choices:Record<string,string>;target?:Target}
   | {kind:"edit-battery-status";id:string;critical_milli:number;warning_milli:number;target?:Target}
   | {kind:"resolve-layer";id:string;group_id:string;unlink:string[];convert_battery:boolean;change:Change}
   | { kind:"group-battery-status"; members:string[]; name:string; custom_id?:string }
@@ -190,6 +191,10 @@ export function useDraft(active: Origin | null, refresh: () => void) {
           throw new Error("The draft has changed. Close this review and try again.");
         let next: Draft;
         switch (edit.kind) {
+          case "insert-visualization":
+            next = await invoke<Draft>("insert_visualization", {generation, engine:edit.engine, revision:edit.revision,
+              id:edit.id, choices:edit.choices, target:edit.target??null});
+            break;
           case "start":
             setLoading(true);
             await invoke("start_engine");
@@ -247,7 +252,7 @@ export function useDraft(active: Origin | null, refresh: () => void) {
         const added = edit.kind === "add-solid" || edit.kind === "add-pulse" || edit.kind === "add-threshold" || edit.kind === "add-scale" || edit.kind === "add" ||
           ((edit.kind === "create-signal" || edit.kind==="create-field" || edit.kind==="create-command-field") &&
             ["meter","color-scale","threshold-indicator","signal-pulse"].includes(edit.destination.kind));
-        const newGroup = edit.kind==="battery-status" ? next.layer_groups.at(-1) :
+        const newGroup = edit.kind==="battery-status" || edit.kind==="insert-visualization" ? next.layer_groups.at(-1) :
           (edit.kind==="create-group" || edit.kind==="group-battery-status" ||
             (edit.kind==="group" && edit.change.kind==="duplicate")) &&
           next.layer_groups.find(g => !current.current?.layer_groups.some(old => old.id===g.id));

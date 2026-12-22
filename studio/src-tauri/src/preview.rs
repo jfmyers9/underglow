@@ -18,7 +18,10 @@ use underglow::meter::{MetricObservation, MetricSample, MetricSnapshot};
 use underglow::render::RenderContext;
 use underglow::setup::{Metric, SetupDocument};
 
+pub mod presets;
+
 pub struct Editor {
+    reviewed: Option<presets::Reviewed>,
     draft: Draft,
     // A local frame can name a publication but cannot supply a live field value.
     fields: BTreeMap<String, (Instant, Key, u64, FieldSample)>,
@@ -86,6 +89,7 @@ impl Editor {
             .collect::<Vec<_>>();
         keys.sort_by_key(|(_, c)| (c.row, c.column));
         Ok(Self {
+            reviewed: None,
             runtime: compile(&draft.doc, &info)?,
             draft,
             fields: BTreeMap::new(),
