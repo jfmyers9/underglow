@@ -423,7 +423,7 @@ impl TargetSelection {
                 }
             });
             ui.collapsing("Saved zones", |ui| {
-                ui.small("Zones use the engine map, including unnamed cells. Legacy Arrows contains right Ctrl and excludes ↑; use Arrow keys for the four physical arrows.");
+                ui.small("Zones use the engine map, including unnamed cells. Use Arrow keys for the four physical arrows.");
                 for (zone, label) in ZONES {
                     let mut checked = matches!(target, Target::Selection { zones, .. } if zones.contains(&zone));
                     if ui.checkbox(&mut checked, label).changed() {
@@ -479,7 +479,7 @@ impl TargetSelection {
             });
             ui.small("80HE ANSI physical positions. Saved zones use the legacy engine map; groups and direct keys are combined.");
             ui.collapsing("Key selection help", |ui| {
-                ui.small("Fn, Mode, right Meta, numpad and light bar are unsupported. Dots are unnamed engine matrix cells, not invented keys.");
+                ui.small("Right Meta, numpad and light bar are unsupported. Dots are unnamed engine matrix cells, not invented keys.");
             });
             }).openness > 0.0;
         }
@@ -615,7 +615,7 @@ impl TargetSelection {
                     )
                     .err();
                 } else {
-                    self.error = Some("Unnamed matrix cell: Fn/Mode/custom namespaces/light bar are not selectable physical keys.".into());
+                    self.error = Some("Unnamed matrix cell: custom namespaces and the light bar are not selectable physical keys.".into());
                 }
             }
             if response.drag_stopped()
@@ -791,7 +791,7 @@ impl TargetSelection {
             _ => format!("{} · 80HE ANSI", mode.label()),
         };
         let mut help = format!(
-            "{}\n80HE ANSI physical keys only; Fn, Mode, right Meta, numpad and light bar are unsupported. Gold = layer target; blue = group draft. RGB fills are unchanged.",
+            "{}\n80HE ANSI physical keys only; right Meta, numpad and light bar are unsupported. Gold = layer target; blue = group draft. RGB fills are unchanged.",
             mode.help()
         );
         if self.draft.is_some() {
@@ -933,7 +933,7 @@ mod tests {
                 .unwrap()
                 .coord
                 .column,
-            13
+            11
         );
     }
 
@@ -962,7 +962,7 @@ mod tests {
         let before = target.clone();
         edit_keys(&mut target, &[], Edit::ReplaceDirect).unwrap();
         assert_eq!(target, before);
-        assert!(edit_keys(&mut target, &keys(&["Fn"]), Edit::ReplaceDirect).is_err());
+        assert!(edit_keys(&mut target, &keys(&["LightBar"]), Edit::ReplaceDirect).is_err());
         assert_eq!(target, before);
         let caps = canvas_keys(&layout(), Pos2::ZERO, 10.0);
         let f1 = caps
@@ -1046,7 +1046,7 @@ mod tests {
                 .unwrap_err()
                 .contains("no cells were dropped")
         );
-        assert!(target_mask(&direct(&["Fn"]), &groups).is_err());
+        assert!(target_mask(&direct(&["LightBar"]), &groups).is_err());
         assert!(
             target_mask(
                 &Target::Selection {
@@ -1070,7 +1070,7 @@ mod tests {
         for (old, id, members) in [
             (None, "first", keys(&["F2"])),
             (None, "bad name", keys(&["F2"])),
-            (None, "second", keys(&["Fn"])),
+            (None, "second", keys(&["LightBar"])),
             (None, "empty", vec![]),
         ] {
             assert!(save_group(&mut groups, &mut target, &[], old, id, &members).is_err());

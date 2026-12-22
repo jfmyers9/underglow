@@ -3,18 +3,36 @@ import { presets } from "./signals";
 import type { Key, RGB } from "./draft";
 
 const legends: Record<string,string> = {
-  Escape: "Esc", PrintScreen: "Prt", Pause: "Pau", Grave: "~", Minus: "−", Equal: "=",
+  Escape: "Esc", PrintScreen: "Prt Sc", Pause: "Pause", Grave: "~", Minus: "−", Equal: "=",
   Backspace: "Back", BracketLeft: "[", BracketRight: "]", Backslash: "∖", CapsLock: "Caps",
   Semicolon: ";", Quote: "'", ShiftLeft: "Shift", ShiftRight: "Shift", Comma: ",", Period: ".", Slash: "/",
   ControlLeft: "Ctrl", MetaLeft: "Meta", AltLeft: "Alt", AltRight: "Alt", ControlRight: "Ctrl",
-  Insert: "Ins", Delete: "Del", PageUp: "Pg↑", PageDown: "Pg↓",
+  Insert: "Ins", Delete: "Del", PageUp: "Pg Up", PageDown: "Pg Down",
   ArrowLeft: "←", ArrowUp: "↑", ArrowDown: "↓", ArrowRight: "→",
 };
 const widths: Record<string, number> = {
   Backspace: 2, Tab: 1.5, Backslash: 1.5, CapsLock: 1.75, Enter: 2.25, ShiftLeft: 2.25, ShiftRight: 2.75,
-  ControlLeft: 1.25, MetaLeft: 1.25, AltLeft: 1.25, Space: 6.25, AltRight: 1.25, ControlRight: 1.25,
+  ControlLeft: 1.25, MetaLeft: 1.25, AltLeft: 1.25, Space: 6.25, AltRight: 1.25, ControlRight: 1.25, Fn: 1.25,
+};
+const rightClusterLeft = 15.25;
+const positions: Record<string, number> = {
+  Mode: 14,
+  PrintScreen: rightClusterLeft, Pause: rightClusterLeft + 1,
+  Insert: rightClusterLeft, PageUp: rightClusterLeft + 1,
+  Delete: rightClusterLeft, PageDown: rightClusterLeft + 1,
+  ControlRight: 11.25, Fn: 12.5,
+  ArrowLeft: rightClusterLeft - 1, ArrowUp: rightClusterLeft,
+  ArrowDown: rightClusterLeft, ArrowRight: rightClusterLeft + 1,
 };
 const normalize = (names: string[]) => new Set(names.map(s => s.toLowerCase()));
+
+function capStyle(row: number, left: number, width: number, height = .89): CSSProperties {
+  const top = row + (row ? .28 : 0) + .05 + (.89 - height) / 2;
+  return {
+    left: (left + .045) / 17.25 * 100 + "%", top: top / 6.28 * 100 + "%",
+    width: (width - .09) / 17.25 * 100 + "%", height: height / 6.28 * 100 + "%",
+  };
+}
 
 type Props = { keys: Key[]; rgb?: RGB[]; target?: string[]; scale: boolean; whole: boolean; setTarget: (keys: string[]) => void };
 
@@ -24,7 +42,18 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
   const [replace, setReplace] = useState(false);
   const [focus, setFocus] = useState(0);
   const [hover, setHover] = useState("");
-  const current = normalize(whole ? keys.map(([name]) => name) : target ?? []);
+  const rowEnds = [0, 0, 0, 0, 0, 0];
+  const visibleKeys = keys.flatMap(([name, row], frameIndex) => {
+    // Legacy targets can still occur in saved setups and in the engine's RGB frame.
+    if (name === "Home" || name === "End") return [];
+    const width = widths[name] ?? 1;
+    const gap = row === 0 && ["F1", "F5", "F9"].includes(name) ? .25 : 0;
+    const left = positions[name] ?? rowEnds[row] + gap;
+    rowEnds[row] = left + width;
+    return [{ name, row, left, width, frameIndex }];
+  }).sort((a, b) => a.row - b.row || a.left - b.left);
+  const all = visibleKeys.map(key => key.name);
+  const current = normalize(whole ? all : target ?? []);
   const chosen = preview ?? current;
 
   function submit(selection: Set<string>) {
@@ -59,8 +88,7 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
     stroke.current = null;
     setPreview(null);
   }
-  const all = keys.map(k => k[0]);
-  const order = all.filter(key => chosen.has(key.toLowerCase()));
+  const order = keys.map(([name]) => name).filter(name => chosen.has(name.toLowerCase()));
   function keyLabel(name: string) {
     const i = order.indexOf(name);
     if (scale) return name;
@@ -69,7 +97,6 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
   const [focused, setFocused] = useState("");
   const detail = hover || focused;
   const color = rgb?.[keys.findIndex(([name]) => name === detail)];
-  const x = [0,0,0,0,0,0];
   return <>
     <div className="board" role="group" aria-label="Wooting 80HE ANSI keyboard"
       onPointerDown={event => {
@@ -89,19 +116,12 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
         submit(stroke.current.keys);
         cancel();
       }}>
-      {keys.map(([name,row,col], index) => {
-        // Only keycap placement is visual. Pixel indices and canonical names come from Rust together.
-        const width = widths[name] ?? 1;
-        if (row === 0 && ["F1", "F5", "F9"].includes(name)) x[row] += .62;
-        if (col >= 14) x[row] = 15.35 + col - 14;
-        const left = x[row];
-        x[row] += width;
-        const color = rgb?.[index] ?? [0,0,0];
+      {visibleKeys.map(({ name, row, left, width, frameIndex }, index) => {
+        const color = rgb?.[frameIndex] ?? [0,0,0];
         const lit = color.some(n => n > 0);
         const selected = chosen.has(name.toLowerCase());
         const style = {
-          left: (left + .045) / 18.35 * 100 + "%", top: (row + (row ? .28 : 0) + .05) / 6.28 * 100 + "%",
-          width: (width - .09) / 18.35 * 100 + "%", height: .89 / 6.28 * 100 + "%",
+          ...capStyle(row, left, width),
           "--rgb": color.join(","),
         } as CSSProperties;
         return <button key={name} data-key={name.toLowerCase()} aria-label={name}
@@ -113,8 +133,16 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
             let next = index + (direction === "ArrowLeft" ? -1 : 1);
             if (direction === "ArrowUp" || direction === "ArrowDown") {
               const to = row + (direction === "ArrowUp" ? -1 : 1);
-              next = keys.reduce((best, [,r,c], i) =>
-                r === to && (best < 0 || Math.abs(c-col) < Math.abs(keys[best][2]-col)) ? i : best, -1);
+              const from = left + width / 2;
+              let distance = Infinity;
+              next = -1;
+              visibleKeys.forEach((key, i) => {
+                const gap = Math.abs(key.left + key.width / 2 - from);
+                if (key.row === to && gap < distance) {
+                  next = i;
+                  distance = gap;
+                }
+              });
             }
             const buttons = event.currentTarget.parentElement?.querySelectorAll("button");
             buttons?.[next]?.focus();
@@ -131,6 +159,8 @@ export function Keyboard({ keys, rgb, target, scale, whole, setTarget }: Props) 
             submit(chosen);
           }}>{legends[name] ?? name}</button>;
       })}
+      <span className="indicator-bar" role="img" aria-label="Indicator light bar"
+        style={capStyle(3, rightClusterLeft, 2, .18)} />
     </div>
     {(target || whole) && <div className="target-tools">
       <div className="line"><b>{whole ? "Entire keyboard" : "Target keys"}</b>

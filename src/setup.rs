@@ -1254,7 +1254,7 @@ mod tests {
         let before = doc.clone();
         for invalid in [
             EXAMPLE.replace("groups = [\"agent-indicators\"]", "groups = [\"missing\"]"),
-            EXAMPLE.replace("\"F1\"", "\"Fn\""),
+            EXAMPLE.replace("\"F1\"", "\"LightBar\""),
             EXAMPLE.replace(
                 "effect = \"matrix\"",
                 "effect = \"matrix\"\npalette = \"ocean\"",
