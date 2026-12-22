@@ -509,8 +509,10 @@ def check_command_output(folder, home, env, *, live=False, previous=None):
 
 
 def check_scale_editors(folder, home, env):
-    """Keep the two starter paths separate from the rollback library."""
-    for mode, marker in [('scale', 'Studio color scale editor passed'), ('wash', 'Studio temperature wash passed')]:
+    """Exercise each editor with a fresh library, separate from rollback tests."""
+    for mode, marker in [('scale', 'Studio color scale editor passed'),
+                         ('wash', 'Studio temperature wash passed'),
+                         ('conditions', 'Studio Show when editor passed')]:
         state = home / (mode + '-ui')
         state.mkdir(mode=0o700)
         simulation = dict(env, WOOTING_STATE_DIR=str(state), WOOTING_DEV_SIMULATION='1',
@@ -526,8 +528,29 @@ def check_scale_editors(folder, home, env):
         with paused_engine(folder, home, simulation):
             probe(mode, marker)
             saved = studio_weather.request(state, 'setup-show')['setup']['document']
-            check(saved['schema_version'] == 6 and any(layer['renderer']['kind'] == 'color-scale'
-                                                       for layer in saved['layers']), 'missing saved scale')
+            if mode == 'conditions':
+                charging = next(s['id'] for s in saved['signals'] if s['metric'] == 'battery.charging')
+                check(saved['schema_version'] == 9 and saved['layers'][0]['show_when'] == {
+                    'match': 'all', 'conditions': [{'signal_id': charging, 'op': 'is-on'}]
+                }, 'missing saved charging condition')
+            else:
+                check(saved['schema_version'] == 6 and any(layer['renderer']['kind'] == 'color-scale'
+                                                           for layer in saved['layers']), 'missing saved scale')
+        if mode == 'conditions':
+            # Reopen on the engine with real system inputs and a capture-only SDK.
+            # An unavailable battery is a valid idle layer on desktop machines.
+            log = home / 'conditions.rgb'
+            capture = dict(simulation, WOOTING_RGB_SDK_PATH=str(capture_sdk(home)),
+                           UNDERGLOW_TEST_RGB_LOG=str(log))
+            capture.pop('WOOTING_DEV_SIMULATION')
+            with paused_engine(folder, home, capture):
+                call = studio_weather.request
+                check(call(state, 'setup-show')['setup']['document'] == saved, 'condition changed on restart')
+                expected = studio_commands.base(state)
+                check(call(state, 'studio-resume', expected=expected)['status']['state'] == 'active',
+                      'conditional pulse did not resume')
+                check(call(state, 'pause')['status']['state'] == 'paused' and log.is_file(),
+                      'conditional pulse did not reach capture SDK')
         if mode == 'wash':
             with paused_engine(folder, home, simulation):
                 before = (state / 'state.json').read_bytes()

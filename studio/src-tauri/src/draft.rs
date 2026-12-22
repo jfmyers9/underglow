@@ -13,6 +13,7 @@ use underglow::setup::{
 
 mod visualization;
 use underglow::color_scale::ColorScale;
+use underglow::signal_condition::{Condition, ConditionGroup, MatchMode};
 use underglow::signal_pulse::SignalPulse;
 use underglow::threshold::Threshold;
 use visualization::{Kind, LayerTarget, StopPolicy, Visualization, add_scale};
@@ -152,6 +153,11 @@ pub enum Destination {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Change {
+    SetCondition {
+        condition: Condition,
+        create: Option<NewSystemInput>,
+    },
+    ClearCondition,
     SetPulse {
         pulse: SignalPulse,
     },
@@ -200,6 +206,13 @@ pub enum Change {
         up: bool,
     },
     Remove,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSystemInput {
+    metric: Metric,
+    name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -359,7 +372,9 @@ pub struct View {
 #[derive(Serialize)]
 struct LayerView {
     #[serde(skip_serializing_if = "Option::is_none")]
-    show_when: Option<underglow::signal_condition::ConditionGroup>,
+    show_when: Option<ConditionGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external_activation: Option<underglow::setup::Activation>,
     id: String,
     name: String,
     enabled: bool,
@@ -1049,7 +1064,41 @@ fn edit_layer(doc: &mut SetupDocument, id: &str, change: &Change) -> Result<(), 
     if doc.layers[i].renderer.signal_id().is_none() {
         return Err("This layer is read-only.".into());
     }
+    // A single-row edit must never discard the other rows of an imported group.
+    if matches!(change, Change::SetCondition { .. } | Change::ClearCondition)
+        && doc.layers[i]
+            .show_when
+            .as_ref()
+            .is_some_and(|group| group.conditions.len() != 1)
+    {
+        return Err("Multiple conditions are read-only in this version of Studio.".into());
+    }
     match change {
+        Change::ClearCondition => doc.layers[i].show_when = None,
+        Change::SetCondition { condition, create } => {
+            // Creation and binding share one candidate, validation and undo step.
+            if let Some(input) = create {
+                if doc.signals.iter().any(|s| s.metric == input.metric) {
+                    return Err("Select the existing system signal.".into());
+                }
+                doc.signals.push(SignalDefinition {
+                    id: condition.signal_id.clone(),
+                    name: input.name.trim().into(),
+                    source: SignalSource::System,
+                    metric: input.metric,
+                    min_bp: 0,
+                    max_bp: 10000,
+                });
+            }
+            let mode = doc.layers[i]
+                .show_when
+                .as_ref()
+                .map_or(MatchMode::All, |g| g.mode);
+            doc.layers[i].show_when = Some(ConditionGroup {
+                mode,
+                conditions: vec![condition.clone()],
+            });
+        }
         Change::Name { name } => doc.layers[i].name = name.trim().into(),
         Change::Bind { signal }
         | Change::BindKeepingStops { signal }

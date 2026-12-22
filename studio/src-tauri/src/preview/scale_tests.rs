@@ -705,6 +705,16 @@ fn condition_only_field_retains_cache_health_and_requires_unit_review() {
     let mut editor = Editor::new().unwrap();
     editor.draft.doc = doc.clone();
     editor.install(compile(&doc, &editor.info).unwrap());
+    // Update an imported one-row Any rule through the desktop edit path.
+    let change = |value| {
+        json!({"kind":"layer","id":"meter","change":{
+            "kind":"set-condition","condition":{"signal_id":"temperature","op":"lt","value_milli":value}
+        }})
+    };
+    edit(&mut editor, change(-1250)).unwrap();
+    assert_ne!(editor.draft.doc.layers, doc.layers);
+    edit(&mut editor, change(-1000)).unwrap();
+    assert_eq!(editor.draft.doc, doc);
     let token = "api:engine:local-weather-id:local-temperature-id:2:1";
     for (health, value) in [("warming", None), ("ready", Some(-2000)), ("stale", None)] {
         let batch = serde_json::from_value(json!({"generation":"engine","samples":{},"fields":[{
@@ -739,4 +749,182 @@ fn condition_only_field_retains_cache_health_and_requires_unit_review() {
     edit(&mut editor, update).unwrap();
     assert_eq!(editor.draft.doc.layers, doc.layers);
     assert_eq!(editor.draft.doc.field_signals[0].unit, "°F");
+}
+
+#[test]
+fn charging_only_pulse_is_one_edit_and_reopens_with_live_inputs() {
+    let original: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/battery-pulse.json")).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.doc = original.clone();
+    editor.install(compile(&original, &editor.info).unwrap());
+    let set = json!({"kind":"layer","id":"battery-arrows","change":{
+        "kind":"set-condition","condition":{"signal_id":"charging","op":"is-on"},
+        "create":{"name":"Charging","metric":"battery.charging"}
+    }});
+    let initial = editor.draft.view().generation;
+    let view = edit(&mut editor, set.clone()).unwrap();
+    assert_eq!(view["schema_version"], 9);
+    assert_eq!(view["signals"].as_array().unwrap().len(), 2);
+    assert_eq!(view["layers"][0]["visualization"]["signal"], "charge");
+    assert_eq!(
+        view["layers"][0]["show_when"]["conditions"][0],
+        set["change"]["condition"]
+    );
+    let clear = json!({"kind":"layer","id":"battery-arrows","change":{"kind":"clear-condition"}});
+    assert!(
+        editor
+            .edit(
+                &initial,
+                serde_json::from_value(clear.clone()).unwrap(),
+                None
+            )
+            .is_err()
+    );
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, original);
+
+    edit(&mut editor, set).unwrap();
+    let changed = editor.draft.doc.clone();
+    edit(&mut editor, clear).unwrap();
+    assert_eq!(editor.draft.doc.schema_version, 8);
+    assert_eq!(editor.draft.doc.signals.len(), 2);
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, changed);
+    let origin: Origin = serde_json::from_value(json!({
+        "generation":"test","id":"original","revision":"0","library_revision":"1"
+    }))
+    .unwrap();
+    edit(
+        &mut editor,
+        json!({"kind":"simulate","id":"charging","value_bp":10000}),
+    )
+    .unwrap();
+    let (_, copy) = editor
+        .draft
+        .prepare_save(&origin, Some("Charging only".into()))
+        .unwrap();
+    let stored = serde_json::to_string(&copy).unwrap();
+    let selected: Origin = serde_json::from_value(json!({
+        "generation":"test","id":copy.id,"revision":copy.revision.to_string(),"library_revision":"2"
+    }))
+    .unwrap();
+    editor.draft.saved(selected.clone(), copy);
+    assert!(editor.draft.resume_base(&selected).is_err());
+    let restored: SetupDocument = serde_json::from_str(&stored).unwrap();
+    editor.draft.replace(selected.clone(), restored.clone());
+    editor.install(compile(&restored, &editor.info).unwrap());
+    assert!(editor.draft.resume_base(&selected).is_ok());
+    for (charging, active) in [
+        (None, false),
+        (Some(0), false),
+        (Some(10000), true),
+        (Some(0), false),
+    ] {
+        let frame = editor
+            .frame(
+                editor.draft.view().generation,
+                Values {
+                    level: Some(2200),
+                    charging,
+                    ..Default::default()
+                },
+                255,
+            )
+            .unwrap();
+        assert_eq!(frame.visualizations["battery-arrows"].active, active);
+        assert_eq!(
+            frame.rgb.iter().filter(|rgb| **rgb != [0; 3]).count(),
+            if active { 4 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn condition_editor_rejects_invalid_changes_without_mutating_rules_or_history() {
+    let original: SetupDocument =
+        serde_json::from_str(include_str!("../../../../examples/battery-context.json")).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.draft.doc = original.clone();
+    editor.install(compile(&original, &editor.info).unwrap());
+    let before = json!(editor.draft.view());
+    let update = |id: &str, change: Value| json!({"kind":"layer","id":id,"change":change});
+    let replace = json!({"kind":"set-condition","condition":{"signal_id":"charge","op":"gt","value_milli":0}});
+    for request in [
+        update("battery-low", json!({"kind":"clear-condition"})),
+        update("battery-critical", replace.clone()),
+        update(
+            "battery-charging",
+            json!({"kind":"set-condition","condition":{"signal_id":"charging","op":"lt","value_milli":1}}),
+        ),
+        update(
+            "battery-charging",
+            json!({"kind":"set-condition","condition":{"signal_id":"missing","op":"is-on"}}),
+        ),
+        update(
+            "battery-charging",
+            json!({"kind":"set-condition","condition":{"signal_id":"bad","op":"is-on"},
+            "create":{"metric":"cpu.usage","name":"Bad"}}),
+        ),
+        update(
+            "battery-charging",
+            json!({"kind":"set-condition","condition":{"signal_id":"charge","op":"gte","value_milli":1}}),
+        ),
+    ] {
+        assert!(edit(&mut editor, request).is_err());
+        assert_eq!(json!(editor.draft.view()), before);
+        assert_eq!(editor.draft.doc, original);
+    }
+    edit(&mut editor, update("battery-charging", replace)).unwrap();
+    assert_eq!(editor.draft.doc.layers[..2], original.layers[..2]);
+    edit(&mut editor, json!({"kind":"undo"})).unwrap();
+    assert_eq!(editor.draft.doc, original);
+}
+
+#[test]
+fn a_command_used_only_for_visibility_gates_a_scale_and_indicator() {
+    let mut editor = Editor::new().unwrap();
+    let wash = weather(&mut editor);
+    let temperature = &wash["api_signals"][0]["id"];
+    edit(
+        &mut editor,
+        json!({"kind":"add-threshold","signal":temperature,
+        "target":{"kind":"selection","keys":["Escape"]}}),
+    )
+    .unwrap();
+    let view = edit(
+        &mut editor,
+        json!({"kind":"create-command-field",
+        "key":{"connection_id":"drive","field_id":"used"},
+        "settings":{"name":"Disk","unit":"%","min_milli":0,"max_milli":100000},
+        "destination":{"kind":"standalone"}}),
+    )
+    .unwrap();
+    let id = &view["command_signals"][0]["id"];
+    for layer in view["layers"].as_array().unwrap() {
+        let updated = edit(&mut editor, json!({"kind":"layer","id":layer["id"],
+            "change":{"kind":"set-condition","condition":{"signal_id":id,"op":"gte","value_milli":75000}}})).unwrap();
+        assert_eq!(updated["schema_version"], 9);
+    }
+    assert!(edit(&mut editor, json!({"kind":"delete-signal","id":id})).is_err());
+    for (value, verdict) in [
+        (None, "unknown"),
+        (Some(74999), "fail"),
+        (Some(75000), "pass"),
+    ] {
+        if let Some(n) = value {
+            edit(
+                &mut editor,
+                json!({"kind":"simulate-field","id":id,"value_milli":n}),
+            )
+            .unwrap();
+        }
+        let snapshot = frame(&mut editor, 255);
+        let outputs = snapshot["visualizations"].as_object().unwrap();
+        assert_eq!(outputs.len(), 2);
+        for result in outputs.values() {
+            assert_eq!(result["show_when"]["result"], verdict);
+            assert_eq!(result["signal_id"], *temperature);
+        }
+    }
 }

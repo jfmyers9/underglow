@@ -10,11 +10,13 @@ import { fieldTokens } from "./liveSamples";
 import { type ApiSignal, type CommandSignal } from "./draft";
 import { FieldPreview, SignalPreview } from "./SignalPreview";
 import { layerInputs, fieldDemand,commandReading,apiReading,nativeValue, nativeBounds,display, idleBatteryLayers, labels, metrics, needsReading, override, reading as sourceReading, signalRange, type Metric } from "./signals";
+import { ConditionDialog } from "./ShowWhen";
+import { visibility } from "./conditions";
 import { Dialog } from "./Dialog";
 import { SetupActions, type Output } from "./SetupActions";
 
 type Props = { refresh: () => void; output: Output | null; visible: boolean; generation: string | null; engine: string; active: Origin | null };
-type Modal = "wash" | "new" | "sources" | "discard" | "load" | null;
+type Modal = "condition" | "wash" | "new" | "sources" | "discard" | "load" | null;
 
 export function Editor({ visible, generation, engine, active, refresh, output }: Props) {
   const { draft, documentRevision, keys, selected, select, edit, loading, error, setError, formEpoch } = useDraft(active, refresh);
@@ -43,7 +45,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const watching=watch===previewId;
   const supported = output?.liveMetrics ?? [];
   const requested = metrics.filter(m => supported.includes(m) &&
-    needsReading(draft, m, signal?.id, modal === "sources" || (modal === "new" && m !== "battery.charging")));
+    needsReading(draft, m, signal?.id, modal === "condition" || modal === "sources" || (modal === "new" && m !== "battery.charging")));
   // Keep enabled layers ahead of optional Sources panel readings at the protocol limit.
   const priority=(m:Metric)=>needsReading(draft,m,undefined,false)?2:
     Number(needsReading(draft,m,signal?.id,false));
@@ -63,6 +65,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
   const reading = frame?.meters[selected];
   const result = frame?.visualizations[selected];
   const breath = result?.kind==="signal-pulse" ? result : undefined;
+  const hidden = layer?.show_when && !result?.active ? visibility(layer,result) : undefined;
   const alert = result?.kind==="threshold-indicator" ? result : undefined;
   const resolved = result?.kind === "color-scale" ? result.resolved_rgb : null;
   const close = () => setModal(null);
@@ -125,7 +128,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       <span>Preview only · {overrides.length} {overrides.length === 1 ? "signal" : "signals"} using example or simulated values</span>
       <button className="link" disabled={loading} onClick={() => edit({kind:"all-live"})}>Return all to Live</button>
     </div>}
-    {issue && modal !== "sources" && modal !== "wash" && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
+    {issue && modal !== "condition" && modal !== "sources" && modal !== "wash" && <div className="banner" role="alert">{issue}{error && <button onClick={() => setError("")}>Dismiss</button>}</div>}
     {changed && <div className="banner">The engine changed. Your draft is intact.
       <button onClick={() => draft.dirty ? setModal("load") : edit({kind:"load"})}>Load active</button></div>}
     <div className="workspace" inert={loading}>
@@ -207,13 +210,13 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         <div className="stage">
           <div className="line">
             <div><h1>Wooting 80HE <span>ANSI</span></h1></div>
-            <span className="count">{pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
+            <span className="count">{hidden ?? (pulse ? !layer?.enabled ? "Layer off" : !breath?.active || breath.period_ms==null ? "No reading"
               : breath.period_ms/1000+" s per breath" : indicator ? !layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading"
               : alert.band==null ? "Idle" : "Threshold "+(alert.band+1) : scale ? !layer?.enabled ? "Layer off" : !result?.active ? "Layer inactive"
               : target?.kind === "whole" ? "Entire keyboard" : selection?.length + " selected"
               : meter && reading && reading.normalized !== null
               ? !layer?.enabled ? "Layer off" : !reading.active ? "Layer inactive" :
-                reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview"}</span>
+                reading.lit + " / " + (selection?.length ?? 0) + " keys filled" : "Preview")}</span>
           </div>
           <Keyboard key={formEpoch + ":" + selected + ":" + target?.kind} keys={keys} rgb={frame?.rgb}
             target={selection} whole={target?.kind === "whole"} scale={!!scale || !!indicator || !!pulse} setTarget={next => {
@@ -228,15 +231,15 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
         </div>
         {hasPulses && <div className="line scale-reading">
           <button aria-pressed={steady} onClick={()=>setSteady(!steady)}>Steady preview</button>
-          {steady ? <span>Pulses stay bright here and breathe on the keyboard.</span> :
+          {steady && !hidden ? <span>Pulses stay bright here and breathe on the keyboard.</span> :
             pulse && breath?.brightness!=null ? <span>Pulse brightness · {Math.round(breath.brightness/255*100)}%</span> : null}
         </div>}
-        {indicator && <div className="line scale-reading">
+        {indicator && !hidden && <div className="line scale-reading">
           <span>{alert?.band!=null ? "Threshold at "+nativeValue(indicator.threshold.bands[alert.band]?.value_milli,field?.unit??command?.unit??"%") : "Idle state"}</span>
           {!layer?.enabled ? "Layer off" : alert?.health!=="ready" ? "No reading" :
             alert.resolved_rgb ? <b><i style={{background:hex(alert.resolved_rgb)}}/>{hex(alert.resolved_rgb)}</b> : "Transparent"}
         </div>}
-        {scale && <div className="line scale-reading">
+        {scale && !hidden && <div className="line scale-reading">
           <span>Scale color · before brightness</span>
           {resolved ? <b><i style={{background:hex(resolved)}}/>{hex(resolved)}
             {result?.kind==="color-scale" && result.clamped && " · Clamped"}</b> : <span>No reading</span>}
@@ -259,6 +262,7 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
       </div>
       {layer && visualization ? <Inspector key={formEpoch + ":" + layer.id + ":" + visualization.kind} draft={draft} layer={layer} edit={edit}
         value={result?.value_milli ?? (result?.value_bp!=null ? result.value_bp*10 : null)}
+        visibility={{result, inspect:id=>sources(id), open:()=>{setError("");setModal("condition");}}}
         band={alert?.band??null} namedKeys={keys.map(([name]) => name)}
         sources={bind => sources(bind ? undefined : visualization.signal, bind)}/>
         : <aside className="inspector"><div className="block">
@@ -267,6 +271,9 @@ export function Editor({ visible, generation, engine, active, refresh, output }:
             <button className="primary" onClick={() => sources()}>Open Sources</button>
           </div></aside>}
     </div>
+    {modal === "condition" && layer && <ConditionDialog layer={layer} draft={draft}
+      sample={sample} apiSample={apiSample} commandSample={commandSample} edit={edit}
+      error={error} close={close} sources={()=>sources()}/>}
     {modal === "new" && <Dialog title="New setup" close={close}>
       <div className="starters">
         <button className="starter" onClick={() => {close(); void edit({kind:"dashboard"});}}>

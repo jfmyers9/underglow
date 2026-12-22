@@ -55,14 +55,12 @@ and [signal pulses](../studio/README.md#make-the-arrows-breathe-with-battery-lev
 The macOS 80HE trial confirmed live weather, CPU and a green battery pulse
 together. Keep the remaining package and lifecycle checks on the test plan.
 
-**Phase 11.2 · Conditional layers.** The engine saves
-[v9 rules](setup-format.md#conditional-layers-in-v9) and evaluates them
-against live and simulated readings. The battery example
-pulses green while charging, shows steady amber or red at low levels
-when not charging, and reveals the underlying color otherwise.
-Studio preserves and displays these rules and reviews all inputs before
-activation. [Phase 11.3](studio-phase-11-design.md#implementation-sequence)
-adds the first no-code condition editor.
+**Phase 11.3 · Conditional layers.** Studio’s [Show when editor](../studio/README.md#show-a-layer-only-when-a-signal-matches)
+can add, change or clear a single [v9 condition](setup-format.md#conditional-layers-in-v9).
+The engine evaluates it against live or simulated readings. Studio reviews
+condition-only dependencies before activation and preserves multi-row
+groups read-only. [Phase 11.4](studio-phase-11-design.md#implementation-sequence)
+adds group editing and the Battery status starter.
 
 ### 1. Make the system dashboard easy to try and run
 

@@ -149,11 +149,10 @@ export function reviewBindings(draft: Draft, list: List) {
   return ids.map(id=>{
     const source=list.sources.find(s=>s.id===id);
     const signals=draft.api_signals.filter(s=>s.key.connection_id===id);
-    const layers=signals.flatMap(s=>draft.layers
-      .filter(l=>l.enabled && layerInputs(l).includes(s.id))
-      .map(l=>({name:l.name,missing:!source?.field_ids?.includes(s.key.field_id)})));
+    const layers=draft.layers.filter(l=>l.enabled && signals.some(s=>layerInputs(l).includes(s.id)));
     const missing=signals.filter(s=>!source?.field_ids?.includes(s.key.field_id)).map(s=>s.name);
-    const blocked=layers.filter(l=>l.missing || !source?.enabled).map(l=>l.name);
-    return {id,source,layers,missing,blocked};
+    const blocked=layers.filter(l=>!source?.enabled || signals.some(s=>
+      layerInputs(l).includes(s.id) && !source.field_ids?.includes(s.key.field_id))).map(l=>l.name);
+    return {id,source,signals,layers,missing,blocked};
   });
 }

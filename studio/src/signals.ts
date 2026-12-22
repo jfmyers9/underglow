@@ -25,7 +25,7 @@ export function layerInputs(layer:Layer):string[] {
   return [...inputs];
 }
 
-export function conditionSummary(draft:Draft, layer:Layer) {
+export function conditionSummary(draft:Draft, layer:Layer, prefix="Show when ") {
   const group=layer.show_when;
   if(!group) return "";
   const symbols={lt:"<",lte:"≤",gt:">",gte:"≥",eq:"=",ne:"≠"};
@@ -37,7 +37,7 @@ export function conditionSummary(draft:Draft, layer:Layer) {
       : row.op==="is-on"?"is on":"is off";
     return signal.name+" "+comparison;
   });
-  return "Show when "+rows.join(group.match==="all"?" and ":" or ");
+  return prefix+rows.join(group.match==="all"?" and ":" or ");
 }
 
 export function override(draft: Draft, id: string) {
@@ -131,7 +131,13 @@ export function firstKey(s:FieldSettings,n:number) {
 // A field simulation drives every linked layer, even beyond the meter range.
 export function simulationBounds(draft: Draft, signal: ApiSignal | CommandSignal) {
   let min = signal.min_milli, max = signal.max_milli;
-  for (const {visualization: v} of draft.layers) {
+  for (const {visualization: v, show_when} of draft.layers) {
+    for (const row of show_when?.conditions ?? []) {
+      if (row.signal_id === signal.id && "value_milli" in row) {
+        min = Math.min(min, row.value_milli);
+        max = Math.max(max, row.value_milli);
+      }
+    }
     if (!v || v.signal !== signal.id || v.kind === "gradient-meter" || v.kind === "signal-pulse") continue;
     for (const stop of v.kind==="color-scale" ? v.stops : v.threshold.bands) {
       min = Math.min(min, stop.value_milli);

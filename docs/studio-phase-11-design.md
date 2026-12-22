@@ -18,8 +18,9 @@ green pulse until the user explicitly chooses the new behavior.
 - [Implementation sequence](#implementation-sequence) starts with a pure Rust evaluator.
 
 Phase 11.2 implements the [v9 setup contract](setup-format.md#conditional-layers-in-v9).
-The example loads directly in the current engine. Studio shows the rules
-read-only until the editor work in 11.3 and 11.4.
+Phase 11.3 adds the [Show when editor](../studio/README.md#show-a-layer-only-when-a-signal-matches)
+for single conditions. The example loads directly in the current engine.
+Its multi-row rules stay read-only until 11.4.
 
 ## Battery behavior
 
@@ -349,7 +350,7 @@ grammar covers the complete rule model before the editor exposes it.
 | **11.5** | Atomic simulation presets, row diagnostics and explanation of hidden layers. | Switch 10% from charging off to on without an intermediate frame. Missing data is distinct from zero. Return to Live without altering hardware. |
 | **11.6** | Packaged macOS and Linux testing, rollback, performance, usability and authorized 80HE trial. | Record results and remaining gaps by platform. Verify the original setup can be reopened unchanged. |
 
-### Phases 11.1 and 11.2 · Implemented
+### Phases 11.1 through 11.3 · Implemented
 
 The [Rust evaluator](../src/signal_condition.rs) now compiles groups
 directly from [validated layers](../src/setup.rs). The [runtime](../src/layer_runtime.rs)
@@ -362,6 +363,14 @@ grants and live rendering. Control and desktop previews report row health
 and raw values separately from renderer health. Studio checks each
 renderer and source capability before asking to pause. Existing rules
 survive edits and are visible in the inspector and save review.
+
+The [Show when dialog](../studio/src/ShowWhen.tsx) keeps typed comparisons
+local until Apply. A single draft edit can add a missing system signal
+and attach it to the layer. Rust validates the candidate and supplies
+the preview verdict. Save and Resume identify connections used only by
+conditions. The [WebView check](../studio/tests/conditions-smoke.js)
+exercises charging simulation, validation, Cancel, Always, Undo and a
+saved copy. The package check resumes that copy on a capture SDK.
 
 The [IPC tests](../tests/setup_edits_cli.rs) cover crossed version
 boundaries, an inactive upgrade, backup failure, restart, rollback and

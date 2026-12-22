@@ -168,19 +168,36 @@ works with numeric API and system signals.
 The [battery example](../examples/battery-pulse.json) contains just this
 layer. You can also link a pulse to another numeric signal.
 
-## Open a setup with visibility conditions
+## Show a layer only when a signal matches
 
-Studio shows saved [v9 conditions](../docs/setup-format.md#conditional-layers-in-v9)
-as read-only in the inspector. The [Battery status example](../examples/battery-context.json)
-pulses green while charging. With charging off it shows red below 15%,
-amber from 15% to below 30%, and the underlying color at higher levels.
-Missing readings leave the background visible. Existing v8 pulses keep
-breathing continuously unless you choose a different setup.
+Try a charging-only pulse on the arrow keys.
 
-Review all inputs before resuming. A hidden layer can still need API
+1. Choose **＋ Add layer → Battery level → Signal pulse → Arrows → Add pulse**.
+2. In the layer inspector, choose **Show when → ＋ Add condition**.
+   Select **Charging** and **Is on**, then **Apply**. The ＋ option adds
+   Charging to Sources in the same undo step. Battery level still controls
+   the pulse speed.
+3. Choose **Test signal in Sources → Simulate** and switch Charging on and
+   off. Close Sources to see the condition status. When the pulse is hidden,
+   the layer beneath it shows through. Return all signals to Live before
+   resuming lighting.
+4. Save a copy, reopen it from the Library and choose **Resume**. Only the
+   rule is saved. The engine uses live readings.
+
+Meters, color scales and threshold indicators have the same controls.
+To hide a layer at 30% and above, choose **Battery level → Is below** and
+enter **30**. Compare API and command signals in their original units,
+even outside the visualization range. Create missing fields in Sources
+first. **Edit → Always → Apply** removes a rule and keeps the signal.
+Cancel discards unapplied changes.
+
+Review all inputs before resuming. Even a hidden layer can need API
 updates or an approved command. Saving a conditional copy upgrades the
 library and creates a [rollback snapshot](../docs/setup-format.md#studio-storage-and-rollback)
-when crossing into v9. The no-code rule editor is planned for Phase 11.3.
+when crossing into [v9](../docs/setup-format.md#conditional-layers-in-v9).
+Existing groups with several conditions, such as the low battery rules
+in the [Battery status example](../examples/battery-context.json), remain
+read-only. External activation rules still apply alongside Show when.
 
 ## Make a CPU and RAM dashboard
 

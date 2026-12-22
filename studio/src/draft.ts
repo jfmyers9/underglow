@@ -30,16 +30,19 @@ export type Visualization =
   | { kind: "gradient-meter"; signal: string; colors: Stops }
   | { kind: "color-scale"; signal: string; stops: ColorStop[] };
 export type StopPolicy = "keep" | "reset";
-export type ConditionGroup = {
-  match: "all" | "any";
-  conditions: ({signal_id:string} & (
-    | {op:"is-on" | "is-off"}
-    | {op:"lt" | "lte" | "gt" | "gte" | "eq" | "ne"; value_milli:number}
-  ))[];
-};
+export type Condition = {signal_id:string} & (
+  | {op:"is-on" | "is-off"}
+  | {op:"lt" | "lte" | "gt" | "gte" | "eq" | "ne"; value_milli:number}
+);
+export type ConditionGroup = { match: "all" | "any"; conditions: Condition[] };
+export type ExternalActivation = {source:string; instance?:string} & (
+  | {kind:"while-state"; state?:string}
+  | {kind:"on-event"; event:string; duration_ms:number}
+  | {kind:"on-transition"; from_state?:string; state:string; duration_ms:number}
+);
 type Verdict = "pass" | "fail" | "unknown";
 type Health = "ready" | "warming" | "stale" | "unavailable";
-export type Layer = { show_when?:ConditionGroup; opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
+export type Layer = { show_when?:ConditionGroup; external_activation?: ExternalActivation; opaque: boolean; id: string; name: string; enabled: boolean; brightness: number;
   visualization: Visualization | null; target: Target | null };
 export type VisualizationReading = {
   signal_id: string; active: boolean; health: Health;
@@ -61,6 +64,8 @@ export type Draft = {
   origin: Origin | null; api_signals:ApiSignal[]; signals: Signal[]; layers: Layer[]; animated: boolean;
 };
 export type Change =
+  | { kind: "set-condition"; condition: Condition; create?: Pick<Signal,"name"|"metric"> }
+  | { kind: "clear-condition" }
   | { kind: "set-pulse"; pulse: SignalPulse }
   | { kind: "set-threshold"; threshold: Threshold }
   | { kind: "set-target"; target: Target }

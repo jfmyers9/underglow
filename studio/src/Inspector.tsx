@@ -4,7 +4,8 @@ import { ThresholdEditor } from "./ThresholdEditor";
 import { ScaleEditor } from "./ScaleEditor";
 import { UnitReview } from "./VisualizationPicker";
 import { needsUnitReview, usesAbsoluteValues, coverage, covers, overlaps, signalUnit } from "./scale";
-import { presets, conditionSummary, layerInputs, labels, metrics, range } from "./signals";
+import { ShowWhen } from "./ShowWhen";
+import { presets, layerInputs, labels, metrics, range } from "./signals";
 import { visualizationNames, hex, ramp, type Change, type Draft, type Edit, type Layer, type RGB, type Signal, type Stops } from "./draft";
 
 export function Field({ name, value, commit }: { name: string; value: string; commit: (value: string) => void }) {
@@ -121,7 +122,8 @@ function Gradient({ colors, apply }: { colors: Stops; apply: (colors: Stops, gro
   </>;
 }
 
-export function Inspector({ draft, layer, edit, sources, namedKeys, value, band }: {
+export function Inspector({ draft, layer, edit, sources, namedKeys, value, band, visibility }: {
+  visibility: Pick<React.ComponentProps<typeof ShowWhen>, "open" | "inspect" | "result">;
   band:number|null;
   value:number|null;
   namedKeys: string[];
@@ -152,9 +154,9 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band 
         <button role="switch" aria-label="Enable layer" aria-checked={layer.enabled}
           onClick={() => change({ kind:"enable", enabled: !layer.enabled })}><i/></button>
       </div>
-      {layer.show_when && <p className="shared">{conditionSummary(draft,layer)} · Read only</p>}
       <Field name="Layer name" value={layer.name} commit={name => change({ kind:"name", name })}/>
     </div>
+    <ShowWhen draft={draft} layer={layer} {...visibility}/>
     {view.kind==="signal-pulse" && <PulseEditor key={view.signal} id={layer.id}
       pulse={view.pulse} signal={signal} field={field} edit={edit}/>}
     {view.kind==="threshold-indicator" && <ThresholdEditor key={view.signal} id={layer.id} signal={view.signal}
@@ -185,11 +187,11 @@ export function Inspector({ draft, layer, edit, sources, namedKeys, value, band 
       </> : <button onClick={()=>change({kind:"set-target",target:{kind:"whole"}})}>Entire keyboard</button>)}
       {!!overlap.length && <p>Overlaps {overlap.map(l=>l.name).join(", ")}</p>}
       {!!hidden.length && <div className="shared">
-        <p>This layer hides {hidden.map(l=>l.name).join(", ")} when it has a reading.</p>
+        <p>This layer hides {hidden.map(l=>l.name).join(", ")} when active.</p>
         <button onClick={()=>change({kind:"move-to-bottom"})}>Move to bottom</button>
       </div>}
       {above.map(l=><div key={l.id} className="shared">
-        <p>{l.name} covers this layer when it has a reading.</p>
+        <p>{l.name} covers this layer when active.</p>
         <button onClick={()=>edit({kind:"layer",id:l.id,change:{kind:"move-to-bottom"}})}>Move {l.name} to bottom</button>
       </div>)}
     </div>

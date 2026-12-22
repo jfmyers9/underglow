@@ -211,6 +211,7 @@ fn main() {
     let command_smoke = is_mode("command");
     let api_smoke = is_mode("api");
     let scale_smoke = is_mode("scale");
+    let conditions_smoke = is_mode("conditions");
     let wash_smoke = is_mode("wash");
     let pause_only = is_mode("dashboard-pause");
     tauri::Builder::default()
@@ -233,12 +234,14 @@ fn main() {
                     }"#);
                 });
             }
-            if api_smoke || command_smoke || scale_smoke || wash_smoke {
+            if api_smoke || command_smoke || scale_smoke || conditions_smoke || wash_smoke {
                 view.window()
                     .set_size(tauri::LogicalSize::new(600., 525.))
                     .expect("test compact layout");
                 view.eval(if command_smoke {
                     include_str!("../../tests/command-smoke.js")
+                } else if conditions_smoke {
+                    include_str!("../../tests/conditions-smoke.js")
                 } else if scale_smoke {
                     include_str!("../../tests/scale-smoke.js")
                 } else if wash_smoke {
@@ -260,6 +263,8 @@ fn main() {
             SmokeTest::Command(Default::default())
         } else if api_smoke {
             SmokeTest::Api
+        } else if conditions_smoke {
+            SmokeTest::Conditions
         } else if scale_smoke {
             SmokeTest::Scale
         } else if wash_smoke {

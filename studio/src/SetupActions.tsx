@@ -18,6 +18,16 @@ type Props = {
   repair:(id:string)=>void;
   active: Origin | null; changed: boolean; batteryWarning: string;
 };
+function SourceUsage({signals,layers}:{signals:{id:string}[];layers:Draft["layers"]}) {
+  if (!layers.length) return <p>No enabled layers</p>;
+  const names=layers.map(layer=>{
+    const renders=signals.some(s=>s.id===layerSignal(layer));
+    const gates=layer.show_when?.conditions.some(row=>signals.some(s=>s.id===row.signal_id));
+    return layer.name + (gates ? renders ? " (visualization and condition)" : " (condition only)" : "");
+  });
+  return <p>Enabled layers · {names.join(", ")}</p>;
+}
+
 type Entry = { id: string; name: string; layers: number };
 type Confirmation = { commandRevision?: string; action: "save" | "library" | "resume"; expected: Origin; pause: boolean; brightness: number };
 
@@ -162,7 +172,7 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
           <strong>{source?.name??"Missing command"}</strong>
           {source && <p>{commands?.fixture?"Example data":source.format==="disk"?"Disk usage":"Custom program"} · Every {cadence(source.interval_seconds)} · {source.approved?"Approved this session":"Runs off"}</p>}
           <p>Signals · {signals.map(s=>s.name).join(", ")}</p>
-          <p>{layers.length?"Enabled layers · "+layers.map(l=>l.name).join(", "):"No enabled layers"}</p>
+          <SourceUsage signals={signals} layers={layers}/>
           {!!missing.length && <p className="invalid">Relink missing fields · {missing.map(s=>s.name).join(", ")}</p>}
           {!!blocked.length && <div className="shared">
             <p>Repair or approve before resuming · {blocked.map(s=>s.name).join(", ")}</p>
@@ -174,10 +184,10 @@ export function SetupActions({ draft, edit, engine, output, active, changed, bat
       </div>}
       {!expired && confirm.action!=="library" && hasApi && <div className="binding-review">
         <b>Web API connections</b>
-        {bindings.map(({id,source,layers,missing,blocked})=><section key={id}>
+        {bindings.map(({id,source,signals,layers,missing,blocked})=><section key={id}>
           <strong>{source?.name??"Missing connection"}</strong>
           {source && <p>{source.host} · Every {cadence(source.interval_seconds)} · {source.enabled?"Enabled":"Updates off"}</p>}
-          <p>{layers.length?"Enabled layers · "+layers.map(l=>l.name).join(", "):"No enabled layers"}</p>
+          <SourceUsage signals={signals} layers={layers}/>
           {!!missing.length && <p className="invalid">Relink in Sources · {missing.join(", ")}</p>}
           {!!blocked.length && <div className="shared">
             <p>Enable or repair before resuming · {blocked.join(", ")}</p>

@@ -9,6 +9,7 @@ pub enum SmokeTest {
     Off,
     Api,
     Scale,
+    Conditions,
     Wash,
     WashRgb(Mutex<Probe>),
     DashboardFlow,
@@ -87,6 +88,18 @@ impl SmokeTest {
     }
 
     pub fn sample(&self, batch: &mut SampleBatch) -> Result<(), ()> {
+        if let Self::Conditions = self {
+            // Fixed battery inputs for hosts with or without a physical battery.
+            for (metric, value) in [(Metric::BatteryLevel, 2200), (Metric::BatteryCharging, 0)] {
+                if let Some(reading) = batch.samples.get_mut(&metric) {
+                    reading.health = Health::Ready;
+                    reading.age_ms = Some(0);
+                    reading.reason = None;
+                    reading.value_bp = Some(value);
+                }
+            }
+            return Ok(());
+        }
         if let Self::WashRgb(probe) = self {
             if let [field] = batch.fields.as_mut_slice()
                 && field.weather
@@ -256,6 +269,7 @@ pub fn smoke_presented(
     let flow = match smoke.inner() {
         SmokeTest::Wash => Some("Studio temperature wash"),
         SmokeTest::Scale => Some("Studio color scale editor"),
+        SmokeTest::Conditions => Some("Studio Show when editor"),
         SmokeTest::Api => Some("Studio API builder"),
         SmokeTest::Command(_) => Some("Studio command builder"),
         SmokeTest::DashboardFlow => Some("Studio dashboard flow"),

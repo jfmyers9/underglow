@@ -83,6 +83,9 @@ impl From<&Layer> for LayerView {
         });
         Self {
             show_when: layer.show_when.clone(),
+            external_activation: (visualization.is_some()
+                && !matches!(layer.activation, underglow::setup::Activation::Always {}))
+            .then(|| layer.activation.clone()),
             id: layer.id.clone(),
             name: layer.name.clone(),
             enabled: layer.enabled,
