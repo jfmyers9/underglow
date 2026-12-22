@@ -1,5 +1,5 @@
 use crate::device::DeviceInfo;
-use crate::layout::{KeyboardLayout, MatrixCoord};
+use crate::layout::{KeyboardLayout, LIGHT_BAR, MatrixCoord};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -34,6 +34,8 @@ pub struct Frame {
     bytes: [u8; FRAME_BYTES],
     /// Renderer coverage, independent of RGB. Existing frames remain opaque.
     alpha: [u8; MAX_ROWS * MAX_COLUMNS],
+    light_bar: Color,
+    light_bar_alpha: u8,
 }
 
 impl Frame {
@@ -41,6 +43,8 @@ impl Frame {
         Self {
             bytes: [0; FRAME_BYTES],
             alpha: [255; MAX_ROWS * MAX_COLUMNS],
+            light_bar: Color::BLACK,
+            light_bar_alpha: 0,
         }
     }
 
@@ -48,6 +52,8 @@ impl Frame {
         Self {
             bytes: [0; FRAME_BYTES],
             alpha: [0; MAX_ROWS * MAX_COLUMNS],
+            light_bar: Color::BLACK,
+            light_bar_alpha: 0,
         }
     }
 
@@ -59,6 +65,9 @@ impl Frame {
     }
 
     pub fn alpha_coord(&self, coord: MatrixCoord) -> u8 {
+        if coord == LIGHT_BAR {
+            return self.light_bar_alpha;
+        }
         self.alpha(usize::from(coord.row), usize::from(coord.column))
     }
 
@@ -69,6 +78,10 @@ impl Frame {
     }
 
     pub fn set_alpha_coord(&mut self, coord: MatrixCoord, alpha: u8) {
+        if coord == LIGHT_BAR {
+            self.light_bar_alpha = alpha;
+            return;
+        }
         self.set_alpha(usize::from(coord.row), usize::from(coord.column), alpha);
     }
 
@@ -84,6 +97,10 @@ impl Frame {
     }
 
     pub fn set_coord(&mut self, coord: MatrixCoord, color: Color) {
+        if coord == LIGHT_BAR {
+            self.light_bar = color;
+            return;
+        }
         self.set(usize::from(coord.row), usize::from(coord.column), color);
     }
 
@@ -101,7 +118,14 @@ impl Frame {
     }
 
     pub fn get_coord(&self, coord: MatrixCoord) -> Color {
+        if coord == LIGHT_BAR {
+            return self.light_bar;
+        }
         self.get(usize::from(coord.row), usize::from(coord.column))
+    }
+
+    pub fn light_bar(&self) -> Option<Color> {
+        (self.light_bar_alpha != 0).then_some(self.light_bar)
     }
 
     pub fn as_bytes(&self) -> &[u8] {

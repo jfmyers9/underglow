@@ -48,6 +48,8 @@ pub struct PreviewFrame {
     generation: String,
     sequence: String,
     rgb: Vec<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    light_bar_rgb: Option<[u8; 3]>,
     meters: std::collections::BTreeMap<String, Reading>,
     visualizations: BTreeMap<String, underglow::layer_runtime::VisualizationReading>,
 }
@@ -339,6 +341,7 @@ impl Editor {
             generation,
             sequence: self.sequence.to_string(),
             rgb,
+            light_bar_rgb: frame.light_bar().map(|c| [c.red, c.green, c.blue]),
             meters,
             visualizations: self.runtime.visualizations(),
         })

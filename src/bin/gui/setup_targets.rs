@@ -962,7 +962,7 @@ mod tests {
         let before = target.clone();
         edit_keys(&mut target, &[], Edit::ReplaceDirect).unwrap();
         assert_eq!(target, before);
-        assert!(edit_keys(&mut target, &keys(&["LightBar"]), Edit::ReplaceDirect).is_err());
+        assert!(edit_keys(&mut target, &keys(&["F13"]), Edit::ReplaceDirect).is_err());
         assert_eq!(target, before);
         let caps = canvas_keys(&layout(), Pos2::ZERO, 10.0);
         let f1 = caps
@@ -1046,7 +1046,7 @@ mod tests {
                 .unwrap_err()
                 .contains("no cells were dropped")
         );
-        assert!(target_mask(&direct(&["LightBar"]), &groups).is_err());
+        assert!(target_mask(&direct(&["F13"]), &groups).is_err());
         assert!(
             target_mask(
                 &Target::Selection {
@@ -1070,7 +1070,7 @@ mod tests {
         for (old, id, members) in [
             (None, "first", keys(&["F2"])),
             (None, "bad name", keys(&["F2"])),
-            (None, "second", keys(&["LightBar"])),
+            (None, "second", keys(&["F13"])),
             (None, "empty", vec![]),
         ] {
             assert!(save_group(&mut groups, &mut target, &[], old, id, &members).is_err());

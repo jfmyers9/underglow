@@ -118,6 +118,27 @@ fn mode_and_fn_are_independent_lighting_targets() {
 }
 
 #[test]
+fn light_bar_selection_produces_a_separate_preview_color() {
+    let mut editor = Editor::new().unwrap();
+    weather(&mut editor);
+    assert!(frame(&mut editor, 255)["light_bar_rgb"].is_null());
+
+    let target = json!({"kind":"selection","keys":["LightBar"]});
+    let view = edit(
+        &mut editor,
+        json!({"kind":"layer","id":"scale-1","change":{"kind":"set-target","target":target}}),
+    )
+    .unwrap();
+    assert_eq!(view["layers"][0]["target"], target);
+    let preview = frame(&mut editor, 180);
+    assert_eq!(preview["light_bar_rgb"], json!([33, 151, 143]));
+    assert_eq!(preview["rgb"], json!(vec![[0; 3]; editor.keys.len()]));
+
+    edit(&mut editor, json!({"kind":"all-live"})).unwrap();
+    assert!(frame(&mut editor, 255)["light_bar_rgb"].is_null());
+}
+
+#[test]
 fn identical_meter_fill_does_not_hide_a_new_scale_publication() {
     let mut editor = Editor::new().unwrap();
     weather(&mut editor);

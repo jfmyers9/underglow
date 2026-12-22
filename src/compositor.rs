@@ -3,7 +3,7 @@
 //! Callers own animation clocks, event identity and activation. Submit persistent
 //! layers only while their state is active; timed layers use the caller's monotonic
 //! clock. Composition never caches frames, queues alerts, or writes to hardware.
-use crate::layout::{KeyPosition, KeyboardLayout, MatrixCoord, Zone};
+use crate::layout::{KeyPosition, KeyboardLayout, LIGHT_BAR, MatrixCoord, Zone};
 use crate::render::{Color, Frame};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -20,8 +20,8 @@ pub enum KeyMask {
 impl KeyMask {
     pub fn contains(&self, key: &KeyPosition) -> bool {
         match self {
-            Self::Whole => true,
-            Self::Zones(zones) => zones.contains(&key.zone),
+            Self::Whole => key.coord != LIGHT_BAR,
+            Self::Zones(zones) => key.coord != LIGHT_BAR && zones.contains(&key.zone),
             Self::Coordinates(coords) => coords.contains(&key.coord),
         }
     }
@@ -145,8 +145,12 @@ pub fn contributing_layers(layers: &[Layer], key: &KeyPosition, now: Duration) -
 pub fn compose(mut base: Frame, layout: &KeyboardLayout, layers: &[Layer], now: Duration) -> Frame {
     // Composition resolves renderer coverage to physical RGB. With no lower
     // contribution, transparent backdrop positions are off, not stale pixels.
-    for key in layout.keys() {
+    for key in layout.targets() {
         let alpha = base.alpha_coord(key.coord);
+        if key.coord == LIGHT_BAR && alpha == 0 {
+            base.set_coord(key.coord, Color::BLACK);
+            continue;
+        }
         if alpha != 255 {
             base.set_coord(
                 key.coord,
@@ -162,7 +166,7 @@ pub fn compose(mut base: Frame, layout: &KeyboardLayout, layers: &[Layer], now: 
     }
     for i in ordered_layers(layers, now) {
         let layer = &layers[i];
-        for key in layout.keys() {
+        for key in layout.targets() {
             let opacity = layer.opacity_at(key);
             if opacity != 0 {
                 base.set_coord(
@@ -174,6 +178,7 @@ pub fn compose(mut base: Frame, layout: &KeyboardLayout, layers: &[Layer], now: 
                         layer.blend,
                     ),
                 );
+                base.set_alpha_coord(key.coord, 255);
             }
         }
     }
@@ -190,7 +195,7 @@ pub fn compose_capped(
     brightness: u8,
 ) -> Frame {
     let mut frame = compose(base, layout, layers, now);
-    for key in layout.keys() {
+    for key in layout.targets() {
         frame.set_coord(key.coord, cap_color(frame.get_coord(key.coord), brightness));
     }
     frame

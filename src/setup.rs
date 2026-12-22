@@ -785,6 +785,27 @@ impl SetupDocument {
                             return Err(format!("unknown group {id:?}"));
                         }
                     }
+                    let targets_light_bar = keys
+                        .iter()
+                        .chain(groups.iter().flat_map(|id| self.groups[id].iter()))
+                        .any(|key| canonical_coord(key) == Some(crate::layout::LIGHT_BAR));
+                    if targets_light_bar
+                        && std::iter::once(&layer.renderer)
+                            .chain(layer.variants.iter().map(|variant| &variant.renderer))
+                            .any(|renderer| {
+                                matches!(
+                                    renderer,
+                                    Renderer::Effect { .. }
+                                        | Renderer::Reactive { .. }
+                                        | Renderer::Ripples { .. }
+                                        | Renderer::Focus { .. }
+                                )
+                            })
+                    {
+                        return Err(
+                            "LightBar requires a color, pulse, sweep or signal renderer".into()
+                        );
+                    }
                 }
                 Ok(())
             };
@@ -1284,7 +1305,7 @@ mod tests {
         let before = doc.clone();
         for invalid in [
             EXAMPLE.replace("groups = [\"agent-indicators\"]", "groups = [\"missing\"]"),
-            EXAMPLE.replace("\"F1\"", "\"LightBar\""),
+            EXAMPLE.replace("\"F1\"", "\"F13\""),
             EXAMPLE.replace(
                 "effect = \"matrix\"",
                 "effect = \"matrix\"\npalette = \"ocean\"",

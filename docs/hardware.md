@@ -15,6 +15,11 @@ Older SDK builds can enumerate an 80HE on newer firmware, report
 `layout: Unknown` and time out on RGB commands. Rebuild the native library
 after updating the submodule.
 
+Studio light-bar output uses the optional `wooting_rgb_set_lightbar` and
+`wooting_rgb_reset_lightbar` functions. For local testing, build the SDK fork
+and supply the resulting library with `WOOTING_RGB_SDK_PATH` when launching
+the engine. The standard RGB SDK continues to support key-only setups.
+
 ### macOS
 
 ```sh
@@ -78,9 +83,9 @@ For a specific Ripples profile, set `analog_sdk_path` under
 
 Ripples, Constellation, Heatmap and Afterimage use a single 80HE ANSI and the
 typing block. This includes letters, digits, punctuation, Tab, Caps Lock,
-Enter, Backspace, Shift and Space. The light bar has no dedicated mapping. The
-public Analog SDK C API lacks v2 physical-position metadata. Validate unusual
-firmware remaps and layers on the keyboard. Typing still reaches the focused app.
+Enter, Backspace, Shift and Space. The public Analog SDK C API lacks v2
+physical-position metadata. Validate unusual firmware remaps and layers on the
+keyboard. Typing still reaches the focused app.
 
 ## Wootility handoff
 

@@ -1,5 +1,6 @@
 //! Bounded, hardware-free appearance crossfades on the evaluator's clock.
 //! Only explicit preparation changes history; diagnostics and rendering are reads.
+use crate::layout::{LIGHT_BAR, MatrixCoord};
 use crate::render::{Color, Frame, MAX_COLUMNS, MAX_ROWS};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -63,34 +64,37 @@ pub fn interpolate(from: &Frame, to: &Frame, progress: f64) -> Frame {
         return to.clone();
     }
     let mut frame = Frame::black();
-    for row in 0..MAX_ROWS {
-        for column in 0..MAX_COLUMNS {
-            let a = from.get(row, column);
-            let b = to.get(row, column);
-            let from_alpha = f64::from(from.alpha(row, column));
-            let to_alpha = f64::from(to.alpha(row, column));
-            let alpha = from_alpha * (1.0 - t) + to_alpha * t;
-            let channel = |a: u8, b: u8| {
-                if from_alpha == 255.0 && to_alpha == 255.0 {
-                    (f64::from(a) * (1.0 - t) + f64::from(b) * t).round() as u8
-                } else if alpha == 0.0 {
-                    0
-                } else {
-                    ((f64::from(a) * from_alpha * (1.0 - t) + f64::from(b) * to_alpha * t) / alpha)
-                        .round() as u8
-                }
-            };
-            frame.set_alpha(row, column, alpha.round() as u8);
-            frame.set(
-                row,
-                column,
-                Color::new(
-                    channel(a.red, b.red),
-                    channel(a.green, b.green),
-                    channel(a.blue, b.blue),
-                ),
-            );
-        }
+    let coordinates = (0..MAX_ROWS).flat_map(|row| {
+        (0..MAX_COLUMNS).map(move |column| MatrixCoord {
+            row: row as u8,
+            column: column as u8,
+        })
+    });
+    for coord in coordinates.chain(std::iter::once(LIGHT_BAR)) {
+        let a = from.get_coord(coord);
+        let b = to.get_coord(coord);
+        let from_alpha = f64::from(from.alpha_coord(coord));
+        let to_alpha = f64::from(to.alpha_coord(coord));
+        let alpha = from_alpha * (1.0 - t) + to_alpha * t;
+        let channel = |a: u8, b: u8| {
+            if from_alpha == 255.0 && to_alpha == 255.0 {
+                (f64::from(a) * (1.0 - t) + f64::from(b) * t).round() as u8
+            } else if alpha == 0.0 {
+                0
+            } else {
+                ((f64::from(a) * from_alpha * (1.0 - t) + f64::from(b) * to_alpha * t) / alpha)
+                    .round() as u8
+            }
+        };
+        frame.set_alpha_coord(coord, alpha.round() as u8);
+        frame.set_coord(
+            coord,
+            Color::new(
+                channel(a.red, b.red),
+                channel(a.green, b.green),
+                channel(a.blue, b.blue),
+            ),
+        );
     }
     frame
 }

@@ -115,7 +115,7 @@ impl ColorScale {
             return frame;
         };
         let color = self.resolve(value).scale(brightness);
-        for key in layout.keys().iter().filter(|key| mask.contains(key)) {
+        for key in layout.targets().filter(|key| mask.contains(key)) {
             frame.set_coord(key.coord, color);
             frame.set_alpha_coord(key.coord, 255);
         }

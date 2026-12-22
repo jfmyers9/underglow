@@ -1,5 +1,6 @@
 use super::rgb_ffi::{RgbSdk, SdkLoadError};
 use crate::render::{Frame, MAX_COLUMNS, MAX_ROWS};
+use std::cell::Cell;
 use std::ffi::CStr;
 use std::path::Path;
 
@@ -15,12 +16,15 @@ pub enum WootingError {
     MissingDeviceInfo,
     #[error("Wooting RGB SDK call failed: {0}")]
     SdkCall(&'static str),
+    #[error("Light bar output requires the 80HE ANSI and a light-bar-enabled RGB SDK")]
+    LightBarUnsupported,
 }
 
 pub struct WootingRgb {
     sdk: RgbSdk,
     info: DeviceInfo,
     closed: bool,
+    light_bar_active: Cell<bool>,
 }
 
 impl WootingRgb {
@@ -49,6 +53,7 @@ impl WootingRgb {
             sdk,
             info,
             closed: false,
+            light_bar_active: Cell::new(false),
         })
     }
 
@@ -56,12 +61,34 @@ impl WootingRgb {
         &self.info
     }
 
-    pub fn set_frame(&self, frame: &Frame) -> Result<(), WootingError> {
-        if self.sdk.array_set_full(frame.as_bytes()) {
+    pub fn validate_light_bar(&self) -> Result<(), WootingError> {
+        if self.sdk.supports_light_bar()
+            && self.info.uses_multi_report
+            && underglow::key_targets::validate_device(&self.info).is_ok()
+        {
             Ok(())
         } else {
-            Err(WootingError::SdkCall("wooting_rgb_array_set_full"))
+            Err(WootingError::LightBarUnsupported)
         }
+    }
+
+    pub fn set_frame(&self, frame: &Frame) -> Result<(), WootingError> {
+        if !self.sdk.array_set_full(frame.as_bytes()) {
+            return Err(WootingError::SdkCall("wooting_rgb_array_set_full"));
+        }
+        if let Some(color) = frame.light_bar() {
+            self.validate_light_bar()?;
+            self.light_bar_active.set(true);
+            if !self.sdk.set_light_bar(color.red, color.green, color.blue) {
+                return Err(WootingError::SdkCall("wooting_rgb_set_lightbar"));
+            }
+        } else if self.light_bar_active.get() {
+            if !self.sdk.reset_light_bar() {
+                return Err(WootingError::SdkCall("wooting_rgb_reset_lightbar"));
+            }
+            self.light_bar_active.set(false);
+        }
+        Ok(())
     }
 
     pub fn update(&self) -> Result<(), WootingError> {

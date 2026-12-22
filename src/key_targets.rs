@@ -2,10 +2,12 @@
 //!
 //! Typing positions share the reactive-input map. On the 80HE the visual
 //! gap after Escape occupies no RGB cell. F1–F12 use row 0, columns 1–12.
-//! Custom remaps and the light bar have no named selector.
+//! The indicator bar has a logical address outside the RGB matrix.
 //! Other models/layouts must not reuse this map.
 use crate::device::{DeviceInfo, DeviceType, Layout};
-use crate::layout::MatrixCoord;
+use crate::layout::{LIGHT_BAR, MatrixCoord};
+
+pub const LIGHT_BAR_NAME: &str = "LightBar";
 
 pub fn validate_device(info: &DeviceInfo) -> Result<(), String> {
     if info.device_type == DeviceType::Keyboard80
@@ -70,6 +72,7 @@ pub fn canonical_coord(name: &str) -> Option<MatrixCoord> {
         return typing_coord(hid);
     }
     let (row, column) = match name.as_str() {
+        "lightbar" => return Some(LIGHT_BAR),
         "escape" => (0, 0),
         "mode" => (0, 14),
         "printscreen" => (0, 15),
@@ -191,7 +194,6 @@ mod tests {
         }
         for unsupported in [
             "ScrollLock",
-            "LightBar",
             "F13",
             "F01",
             "F1-F4",
@@ -202,6 +204,7 @@ mod tests {
         ] {
             assert_eq!(canonical_coord(unsupported), None, "{unsupported}");
         }
+        assert_eq!(canonical_coord(LIGHT_BAR_NAME), Some(LIGHT_BAR));
     }
 
     #[test]
